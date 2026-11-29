@@ -121,7 +121,7 @@ export async function setEnrolled(db: D1Database, chatId: number, userId: number
 /** Apply the chat-wide switch and discard pending cards when it is turned off. */
 export async function setAwardCards(db: D1Database, chat: number, enabled: boolean) {
   const statements = [db.prepare(`UPDATE achievement_groups SET award_cards=?, cards_revision=cards_revision+1
-    WHERE chat_id=? AND enabled=1 AND award_cards<>?`)
+    WHERE chat_id=? AND award_cards<>?`)
     .bind(Number(enabled), chat, Number(enabled))];
   if (!enabled) statements.push(db.prepare(`UPDATE achievement_awards
     SET announce_at=NULL,comeback_reply_json=NULL,comeback_reply_at=NULL

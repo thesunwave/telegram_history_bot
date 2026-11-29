@@ -209,9 +209,9 @@ deleting an album removes that person's achievement progress and awards for that
 Every participant has a **profile** that other members of the group can see. Send
 `/profile` in the group to show your earned badges, or reply `/profile` to someone's
 message to show theirs. The profile lists earned badges with their dates and results.
-Only current members have a public profile. Other members' profiles hide progress and the secret «Голландский штурвал» badge.
-Its unlock can appear as a card when the group's award cards are enabled. In the web dashboard,
-the member card on the **People** tab shows the same badges.
+Only current members have a public profile. Only the album owner sees progress and the secret
+«Голландский штурвал» badge. This badge stays private when group award cards are enabled.
+The member card on the dashboard's **People** tab follows the same visibility rules.
 
 **Rise from Read-Only** (**Восстание из ридонли**) unlocks as soon as a participant
 posts again after at least 30 days in the same group. A qualifying gap starts with
@@ -220,7 +220,7 @@ were enabled. By default the bot replies to the returning message with a card in
 group when the group's award cards are enabled.
 The badge can be earned once per album.
 If Telegram explicitly rate-limits the card, the achievement job can retry it
-within 24 hours while the announcement remains enabled.
+within 24 hours while the group's award cards remain enabled.
 
 Groups and individual participants can separately enable the conversation shelf.
 Four badges are visible up front, and a rare paired badge appears when earned.

@@ -102,7 +102,7 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
   const claim = await env.DB.prepare(clear + ' AND ' + deliveryGuard).bind(...key, payload, due, ...guardParams).run();
   if (!claim.meta.changes) return;
   const delivery = await sendCard(env, chat, png, [COMEBACK.title, caption].join('\n'),
-    undefined, target.thread ?? undefined, target.message);
+    { threadId: target.thread ?? undefined, replyToMessageId: target.message });
   if (delivery.status === 'retry') {
     const next = Math.max(now, nowSeconds()) + Math.ceil(delivery.retryAfter);
     if (next < expires) await env.DB.prepare(`UPDATE achievement_awards SET comeback_reply_json=?,comeback_reply_at=?

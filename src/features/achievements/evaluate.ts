@@ -189,8 +189,8 @@ export async function unlockLiveWeekly(env: Env, chat: number, now: Date) {
   const at = Math.floor(now.getTime() / 1000);
   const results = await env.DB.batch(earned.map(s => env.DB.prepare(`INSERT OR IGNORE INTO achievement_awards
     (chat_id,user_id,badge_id,earned_day,result,live_at,announce_at)
-    SELECT chat_id,0,?,?,?,?,CASE WHEN award_cards=1 THEN ? END FROM achievement_groups
-    WHERE chat_id=? AND enabled=1 AND generation=?`)
+    SELECT chat_id,0,?,?,?,CASE WHEN award_cards=1 THEN ? END,CASE WHEN award_cards=1 THEN ? END
+    FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?`)
     .bind(s!.id, CLOSED_DAY_GROUP_BADGES.has(s!.id) ? closedThrough : throughDay, s!.result, at, at,
       chat, group.generation)));
   return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
@@ -228,10 +228,11 @@ export async function evaluateWeek(env: Env, chat: number, monday: string): Prom
     SELECT ?,?,?,json_set(?, '$.badges', json(COALESCE((
       SELECT json_group_array(json(value)) FROM (
       SELECT b.value FROM json_each(?) b JOIN achievement_awards a
-      ON a.chat_id=? AND a.user_id=0 AND a.earned_day=? AND a.badge_id=json_extract(b.value,'$.id')
-        AND a.live_at IS NULL
+      ON a.chat_id=? AND a.user_id=0 AND a.earned_day BETWEEN ? AND ?
+        AND a.badge_id=json_extract(b.value,'$.id') AND a.live_at IS NULL
       ORDER BY b.key)
-    ),'[]'))) WHERE ${guard}`).bind(chat, monday, report.messages ? 'ready' : 'silent', JSON.stringify(report), JSON.stringify(report.badges), chat, end, chat, group.generation));
+    ),'[]'))) WHERE ${guard}`).bind(chat, monday, report.messages ? 'ready' : 'silent', JSON.stringify(report),
+      JSON.stringify(report.badges), chat, monday, end, chat, group.generation));
   await env.DB.batch(statements);
   const saved = await stored();
   return saved ? JSON.parse(saved) : null;

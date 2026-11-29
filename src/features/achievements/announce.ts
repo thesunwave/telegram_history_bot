@@ -1,7 +1,7 @@
 import { DAY, type Env } from '../../core/env';
 import { collectionCard, sendCard } from './cards';
 import { unlockLiveWeekly } from './evaluate';
-import { CONVERSATION_BADGES, DUTCH_RUDDER } from './social-score';
+import { CONVERSATION_BADGES } from './social-score';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
 
 const SHORT_LEASE = 5 * 60;
@@ -55,7 +55,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
       .bind(...key, award.announce_at, ...revision).run();
     if (!claim.meta.changes) continue;
     const group = award.user_id === 0;
-    const catalog = group ? GROUP_BADGES : [...PERSONAL_BADGES, ...CONVERSATION_BADGES, DUTCH_RUDDER];
+    const catalog = group ? GROUP_BADGES : [...PERSONAL_BADGES, ...CONVERSATION_BADGES];
     const badge = catalog.find(b => b.id === award.badge_id);
     if (!badge) continue;
     const requeue = async (delay: number) => {
@@ -91,7 +91,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
       callback_data: 'ach:group:' + award.chat_id,
     }]] : undefined;
     const winner = group ? undefined : { id: award.user_id, name: context.name };
-    const delivery = await sendCard(env, award.chat_id, png, caption, buttons, undefined, undefined, winner);
+    const delivery = await sendCard(env, award.chat_id, png, caption, { buttons, winner });
     if (delivery.status === 'retry') await requeue(delivery.retryAfter);
     if (delivery.status !== 'sent') console.warn({ event: 'badge_announcement', status: delivery.status });
   }

@@ -90,8 +90,15 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
   if (incoming && socialAvailable(env)) {
     try {
       const awardedChat = await observeConversationMessage(env.DB, incoming);
-      if (awardedChat !== undefined) ctx.waitUntil(announceBadges(env, Math.floor(Date.now() / 1000), awardedChat)
-        .catch(() => Logger.warn('Conversation award card deferred')));
+      if (awardedChat !== undefined) {
+        const now = Math.floor(Date.now() / 1000);
+        ctx.waitUntil(announceBadges(env, now, awardedChat).catch(error => {
+          Logger.warn('Conversation award card delivery failed', {
+            op: 'announceBadges', errorClass: error instanceof TypeError ? 'TypeError'
+              : error instanceof Error ? 'Error' : 'UnknownError',
+          });
+        }));
+      }
     } catch {
       Logger.warn('Conversation evidence unavailable', { op: 'observeReply' });
       return new Response("Conversation statistics temporarily unavailable", { status: 503 });

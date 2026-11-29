@@ -88,6 +88,34 @@ describe('live group badge announcements', () => {
     expect(f.rows('SELECT count(*) AS total FROM achievement_awards')).toEqual([{ total: 4 }]);
   });
 
+  it('keeps the secret badge out of the public queue', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true);
+    f.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
+      VALUES (?,?,'dutch-rudder',?,'earned')`).run(chat, person, monday);
+    expect(f.rows('SELECT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
+  });
+
+  it('remembers a mute during group pause and reports unannounced midweek awards', async () => {
+    const f = fixture();
+    const start = new Date(monday + 'T00:00:00Z');
+    await setGroupEnabled(f.db, chat, true, start);
+    await setGroupEnabled(f.db, chat, false, start);
+    await setAwardCards(f.db, chat, false);
+    await setGroupEnabled(f.db, chat, true, start);
+    const thursday = new Date('2026-01-08T12:00:00Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(thursday);
+    expect(await unlockLiveWeekly(f.env, chat, thursday)).toBe(4);
+    expect(f.rows('SELECT DISTINCT live_at,announce_at FROM achievement_awards'))
+      .toEqual([{ live_at: null, announce_at: null }]);
+    vi.setSystemTime(new Date('2026-01-12T00:05:00Z'));
+    const report = await evaluateWeek(f.env, chat, monday);
+    expect(report?.badges.map(badge => badge.id).sort()).toEqual([
+      'choir', 'podcast', 'relay-cup', 'round-table', 'rush-hour', 'seven-days',
+    ]);
+  });
+
   async function pending() {
     const f = fixture();
     await setGroupEnabled(f.db, chat, true, new Date(monday + 'T00:00:00Z'));

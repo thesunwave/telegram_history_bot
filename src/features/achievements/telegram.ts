@@ -135,7 +135,7 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
 }
 
 async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>, threadId?: number) {
-  const photo = png ? await sendCard(env, chatId, png, caption, undefined, threadId) : null;
+  const photo = png ? await sendCard(env, chatId, png, caption, { threadId }) : null;
   if (photo?.status === 'sent') return 'sent';
   // A lost sendPhoto response may follow a successful delivery. Never repeat its content in that case.
   const uncertain = photo?.status === 'unknown';

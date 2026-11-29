@@ -101,9 +101,17 @@ export async function weeklyCard(report: WeeklyReport) {
   return { png: await canvas.png(), caption: [dates, fact, totals].join('\n') };
 }
 
+interface CardOptions {
+  buttons?: InlineButton[][];
+  threadId?: number;
+  replyToMessageId?: number;
+  winner?: { id: number; name: string };
+}
+
+/** Deliver an achievement photo with optional topic, reply, recipient and keyboard. */
 export async function sendCard(
-  env: Env, chatId: number, png: Uint8Array<ArrayBuffer>, caption: string, buttons?: InlineButton[][], threadId?: number,
-  replyToMessageId?: number, winner?: { id: number; name: string },
+  env: Env, chatId: number, png: Uint8Array<ArrayBuffer>, caption: string,
+  { buttons, threadId, replyToMessageId, winner }: CardOptions = {},
 ): Promise<Delivery> {
   const form = new FormData();
   form.set('chat_id', String(chatId));
@@ -154,8 +162,8 @@ export async function sendWeeklyPhoto(
     return { status: 'retry', retryAfter: 300 };
   }
   const { png, caption } = card;
-  return sendCard(env, chatId, png, caption, [[{
+  return sendCard(env, chatId, png, caption, { buttons: [[{
     text: 'Коллекция чата · ' + unlockedCount + ' из ' + GROUP_BADGES.length,
     callback_data: 'ach:group:' + chatId,
-  }]]);
+  }]] });
 }
