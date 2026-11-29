@@ -98,6 +98,14 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, forward('ach:on:' + group, group));
     expect(database.rows('SELECT enabled FROM achievement_groups')).toEqual([{ enabled: 1 }]);
     expect(JSON.stringify(sent.at(-1))).toContain('https://t.me/example_bot?start=ach_223');
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:cards-off:' + group);
+    role = 'member';
+    await handleAchievementUpdate(env, forward('ach:cards-off:' + group, group));
+    expect(database.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 1 }]);
+    role = 'administrator';
+    await handleAchievementUpdate(env, forward('ach:cards-off:' + group, group));
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:cards-on:' + group);
+    expect(database.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
   });
 
   it('shows current counters in the collection, refreshes them for a member and includes them in the badge caption', async () => {

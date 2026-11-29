@@ -20,6 +20,7 @@ import { badgePoster } from "./features/achievements/badge-art-generated";
 import { socialAvailable } from "./features/achievements/settings";
 import { observeConversationMessage, pruneConversationEvidence } from "./features/achievements/social";
 import { observeAchievementActivity, replyWithComebackCard } from "./features/achievements/comeback";
+import { announceBadges } from "./features/achievements/announce";
 import { ACHIEVEMENT_CRON, runAchievementJobs } from "./features/achievements/jobs";
 import { handleAdminRequest } from "./api/admin";
 import { recordBotMembership } from "./api/admin-installations";
@@ -88,7 +89,9 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
   const incoming = (update as { message?: unknown } | null)?.message;
   if (incoming && socialAvailable(env)) {
     try {
-      await observeConversationMessage(env.DB, incoming);
+      const awardedChat = await observeConversationMessage(env.DB, incoming);
+      if (awardedChat !== undefined) ctx.waitUntil(announceBadges(env, Math.floor(Date.now() / 1000), awardedChat)
+        .catch(() => Logger.warn('Conversation award card deferred')));
     } catch {
       Logger.warn('Conversation evidence unavailable', { op: 'observeReply' });
       return new Response("Conversation statistics temporarily unavailable", { status: 503 });

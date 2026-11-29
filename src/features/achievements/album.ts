@@ -1,10 +1,10 @@
 import type { Env } from '../../core/env';
 import { mondayOf, shiftDay } from './calendar';
 import { getEnrollment, getGroup, listAwards } from './repository';
-import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
+import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type CollectionProgress } from './progress';
 import { telegramProgress } from './progress-copy';
-import { button, botUsername, comebackAvailable, groupTitle, socialAvailable, type Buttons, type View } from './settings';
+import { button, botUsername, groupTitle, socialAvailable, type Buttons, type View } from './settings';
 import { getConversationStatus } from './social';
 import { visibleConversationBadges } from './social-score';
 
@@ -39,6 +39,8 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
   if (admin) {
     buttons.push([button(group?.enabled ? 'Выключить достижения' : 'Включить достижения',
       group?.enabled ? 'off' : 'on', chat)]);
+    if (group?.enabled) buttons.push([button(group.award_cards ? 'Выключить карточки наград' : 'Включить карточки наград',
+      group.award_cards ? 'cards-off' : 'cards-on', chat)]);
     if (group?.enabled && socialAvailable(env)) {
       const settings = await getConversationStatus(env.DB, chat, user);
       buttons.push([button(settings.groupSince === null ? 'Включить полку «Разговор»' : 'Выключить полку «Разговор»',
@@ -90,16 +92,6 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
   if ((page + 1) * size < badges.length) pages.push(button('Дальше →', 'album', chat, String(page + 1)));
   if (pages.length) buttons.push(pages);
   if (active) buttons.push([button('Обновить', 'album', chat, String(page))]);
-  // Keep the switch while an earned comeback reply is still queued, so it can be muted in time.
-  const comebackPending = awards.some(award => award.badge_id === COMEBACK.id) && Boolean(await env.DB.prepare(
-    'SELECT 1 FROM achievement_awards WHERE chat_id=? AND user_id=? AND badge_id=? AND comeback_reply_json IS NOT NULL',
-  ).bind(chat, owner, COMEBACK.id).first());
-  if (active && enrollment && ((comebackAvailable(env) && !awards.some(award => award.badge_id === COMEBACK.id))
-    || (comebackPending && !enrollment.comeback_muted))) {
-    buttons.push([enrollment.comeback_muted
-      ? button('Включить анонс «' + COMEBACK.title + '»', 'comeback-on', chat)
-      : button('Выключить анонс возвращения', 'comeback-off', chat)]);
-  }
   if (active && social.groupSince !== null) {
     buttons.push([button(social.memberSince === null ? 'Как работает полка «Разговор»' : 'Прекратить учёт ответов',
       social.memberSince === null ? 'consent' : 'leave-social', chat)]);

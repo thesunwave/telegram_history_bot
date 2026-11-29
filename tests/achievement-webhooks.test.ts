@@ -53,7 +53,7 @@ describe('comeback badge', () => {
   const gap = 30 * DAY;
   const text = (message_id: number, date: number) => ({ message_id, date, chat: groupChat, from: actor, text: 'Привет!' });
   const callback = (action: string) => ({ callback_query: { id: action, data: `ach:${action}:${group}`, from: actor,
-    message: { chat: { id: actor.id, type: 'private' }, message_id: 1, text: 'Альбом' } } });
+    message: { chat: action.startsWith('cards-') ? groupChat : { id: actor.id, type: 'private' }, message_id: 1, text: 'Альбом' } } });
   const seedProfile = (store: ReturnType<typeof createRealD1>, date: number, chat = group) => store.sqlite.prepare(
     "INSERT INTO stats_chat_user_profile(chat_id,user_id,username,last_message_ts) VALUES (?,?,'test',?)",
   ).run(chat, actor.id, date);
@@ -87,7 +87,7 @@ describe('comeback badge', () => {
     const { store, send, calls } = await setup();
     seedProfile(store, now() - 32 * DAY);
     expect(await send(callback('album'))).toBe(200);
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(`ach:comeback-off:${group}`);
+    expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain(`ach:comeback-off:${group}`);
     const returning = { ...text(54, now() + 1), text: undefined, photo: [{ file_id: 'dummy' }],
       is_topic_message: true, message_thread_id: 300 };
     const batch = store.db.batch.bind(store.db);
@@ -127,13 +127,13 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT * FROM achievement_awards')).toEqual([]);
   });
 
-  it('keeps the badge private after the member turns the announcement off', async () => {
+  it('keeps the badge private after the group admin turns the announcement off', async () => {
     const { store, send, calls } = await setup();
     const time = now();
     seedProfile(store, time - 32 * DAY);
-    await send(callback('comeback-off'));
+    await send(callback('cards-off'));
     await send(callback('album'));
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(`ach:comeback-on:${group}`);
+    expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain(`ach:comeback-on:${group}`);
     expect(await send({ message: text(71, time) })).toBe(200);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
@@ -144,14 +144,14 @@ describe('comeback badge', () => {
     const { store, send, calls } = await setup();
     const time = now();
     seedProfile(store, time - 63 * DAY);
-    await send(callback('comeback-off'));
+    await send(callback('cards-off'));
     await send(callback('pause'));
     await send(callback('comeback-on'));
     await setEnrolled(store.db, group, actor.id, true, new Date((time - 32 * DAY) * 1000));
     expect(await send({ message: text(61, time) })).toBe(200);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
-    expect(store.rows('SELECT comeback_muted FROM achievement_enrollments')).toEqual([{ comeback_muted: 1 }]);
+    expect(store.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
     expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
   });
 
@@ -227,19 +227,19 @@ describe('comeback badge', () => {
 
   it('hides the announcement switch and rejects a stale re-enable when activity tracking is off', async () => {
     const { env, store, send, calls } = await setup();
-    await send(callback('comeback-off'));
+    await send(callback('cards-off'));
     env.ENABLE_ACTIVITY_TRACKING = 'false';
     for (const action of ['album', 'comeback-consent', 'comeback-on']) {
       expect(await send(callback(action))).toBe(200);
       expect(JSON.stringify(calls.at(-1)?.payload)).not.toMatch(/comeback-/);
     }
-    expect(store.rows('SELECT comeback_muted FROM achievement_enrollments')).toEqual([{ comeback_muted: 1 }]);
+    expect(store.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
   });
 
   it('retries a confirmed rate limit only when due and does not replay an ambiguous response', async () => {
     const { env, store, send } = await setup();
     seedProfile(store, now() - 32 * DAY);
-    await send(callback('comeback-on'));
+    await send(callback('cards-on'));
     const telegram = vi.mocked(fetch);
     telegram.mockClear().mockResolvedValueOnce(Response.json({ ok: false, error_code: 429,
       parameters: { retry_after: 60 } }, { status: 429 }));
@@ -258,10 +258,10 @@ describe('comeback badge', () => {
       .toEqual([{ comeback_reply_at: null, comeback_reply_json: null }]);
   });
 
-  it('cancels a pending retry when the winner turns off announcements', async () => {
+  it('cancels a pending retry when the admin turns off announcements', async () => {
     const { env, store, send, calls } = await setup();
     seedProfile(store, now() - 32 * DAY);
-    await send(callback('comeback-on'));
+    await send(callback('cards-on'));
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: false, error_code: 429 }, { status: 429 }));
     expect(await send({ message: text(92, now()) })).toBe(200);
     const [{ comeback_reply_at: due }] = store.rows<{ comeback_reply_at: number }>(
@@ -269,9 +269,9 @@ describe('comeback badge', () => {
     );
     expect(due).toBeGreaterThan(now());
     await send(callback('album'));
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(`ach:comeback-off:${group}`);
-    await send(callback('comeback-off'));
-    await send(callback('comeback-on'));
+    expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain(`ach:comeback-off:${group}`);
+    await send(callback('cards-off'));
+    await send(callback('cards-on'));
     await retryComebackReplies(env, due);
     expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
@@ -317,7 +317,8 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     expect(store.rows('SELECT user_id,badge_id FROM achievement_awards')).toEqual([{ user_id: 1, badge_id: 'spark' }]);
     expect(counterFetch).not.toHaveBeenCalled();
     expect(historyPut).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: 'sendPhoto', payload: { chat_id: String(group) } });
   });
 
   it('keeps ordinary private /start on the existing dashboard route', async () => {

@@ -103,7 +103,7 @@ export async function weeklyCard(report: WeeklyReport) {
 
 export async function sendCard(
   env: Env, chatId: number, png: Uint8Array<ArrayBuffer>, caption: string, buttons?: InlineButton[][], threadId?: number,
-  replyToMessageId?: number,
+  replyToMessageId?: number, winner?: { id: number; name: string },
 ): Promise<Delivery> {
   const form = new FormData();
   form.set('chat_id', String(chatId));
@@ -113,6 +113,9 @@ export async function sendCard(
   }
   form.set('photo', new Blob([png], { type: 'image/png' }), 'achievement.png');
   form.set('caption', caption);
+  if (winner) form.set('caption_entities', JSON.stringify([{
+    type: 'text_link', offset: 0, length: winner.name.length, url: 'tg://user?id=' + winner.id,
+  }]));
   if (buttons?.length) form.set('reply_markup', JSON.stringify({ inline_keyboard: buttons }));
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendPhoto`, { method: 'POST', body: form });

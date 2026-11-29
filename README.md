@@ -115,7 +115,7 @@ expires under the retention policy.
   and earned badges. Members participate automatically when the bot observes
   their activity. A personal album saves the member's Telegram ID for that group,
   badge progress, unlock dates and results. The comeback badge uses the last message
-  timestamp and stores the member's choice to allow a public reply. A pending announcement also stores the
+  timestamp. Each group stores its award-card setting. A pending announcement also stores the
   target message and topic IDs. In a private chat, open `/badges`, choose
   the group and confirm **Удалить мой альбом** to erase its progress, awards and reply evidence.
 - When a group enables **conversation badges** and a member opts in, D1 records
@@ -198,6 +198,9 @@ contain group totals only.
 
 Open `/badges` in private or tap **Мои бейджи** in the group to view your personal album.
 Members participate automatically when they post in a group with achievements enabled.
+New personal and conversation awards appear as cards in the group when awarded. Cards
+are on by default. An administrator can toggle **Карточки наград** in the group's
+`/achievements` menu. Enabling cards applies to future awards only.
 Daily badges count verified days from the next UTC midnight. Personal badges cover
 participation, time of day, voice and video notes, manual channel reposts and returning to the chat.
 The album owner can open it and choose a badge to share. Pausing keeps unlocks, and
@@ -206,15 +209,15 @@ deleting an album removes that person's achievement progress and awards for that
 Every participant has a **profile** that other members of the group can see. Send
 `/profile` in the group to show your earned badges, or reply `/profile` to someone's
 message to show theirs. The profile lists earned badges with their dates and results.
-Only current members have a public profile. Progress toward locked badges and the secret
-«Голландский штурвал» badge stay in the owner's private album. In the web dashboard,
+Only current members have a public profile. Other members' profiles hide progress and the secret «Голландский штурвал» badge.
+Its unlock can appear as a card when the group's award cards are enabled. In the web dashboard,
 the member card on the **People** tab shows the same badges.
 
 **Rise from Read-Only** (**Восстание из ридонли**) unlocks as soon as a participant
 posts again after at least 30 days in the same group. A qualifying gap starts with
 a previous message in the same group, including one already recorded before achievements
 were enabled. By default the bot replies to the returning message with a card in the
-group. A participant can turn this announcement off in their private album.
+group when the group's award cards are enabled.
 The badge can be earned once per album.
 If Telegram explicitly rate-limits the card, the achievement job can retry it
 within 24 hours while the announcement remains enabled.

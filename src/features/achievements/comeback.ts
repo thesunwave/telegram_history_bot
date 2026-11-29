@@ -23,6 +23,7 @@ interface ReplyTarget {
   thread: number | null;
   generation: string;
   queued: number;
+  revision?: number;
 }
 
 const replyColumns = 'chat_id,user_id,earned_day,comeback_reply_json,comeback_reply_at';
@@ -48,15 +49,15 @@ export async function observeAchievementActivity(env: Env, incoming: unknown) {
   const statements = [
     // Existing chat statistics provide the baseline even if the author has never opened /badges.
     env.DB.prepare(`WITH prior AS (
-      SELECT e.generation,e.comeback_muted,
+      SELECT e.generation,g.award_cards,g.cards_revision,
         MAX(COALESCE(e.comeback_last_message_ts,0),COALESCE(p.last_message_ts,0)) AS seen
       FROM achievement_enrollments e JOIN achievement_groups g USING(chat_id)
       LEFT JOIN stats_chat_user_profile p USING(chat_id,user_id)
       WHERE e.chat_id=? AND e.user_id=? AND e.enabled=1 AND g.enabled=1
     ) INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result,comeback_reply_json,comeback_reply_at)
       SELECT ?,?,?,date(?,'unixepoch'),CAST((?-seen)/? AS INTEGER) || ' дн. тишины',
-        CASE WHEN comeback_muted=0 THEN json_object('message',?,'thread',?,'generation',generation,'queued',?) END,
-        CASE WHEN comeback_muted=0 THEN ? END
+        CASE WHEN award_cards=1 THEN json_object('message',?,'thread',?,'generation',generation,'queued',?,'revision',cards_revision) END,
+        CASE WHEN award_cards=1 THEN ? END
       FROM prior WHERE seen>0 AND ?-seen>=?
       ON CONFLICT(chat_id,user_id,badge_id) DO NOTHING
       RETURNING ${replyColumns}`)
@@ -78,9 +79,9 @@ export async function observeAchievementActivity(env: Env, incoming: unknown) {
   if (award?.comeback_reply_json) return award;
 }
 
-const consentGuard = `EXISTS (SELECT 1 FROM achievement_enrollments e JOIN achievement_groups g USING(chat_id)
+const deliveryGuard = `EXISTS (SELECT 1 FROM achievement_enrollments e JOIN achievement_groups g USING(chat_id)
   WHERE e.chat_id=achievement_awards.chat_id AND e.user_id=achievement_awards.user_id
-  AND e.enabled=1 AND g.enabled=1 AND e.generation=? AND e.comeback_muted=0)`;
+  AND e.enabled=1 AND g.enabled=1 AND e.generation=? AND g.award_cards=1 AND g.cards_revision=?)`;
 
 /** Clear the pending reply before dispatch so an ambiguous send can never be replayed. */
 export async function replyWithComebackCard(env: Env, reply: PendingReply, now = nowSeconds()) {
@@ -89,25 +90,24 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
   const key = [chat, user, COMEBACK.id];
   const clear = `UPDATE achievement_awards SET comeback_reply_json=NULL,comeback_reply_at=NULL
     WHERE chat_id=? AND user_id=? AND badge_id=? AND comeback_reply_json=? AND comeback_reply_at=?`;
-  const consent = [target.generation];
+  const guardParams = [target.generation, target.revision ?? 0];
   const enrollment = await getEnrollment(env.DB, chat, user);
   const expires = target.queued + MAX_REPLY_AGE;
-  if (now >= expires || !enrollment?.enabled || enrollment.generation !== target.generation ||
-    enrollment.comeback_muted) {
+  if (now >= expires || !enrollment?.enabled || enrollment.generation !== target.generation) {
     await env.DB.prepare(clear).bind(...key, payload, due).run();
     return;
   }
   const caption = 'Месяц тишины. И тут — тыдыщ.';
   const png = await personalCard(COMEBACK.id, COMEBACK.title, day, caption);
-  const claim = await env.DB.prepare(clear + ' AND ' + consentGuard).bind(...key, payload, due, ...consent).run();
+  const claim = await env.DB.prepare(clear + ' AND ' + deliveryGuard).bind(...key, payload, due, ...guardParams).run();
   if (!claim.meta.changes) return;
   const delivery = await sendCard(env, chat, png, [COMEBACK.title, caption].join('\n'),
     undefined, target.thread ?? undefined, target.message);
   if (delivery.status === 'retry') {
     const next = Math.max(now, nowSeconds()) + Math.ceil(delivery.retryAfter);
     if (next < expires) await env.DB.prepare(`UPDATE achievement_awards SET comeback_reply_json=?,comeback_reply_at=?
-      WHERE chat_id=? AND user_id=? AND badge_id=? AND comeback_reply_json IS NULL AND ${consentGuard}`)
-      .bind(payload, next, ...key, ...consent).run();
+      WHERE chat_id=? AND user_id=? AND badge_id=? AND comeback_reply_json IS NULL AND ${deliveryGuard}`)
+      .bind(payload, next, ...key, ...guardParams).run();
   }
   if (delivery.status !== 'sent') console.warn({ event: 'comeback_card_delivery', status: delivery.status });
 }

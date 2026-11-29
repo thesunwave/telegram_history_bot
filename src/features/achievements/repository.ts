@@ -9,7 +9,6 @@ export interface Enrollment extends GroupState {
   last_day: string | null;
   progress_json: string;
   comeback_replies_since: number | null;
-  comeback_muted: number;
   group_pause: number;
 }
 export interface Award { badge_id: string; earned_day: string; result: string }
@@ -23,8 +22,8 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation FROM achievement_groups WHERE chat_id=?')
-    .bind(chatId).first<GroupState>();
+  return db.prepare('SELECT enabled,start_day,generation,award_cards FROM achievement_groups WHERE chat_id=?')
+    .bind(chatId).first<GroupState & { award_cards: number }>();
 }
 
 /** Clear pending work and consent atomically with the group pause that owns this generation. */
@@ -119,14 +118,14 @@ export async function setEnrolled(db: D1Database, chatId: number, userId: number
   return getEnrollment(db, chatId, userId);
 }
 
-/** Announcements are on by default. Muting also drops a queued reply, so a later unmute cannot revive it. */
-export async function setComebackReplies(db: D1Database, chat: number, user: number, enabled: boolean) {
-  const statements = [db.prepare(`UPDATE achievement_enrollments SET comeback_muted=?
-    WHERE chat_id=? AND user_id=? AND enabled=1
-    AND EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1)`)
-    .bind(Number(!enabled), chat, user, chat)];
-  if (!enabled) statements.push(db.prepare(`UPDATE achievement_awards SET comeback_reply_json=NULL,comeback_reply_at=NULL
-    WHERE chat_id=? AND user_id=? AND badge_id=? AND comeback_reply_json IS NOT NULL`).bind(chat, user, COMEBACK.id));
+/** Apply the chat-wide switch and discard pending cards when it is turned off. */
+export async function setAwardCards(db: D1Database, chat: number, enabled: boolean) {
+  const statements = [db.prepare(`UPDATE achievement_groups SET award_cards=?, cards_revision=cards_revision+1
+    WHERE chat_id=? AND enabled=1 AND award_cards<>?`)
+    .bind(Number(enabled), chat, Number(enabled))];
+  if (!enabled) statements.push(db.prepare(`UPDATE achievement_awards
+    SET announce_at=NULL,comeback_reply_json=NULL,comeback_reply_at=NULL
+    WHERE chat_id=? AND (announce_at IS NOT NULL OR comeback_reply_at IS NOT NULL)`).bind(chat));
   await db.batch(statements);
 }
 export async function eraseAlbum(db: D1Database, chatId: number, userId: number, generation?: string) {

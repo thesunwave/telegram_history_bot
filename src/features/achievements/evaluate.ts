@@ -187,10 +187,11 @@ export async function unlockLiveWeekly(env: Env, chat: number, now: Date) {
     ? closedScores.find(c => c.id === s.id) : s).filter(s => s?.earned);
   if (!earned.length) return 0;
   const at = Math.floor(now.getTime() / 1000);
-  const guard = 'EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?)';
   const results = await env.DB.batch(earned.map(s => env.DB.prepare(`INSERT OR IGNORE INTO achievement_awards
-    (chat_id,user_id,badge_id,earned_day,result,live_at,announce_at) SELECT ?,0,?,?,?,?,? WHERE ${guard}`)
-    .bind(chat, s!.id, CLOSED_DAY_GROUP_BADGES.has(s!.id) ? closedThrough : throughDay, s!.result, at, at,
+    (chat_id,user_id,badge_id,earned_day,result,live_at,announce_at)
+    SELECT chat_id,0,?,?,?,?,CASE WHEN award_cards=1 THEN ? END FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND generation=?`)
+    .bind(s!.id, CLOSED_DAY_GROUP_BADGES.has(s!.id) ? closedThrough : throughDay, s!.result, at, at,
       chat, group.generation)));
   return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
 }

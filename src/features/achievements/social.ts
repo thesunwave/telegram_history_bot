@@ -76,10 +76,11 @@ async function flushPending(db: D1Database, chat: number | null, ts: number, lim
     ? db.prepare('SELECT chat_id,user_id FROM conversation_dirty LIMIT ?').bind(limit)
     : db.prepare('SELECT chat_id,user_id FROM conversation_dirty WHERE chat_id=? LIMIT ?').bind(chat, limit);
   const { results } = await dirty.all<{ chat_id: number; user_id: number }>();
+  let earned = false;
   for (const { chat_id, user_id } of results) {
     // Re-read consent and score inside the write transaction. A revoked, erased
     // or re-created album cannot be awarded based on an earlier in-memory read.
-    await db.batch([
+    const [ordinary, paired] = await db.batch([
       db.prepare(`${SCORE_SQL}
         INSERT OR IGNORE INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result,rule_version)
         SELECT chat,owner,id,date(clock,'unixepoch'),result,1 FROM results,scope
@@ -89,11 +90,13 @@ async function flushPending(db: D1Database, chat: number | null, ts: number, lim
       db.prepare(DUTCH_RUDDER_AWARD_SQL).bind(chat_id, user_id, ts - RETENTION, ts, DUTCH_RUDDER_RESULT),
       db.prepare('DELETE FROM conversation_dirty WHERE chat_id=? AND user_id=?').bind(chat_id, user_id),
     ]);
+    earned ||= Boolean(ordinary.meta.changes || paired.meta.changes);
   }
+  return earned;
 }
 
 /** Observe only a new Telegram message delivered by the authenticated webhook. */
-export async function observeConversationMessage(db: D1Database, value: unknown, ts = now()): Promise<void> {
+export async function observeConversationMessage(db: D1Database, value: unknown, ts = now()) {
   const msg = record(value);
   const child = identify(msg);
   if (!child || child.date < ts - RETENTION || child.date > ts) return;
@@ -148,7 +151,9 @@ export async function observeConversationMessage(db: D1Database, value: unknown,
         AND a.badge_id IN (${badgeIds.map(() => '?').join(',')})) < ?`)
     .bind(...key, ...badgeIds, badgeIds.length);
   const [, links, queued] = await db.batch([insert, verify, enqueue]);
-  if (links.meta.changes || queued.meta.changes || parent) await flushPending(db, child.chat, ts, 8);
+  if (links.meta.changes || queued.meta.changes || parent) {
+    if (await flushPending(db, child.chat, ts, 8)) return child.chat;
+  }
 }
 
 /** Finalize queued scores and sweep expired reply metadata from quiet groups. */
