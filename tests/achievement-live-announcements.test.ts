@@ -3,8 +3,8 @@ import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { daysBetween, shiftDay } from '../src/features/achievements/rules';
 import { evaluateWeek, unlockLiveWeekly } from '../src/features/achievements/evaluate';
-import { announceGroupBadges, liveWeeklyStep } from '../src/features/achievements/announce';
-import { setGroupEnabled } from '../src/features/achievements/repository';
+import { announceBadges, liveWeeklyStep } from '../src/features/achievements/announce';
+import { setAwardCards, setGroupEnabled } from '../src/features/achievements/repository';
 import { CardCanvas } from '../src/features/achievements/cards-raster';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 
@@ -51,8 +51,8 @@ describe('live group badge announcements', () => {
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       Response.json({ ok: true, result: { message_id: 7 } }));
     const now = Math.floor(+thursday / 1000);
-    await Promise.all([announceGroupBadges(f.env, now), announceGroupBadges(f.env, now)]);
-    await announceGroupBadges(f.env, now + 600);
+    await Promise.all([announceBadges(f.env, now), announceBadges(f.env, now)]);
+    await announceBadges(f.env, now + 600);
     expect(send).toHaveBeenCalledTimes(4);
     const captions = send.mock.calls.map(([, init]) => ((init as RequestInit).body as FormData).get('caption'));
     expect(captions).toContain('Чат открыл бейдж «Хор»!\nРазных голосов: 4');
@@ -61,6 +61,59 @@ describe('live group badge announcements', () => {
     vi.setSystemTime(new Date('2026-01-12T00:05:00Z'));
     const report = await evaluateWeek(f.env, chat, monday);
     expect(report?.badges.map(s => s.id)).toEqual(['podcast', 'seven-days']);
+  });
+
+  it('sends new personal cards once per winner and drops awards earned while muted', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true);
+    const insert = f.sqlite.prepare(`INSERT OR IGNORE INTO achievement_awards
+      (chat_id,user_id,badge_id,earned_day,result) VALUES (?,?,?,'2026-11-29','2 дня')`);
+    for (const user of [person, person, person + 1]) insert.run(chat, user, 'tomorrow');
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ ok: true, result: { message_id: 1 } }));
+    const now = Math.floor(Date.now() / 1000);
+    await Promise.all([announceBadges(f.env, now), announceBadges(f.env, now)]);
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [, init] of send.mock.calls) {
+      const form = init?.body as FormData;
+      expect(form.get('chat_id')).toBe(String(chat));
+      expect(form.get('caption')).toContain('До завтра');
+    }
+    insert.run(chat, person + 2, 'tomorrow');
+    await setAwardCards(f.db, chat, false);
+    insert.run(chat, person + 3, 'tomorrow');
+    await setAwardCards(f.db, chat, true);
+    await announceBadges(f.env, now + 600);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(f.rows('SELECT count(*) AS total FROM achievement_awards')).toEqual([{ total: 4 }]);
+  });
+
+  it('keeps the secret badge out of the public queue', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true);
+    f.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
+      VALUES (?,?,'dutch-rudder',?,'earned')`).run(chat, person, monday);
+    expect(f.rows('SELECT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
+  });
+
+  it('remembers a mute during group pause and reports unannounced midweek awards', async () => {
+    const f = fixture();
+    const start = new Date(monday + 'T00:00:00Z');
+    await setGroupEnabled(f.db, chat, true, start);
+    await setGroupEnabled(f.db, chat, false, start);
+    await setAwardCards(f.db, chat, false);
+    await setGroupEnabled(f.db, chat, true, start);
+    const thursday = new Date('2026-01-08T12:00:00Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(thursday);
+    expect(await unlockLiveWeekly(f.env, chat, thursday)).toBe(4);
+    expect(f.rows('SELECT DISTINCT live_at,announce_at FROM achievement_awards'))
+      .toEqual([{ live_at: null, announce_at: null }]);
+    vi.setSystemTime(new Date('2026-01-12T00:05:00Z'));
+    const report = await evaluateWeek(f.env, chat, monday);
+    expect(report?.badges.map(badge => badge.id).sort()).toEqual([
+      'choir', 'podcast', 'relay-cup', 'round-table', 'rush-hour', 'seven-days',
+    ]);
   });
 
   async function pending() {
@@ -78,19 +131,19 @@ describe('live group badge announcements', () => {
   it('retries a rate-limited announcement once due and stops after 24 hours', async () => {
     const f = await pending();
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => rateLimited());
-    await announceGroupBadges(f.env, f.now);
+    await announceBadges(f.env, f.now);
     expect(send).toHaveBeenCalledTimes(4);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: f.now + 300 }]);
-    await announceGroupBadges(f.env, f.now + 299);
+    await announceBadges(f.env, f.now + 299);
     expect(send).toHaveBeenCalledTimes(4);
     send.mockImplementation(async () => Response.json({ ok: true, result: { message_id: 8 } }));
-    await announceGroupBadges(f.env, f.now + 300);
+    await announceBadges(f.env, f.now + 300);
     expect(send).toHaveBeenCalledTimes(8);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
 
     f.sqlite.prepare('UPDATE achievement_awards SET announce_at=?').run(f.now + 86100);
     send.mockImplementation(async () => rateLimited());
-    await announceGroupBadges(f.env, f.now + 86100);
+    await announceBadges(f.env, f.now + 86100);
     expect(send).toHaveBeenCalledTimes(12);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
   });
@@ -99,14 +152,14 @@ describe('live group badge announcements', () => {
     const f = await pending();
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => rateLimited());
     vi.spyOn(CardCanvas.prototype, 'png').mockRejectedValueOnce(new Error('render failed'));
-    await announceGroupBadges(f.env, f.now);
+    await announceBadges(f.env, f.now);
     expect(send).toHaveBeenCalledTimes(3);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: f.now + 300 }]);
     vi.spyOn(CardCanvas.prototype, 'png').mockImplementationOnce(async () => {
       await setGroupEnabled(f.db, chat, false);
       return new Uint8Array(0);
     });
-    await announceGroupBadges(f.env, f.now + 300);
+    await announceBadges(f.env, f.now + 300);
     expect(send).toHaveBeenCalledTimes(3);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
   });

@@ -2,11 +2,11 @@ import type { Env } from '../../core/env';
 import { isForwardedMessage } from '../../api/update';
 import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
-import { eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setComebackReplies, setEnrolled, setGroupEnabled } from './repository';
+import { eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled } from './repository';
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
 import { progressCopy, telegramProgress } from './progress-copy';
-import { botUsername, button, callbackSetupHint, callTelegram, comebackAvailable, groupPicker, roleOf, socialAvailable, type View } from './settings';
+import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, roleOf, socialAvailable, type View } from './settings';
 import { CONVERSATION_BADGES, getConversationStatus, setConversationConsent, setConversationGroup } from './social';
 import { DUTCH_RUDDER } from './social-score';
 import { displayName, memberProfile, profileAccess, profileText } from './profile';
@@ -20,7 +20,7 @@ interface Message {
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
-const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'profile']);
+const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'profile']);
 
 function parseCallback(input: string): Request | null {
   const match = /^ach:([a-z-]+):(-\d{1,16})(?::([a-z\d-]{1,36}))?$/.exec(input);
@@ -93,6 +93,8 @@ async function groupAction(env: Env, request: Request, owner: number, fromComman
       return { text: 'Для достижений владелец бота должен включить сбор статистики.' };
     }
     await setGroupEnabled(env.DB, group, action === 'on');
+  } else if (action === 'cards-on' || action === 'cards-off') {
+    await setAwardCards(env.DB, group, action === 'cards-on');
   } else if (action === 'group-social' || action === 'group-unsocial') {
     if (!socialAvailable(env) || !(await getGroup(env.DB, group))?.enabled) {
       return { text: 'Полка «Разговор» сейчас недоступна.' };
@@ -133,7 +135,7 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
 }
 
 async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>, threadId?: number) {
-  const photo = png ? await sendCard(env, chatId, png, caption, undefined, threadId) : null;
+  const photo = png ? await sendCard(env, chatId, png, caption, { threadId }) : null;
   if (photo?.status === 'sent') return 'sent';
   // A lost sendPhoto response may follow a successful delivery. Never repeat its content in that case.
   const uncertain = photo?.status === 'unknown';
@@ -196,11 +198,7 @@ async function privateAction(env: Env, req: Request, owner: number): Promise<Vie
   if (action === 'preview') return inspect(env, group, owner, extra);
   if (action === 'join') await resumeParticipant(env.DB, group, owner);
   else if (action === 'pause') await setEnrolled(env.DB, group, owner, false);
-  else if (action === 'comeback-on' || action === 'comeback-off') {
-    if (action === 'comeback-off' || comebackAvailable(env)) {
-      await setComebackReplies(env.DB, group, owner, action === 'comeback-on');
-    }
-  } else if (['consent', 'join-social', 'leave-social'].includes(action)) {
+  else if (['consent', 'join-social', 'leave-social'].includes(action)) {
     const enrollment = await getEnrollment(env.DB, group, owner);
     if (!socialAvailable(env) || !enrollment?.enabled) return { text: 'Учёт диалогов сейчас недоступен.' };
     const status = await getConversationStatus(env.DB, group, owner);
