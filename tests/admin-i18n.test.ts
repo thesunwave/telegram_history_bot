@@ -44,6 +44,18 @@ describe('admin i18n', () => {
     expect(untranslated(html)).toEqual([]);
   });
 
+  it.each([
+    ['ru', 'Назад', 'Далее', 'Страница {page} из {pages} · Всего {total}',
+      'Пока нет известных участников.', 'Не удалось загрузить список участников.'],
+    ['en', 'Previous', 'Next', 'Page {page} of {pages} · Total {total}',
+      'No known members yet.', 'Could not load the member list.'],
+  ] as const)('localizes the directory controls and status messages in %s', (language, prev, next, page, empty, error) => {
+    const html = renderAdminHtml({ principal, language });
+    expect(html).toContain(`id="peoplePrev" class="secondary">${prev}</button>`);
+    expect(html).toContain(`id="peopleNext" class="secondary">${next}</button>`);
+    for (const message of [page, empty, error]) expect(html).toContain(`'${message}'`);
+  });
+
   it('renders the bot setup page in English', async () => {
     const env = { TOKEN: '123:test-token' } as unknown as Env;
     const response = await handleSetupRequest(

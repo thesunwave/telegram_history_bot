@@ -11,12 +11,14 @@ interface Group { id?: number; type?: string }
 interface MemberUpdate {
   chat_member?: {
     chat?: Group;
+    old_chat_member?: { status?: string; is_member?: boolean; user?: Member };
     new_chat_member?: { status?: string; is_member?: boolean; user?: Member };
   };
   message?: {
     chat?: Group;
     from?: Member;
     new_chat_members?: Member[];
+    left_chat_member?: Member;
     sender_chat?: unknown;
     is_automatic_forward?: boolean;
   };
@@ -32,23 +34,31 @@ export async function recordKnownChatUsers(db: D1Database, update: unknown, coun
       !Number.isSafeInteger(chat.id) || Number(chat.id) >= 0) return;
 
   const members: Member[] = [];
-  const member = change?.new_chat_member;
-  if (member?.user && (['member', 'creator', 'administrator'].includes(member.status ?? '') ||
-      (member.status === 'restricted' && member.is_member))) members.push(member.user);
+  // A departure also identifies a past participant. A ban alone need not mean they ever joined.
+  for (const member of [change?.new_chat_member, change?.old_chat_member]) {
+    if (member?.user && (['member', 'creator', 'administrator'].includes(member.status ?? '') ||
+        (member.status === 'restricted' && member.is_member))) members.push(member.user);
+  }
   if (Array.isArray(message?.new_chat_members)) members.push(...message.new_chat_members);
+  if (message?.left_chat_member) members.push(message.left_chat_member);
   // Messages counted by CountersDO already write a profile. Other media and forwards do not.
   if (!counted && message?.from && !message.sender_chat && !message.is_automatic_forward) {
     members.push(message.from);
   }
   const profiles = members.filter(user => !user?.is_bot && Number.isSafeInteger(user?.id) &&
-    Number(user.id) > 0).map(user => ({
-      id: user.id, name: user.username || user.first_name || `id${user.id}`,
-    }));
+    Number(user.id) > 0).map(user => {
+      const name = user.username || user.first_name || `id${user.id}`;
+      // SQLite lower() folds only ASCII. Fold Telegram display names before paging.
+      const sortKey = name.normalize('NFC').toLowerCase().replaceAll('ё', 'е');
+      return { id: user.id, name, sortKey };
+    });
   if (!profiles.length) return;
   // A service message may introduce several members in one delivery.
   await db.prepare(`
-    INSERT INTO stats_chat_user_profile (chat_id, user_id, username)
-    SELECT ?, value ->> '$.id', value ->> '$.name' FROM json_each(?) WHERE true
-    ON CONFLICT(chat_id, user_id) DO NOTHING
+    INSERT INTO stats_chat_user_profile (chat_id, user_id, username, name_sort_key)
+    SELECT ?, value ->> '$.id', value ->> '$.name', value ->> '$.sortKey' FROM json_each(?) WHERE true
+    ON CONFLICT(chat_id, user_id) DO UPDATE SET username = excluded.username, name_sort_key = excluded.name_sort_key
+    WHERE stats_chat_user_profile.username = 'id' || excluded.user_id
+      AND excluded.username <> stats_chat_user_profile.username
   `).bind(chat.id, JSON.stringify(profiles)).run();
 }

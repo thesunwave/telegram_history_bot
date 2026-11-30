@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type { AdminDateRange } from '../../api/admin-stats';
+import type { AdminLanguage } from '../../api/admin-i18n';
 import { PROFANITY_RATE_MIN_WORDS } from './stats';
 import { AdminUnavailable } from './admin-stats-errors';
 
@@ -33,9 +34,17 @@ interface PersonRow {
 
 /** Returns one globally sorted page of known chat users with their selected-period counters. */
 export async function getAdminPeoplePage(db: D1Database, chatId: number, range: AdminDateRange,
-  options: NonNullable<ReturnType<typeof parsePeoplePage>>) {
+  options: NonNullable<ReturnType<typeof parsePeoplePage>>, language: AdminLanguage = 'ru') {
   const { sort, dir, page } = options;
-  const order = sort === 'username' ? 'username COLLATE NOCASE' : sort;
+  const direction = dir === 'asc' ? 'ASC' : 'DESC';
+  const name = "COALESCE(p.username, 'id' || ids.user_id)";
+  // Russian lists place Cyrillic before Latin. Digits and punctuation precede both.
+  const alphabet = sort === 'username' && language === 'ru'
+    ? `CASE WHEN ${name} GLOB '[А-Яа-яЁё]*' THEN 1 WHEN ${name} GLOB '[A-Za-z]*' THEN 2 ELSE 0 END ${direction},`
+    : '';
+  const order = sort === 'username'
+    ? "COALESCE(p.name_sort_key, lower(p.username), 'id' || ids.user_id)"
+    : sort;
   try {
     const { results } = await db.prepare(`
       WITH activity AS (
@@ -48,7 +57,7 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
         SELECT user_id FROM stats_chat_user_profile WHERE chat_id = ? AND user_id > 0
         UNION SELECT user_id FROM activity
       ), size AS (SELECT COUNT(*) AS total FROM ids)
-      SELECT ids.user_id AS userId, COALESCE(p.username, 'id' || ids.user_id) AS username,
+      SELECT ids.user_id AS userId, ${name} AS username,
         COALESCE(a.messages, 0) AS messages, COALESCE(a.words, 0) AS words,
         COALESCE(ROUND(1.0 * a.words / NULLIF(a.messages, 0), 1), 0) AS wordsPerMessage,
         COALESCE(ROUND(a.voice / 60.0, 1), 0) AS voiceMinutes,
@@ -59,7 +68,7 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
       FROM ids CROSS JOIN size
       LEFT JOIN stats_chat_user_profile p ON p.chat_id = ? AND p.user_id = ids.user_id
       LEFT JOIN activity a ON a.user_id = ids.user_id
-      ORDER BY ${order} ${dir === 'asc' ? 'ASC' : 'DESC'}, messages DESC, ids.user_id ASC
+      ORDER BY ${alphabet} ${order} ${direction} NULLS LAST, messages DESC, ids.user_id ASC
       LIMIT ${PAGE_SIZE} OFFSET MIN(?, (SELECT MAX(0, (total - 1) / ${PAGE_SIZE}) * ${PAGE_SIZE} FROM size))
     `).bind(chatId, range.from, range.to, chatId, PROFANITY_RATE_MIN_WORDS, chatId, (page - 1) * PAGE_SIZE)
       .all<PersonRow>();

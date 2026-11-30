@@ -513,7 +513,7 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       if (peopleRequest) {
         const page = parsePeoplePage(url.searchParams);
         if (!page) return jsonError('invalid participant page or sort order', 400);
-        return Response.json(await getAdminPeoplePage(env.DB, chatId, period, page), {
+        return Response.json(await getAdminPeoplePage(env.DB, chatId, period, page, resolveAdminLanguage(req)), {
           headers: { 'Cache-Control': 'private, no-store' },
         });
       }

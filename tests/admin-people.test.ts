@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { URL as NodeURL } from 'node:url';
 import { getAdminPeoplePage, parsePeoplePage } from '../src/features/stats/admin-people-d1';
 import { parseAdminPeriod } from '../src/api/admin-stats';
+import { recordKnownChatUsers } from '../src/features/stats/known-chat-users';
 import { createRealD1, seedUserDay, seedUsername } from './helpers/real-d1';
 
 const range = parseAdminPeriod('custom', '2025-01-01', '2025-01-02');
@@ -32,6 +33,8 @@ describe('paged chat directory', () => {
     expect(last.rows.at(-1)?.userId).toBe(521);
     expect(await getPage(99)).toEqual(last);
     expect((await getPage(1, 'words')).rows[0].userId).toBe(523);
+    expect((await getPage(1, 'rate', 'asc')).rows.slice(0, 3).map(row => row.rate)).toEqual([0, 2, null]);
+    expect((await getPage(1, 'rate', 'desc')).rows.slice(0, 3).map(row => row.rate)).toEqual([2, 0, null]);
     expect((await getPage(1, 'username', 'asc')).rows[0].userId).toBe(523);
     expect(await getAdminPeoplePage(d1.db, -9, range, { page: 2, sort: 'messages', dir: 'asc' }))
       .toEqual({ total: 0, page: 1, pages: 1, rows: [] });
@@ -41,6 +44,8 @@ describe('paged chat directory', () => {
     const d1 = createRealD1();
     seedUserDay(d1, { chatId: -1, userId: 11, day: '2024-12-01', messages: 10 });
     seedUsername(d1, -1, 13, 'current');
+    seedUserDay(d1, { chatId: -1, userId: 12, day: '2024-12-02', messages: 1 });
+    d1.sqlite.exec('UPDATE stats_daily_user SET last_message_ts=123 WHERE user_id=12');
     d1.sqlite.exec(`INSERT INTO stats_forwards(chat_id, message_id, day, user_id, username, source_type)
       VALUES (-1, 1, '2024-12-01', 12, 'old', 'other'), (-1, 2, '2024-12-02', 12, 'latest', 'other'),
              (-1, 3, '2024-12-02', 13, 'outdated', 'other')`);
@@ -49,6 +54,23 @@ describe('paged chat directory', () => {
     d1.sqlite.exec(migration);
     const { rows } = await getAdminPeoplePage(d1.db, -1, range, { sort: 'messages', dir: 'desc', page: 1 });
     expect(rows.map(row => [row.username, row.messages])).toEqual([['id11', 0], ['latest', 0], ['current', 0]]);
+    expect(d1.rows('SELECT last_message_ts FROM stats_chat_user_profile WHERE user_id=12'))
+      .toEqual([{ last_message_ts: 123 }]);
+  });
+
+  it('sorts mixed-case display names before paging and uses the selected language for mixed alphabets', async () => {
+    const d1 = createRealD1();
+    await recordKnownChatUsers(d1.db, { message: { chat: { id: -1, type: 'group' },
+      new_chat_members: ['Яна', 'андрей', 'Ёлка', 'жора', 'Alice'].map((first_name, index) => ({
+        id: index + 1, first_name,
+      })) } }, false);
+    const order = { sort: 'username', dir: 'asc', page: 1 } as const;
+    const names = async (language: 'ru' | 'en') => (await getAdminPeoplePage(d1.db, -1, range, order, language))
+      .rows.map(row => row.username);
+    expect(await names('ru')).toEqual(['андрей', 'Ёлка', 'жора', 'Яна', 'Alice']);
+    expect(await names('en')).toEqual(['Alice', 'андрей', 'Ёлка', 'жора', 'Яна']);
+    seedUsername(d1, -1, 1, 'Aaron');
+    expect((await names('en')).slice(0, 2)).toEqual(['Aaron', 'Alice']);
   });
 
   it.each(['page=0', 'page=-1', 'page=2.5', 'page=x', 'page=1e20', 'sort=other', 'dir=down'])(

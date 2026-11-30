@@ -251,15 +251,20 @@ describe("webhook", () => {
       new Request('https://bot.example' + path, { method: 'POST',
         headers: { 'X-Telegram-Bot-Api-Secret-Token': 's' }, body: JSON.stringify(update) }), options, ctx);
     const join = { message: { chat: group, new_chat_members: [alice, { id: 900, is_bot: true }] } };
+    d1.sqlite.prepare('INSERT INTO stats_chat_user_profile(chat_id,user_id,username) VALUES (?,?,?)')
+      .run(group.id, alice.id, 'id701');
     expect((await send(join, '/telegram/webhook')).status).toBe(200);
     expect((await send(join, '/tg/t/webhook')).status).toBe(200);
     const change = (id: number, isMember: boolean) => ({ chat_member: { chat: group,
       new_chat_member: { status: 'restricted', is_member: isMember, user: { id, first_name: 'Sam' } } } });
     expect((await send(change(702, true), '/tg/t/webhook')).status).toBe(200);
-    await send(change(703, false), '/telegram/webhook');
-    await send(change(704, true), '/telegram/webhook', { ...env, ENABLE_ACTIVITY_TRACKING: 'false' });
+    expect((await send(change(703, false), '/telegram/webhook')).status).toBe(200);
+    expect((await send(change(704, true), '/telegram/webhook', { ...env, ENABLE_ACTIVITY_TRACKING: 'false' })).status).toBe(200);
+    const past = { id: 705, username: 'former' };
+    expect((await send({ chat_member: { chat: group, old_chat_member: { status: 'member', user: past },
+      new_chat_member: { status: 'left', user: past } } }, '/telegram/webhook')).status).toBe(200);
     expect(d1.rows('SELECT last_message_ts FROM stats_chat_user_profile WHERE chat_id = -101'))
-      .toEqual([{ last_message_ts: null }, { last_message_ts: null }]);
+      .toEqual(Array(3).fill({ last_message_ts: null }));
     expect(d1.rows('SELECT * FROM stats_daily_user WHERE chat_id = -101')).toHaveLength(0);
     const request = (page: number, headers?: HeadersInit) => new Request(
       'http://localhost/admin/api/people?chatId=-101&period=today&page=' + page, { headers });
@@ -269,11 +274,26 @@ describe("webhook", () => {
     const res = await worker.fetch(request(1, headers), env, ctx);
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toContain('no-store');
-    expect(await res.json()).toMatchObject({ total: 2, rows: [
+    expect(await res.json()).toMatchObject({ total: 3, rows: [
       { userId: 701, username: 'alice', messages: 0 }, { userId: 702, username: 'Sam', messages: 0 },
+      { userId: 705, username: 'former', messages: 0 },
     ] });
     mockTelegramMembership('left');
     expect((await worker.fetch(request(2, headers), env, ctx)).status).toBe(403);
+  });
+
+  it('can omit the legacy list from the dashboard while retaining its rankings', async () => {
+    mockTelegramMembership('administrator');
+    seedUserDay(d1, { chatId: -101, userId: 701, day: '2025-01-01', messages: 4 });
+    const headers = await adminSessionHeaders();
+    const url = 'http://localhost/admin/api/chat?chatId=-101&period=custom&from=2025-01-01&to=2025-01-01';
+    for (const [query, expectedSize] of [['', 1], ['&includeAllUsers=0', 0]] as const) {
+      const res = await worker.fetch(new Request(url + query, { headers }), env, ctx);
+      expect(res.status).toBe(200);
+      const body = await res.json() as adminStatsModule.AdminChatStats;
+      expect(body.activity.allUsers).toHaveLength(expectedSize);
+      expect(body.activity.topUsers[0]).toMatchObject({ userId: '701', count: 4 });
+    }
   });
 
   it('counts manual forwards of text and media privately, once per destination message', async () => {

@@ -1916,8 +1916,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         state.peoplePage = data.page;
         renderPeopleRows(stats, data.rows);
         status.textContent = data.total ? '' : ${js('Пока нет известных участников.')};
-        document.getElementById('peoplePageLabel').textContent =
-          ${js('Страница')} + ' ' + data.page + ' / ' + data.pages + ' · ' + ${js('Всего')} + ' ' + formatNumber(data.total);
+        document.getElementById('peoplePageLabel').textContent = fmt(${js('Страница {page} из {pages} · Всего {total}')}, {
+          page: formatNumber(data.page), pages: formatNumber(data.pages), total: formatNumber(data.total)
+        });
         prev.disabled = data.page <= 1;
         next.disabled = data.page >= data.pages;
         pager.classList.toggle('hidden', data.pages < 2);
