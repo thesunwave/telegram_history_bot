@@ -57,7 +57,11 @@ export async function recordKnownChatUsers(db: D1Database, update: unknown, coun
   }
   const profiles = members.filter(user => !user?.is_bot && Number.isSafeInteger(user?.id) &&
     Number(user.id) > 0).map(user => {
-      const name = user.username || user.first_name || `id${user.id}`;
+      // Only handles go in username: reports render it as @username. A first name
+      // names a new silent member but never replaces a placeholder, so it cannot
+      // alternate with the id<N> that message counters write for users without a handle.
+      if (user.username) return { id: user.id, name: user.username, sortKey: null };
+      const name = user.first_name || `id${user.id}`;
       return { id: user.id, name, sortKey: directoryNameSortKey(name) };
     });
   if (!profiles.length) return;
@@ -65,8 +69,8 @@ export async function recordKnownChatUsers(db: D1Database, update: unknown, coun
   await db.prepare(`
     INSERT INTO stats_chat_user_profile (chat_id, user_id, username, name_sort_key)
     SELECT ?, value ->> '$.id', value ->> '$.name', value ->> '$.sortKey' FROM json_each(?) WHERE true
-    ON CONFLICT(chat_id, user_id) DO UPDATE SET username = excluded.username, name_sort_key = excluded.name_sort_key
-    WHERE stats_chat_user_profile.username = 'id' || excluded.user_id
+    ON CONFLICT(chat_id, user_id) DO UPDATE SET username = excluded.username, name_sort_key = NULL
+    WHERE excluded.name_sort_key IS NULL AND stats_chat_user_profile.username = 'id' || excluded.user_id
       AND excluded.username <> stats_chat_user_profile.username
   `).bind(chat.id, JSON.stringify(profiles)).run();
 }

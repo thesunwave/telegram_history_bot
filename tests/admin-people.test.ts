@@ -80,3 +80,18 @@ describe('paged chat directory', () => {
     'rejects invalid controls %s', query => expect(parsePeoplePage(new URLSearchParams(query))).toBeNull(),
   );
 });
+
+describe('directory names', () => {
+  it('never replaces a placeholder with a first name, so reports cannot @-mention it', async () => {
+    const d1 = createRealD1();
+    const chat = { id: -1, type: 'group' };
+    d1.sqlite.exec(`INSERT INTO stats_chat_user_profile(chat_id,user_id,username,last_message_ts)
+      VALUES (-1,702,'id702',100),(-1,703,'id703',100)`);
+    await recordKnownChatUsers(d1.db, { message: { chat, from: { id: 702, first_name: 'Sam' }, sticker: {} } }, false);
+    await recordKnownChatUsers(d1.db, { message: { chat, from: { id: 703, username: 'real' }, sticker: {} } }, false);
+    expect(d1.rows('SELECT user_id, username, name_sort_key FROM stats_chat_user_profile ORDER BY user_id')).toEqual([
+      { user_id: 702, username: 'id702', name_sort_key: null },
+      { user_id: 703, username: 'real', name_sort_key: null },
+    ]);
+  });
+});
