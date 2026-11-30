@@ -22,6 +22,7 @@ import {
 import { buildChatOverview, readInstanceModules } from './admin-groups';
 import { parseChatSettingsInput, readChatSettings, saveChatSettings } from '../core/chat-settings';
 import { getAdminMemberStatsFromD1 } from '../features/stats/admin-member-d1';
+import { getAdminPeoplePage, parsePeoplePage } from '../features/stats/admin-people-d1';
 import { getForwardStats } from '../features/stats/forward-stats';
 import { getAdminChatStats, parseAdminPeriod, type AdminDateRange } from './admin-stats';
 import { getAdminCriminalViolationDetails } from './admin-criminal';
@@ -485,7 +486,8 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
   }
 
   const forwardsRequest = url.pathname === `${ADMIN_PATH}/api/forwards`;
-  if ((url.pathname === `${ADMIN_PATH}/api/chat` || forwardsRequest) && req.method === 'GET') {
+  const peopleRequest = url.pathname === `${ADMIN_PATH}/api/people`;
+  if ((url.pathname === `${ADMIN_PATH}/api/chat` || forwardsRequest || peopleRequest) && req.method === 'GET') {
     const chatId = parseChatId(url);
     if (chatId === null) {
       return jsonError('chatId is required', 400);
@@ -508,6 +510,13 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
     }
 
     try {
+      if (peopleRequest) {
+        const page = parsePeoplePage(url.searchParams);
+        if (!page) return jsonError('invalid participant page or sort order', 400);
+        return Response.json(await getAdminPeoplePage(env.DB, chatId, period, page, resolveAdminLanguage(req)), {
+          headers: { 'Cache-Control': 'private, no-store' },
+        });
+      }
       if (forwardsRequest) {
         try {
           const rows = await getForwardStats(env.DB, chatId, period);
@@ -524,7 +533,8 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
           throw new AdminUnavailable();
         }
       }
-      return Response.json(await getAdminChatStats(env, chatId, period));
+      const includeAllUsers = url.searchParams.get('includeAllUsers') !== '0';
+      return Response.json(await getAdminChatStats(env, chatId, period, includeAllUsers));
     } catch (error) {
       if (error instanceof LiveProgressUnavailable) {
         return liveProgressUnavailableResponse(error);

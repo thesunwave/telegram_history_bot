@@ -127,6 +127,21 @@ expires under the retention policy.
   Disabling the conversation shelf in the group's `/achievements` menu removes
   the group's reply evidence and consent settings.
 
+**All members.** The People tab lists everyone the bot has observed in the selected
+chat, 25 per page. The date filter changes their counters. Someone who joined
+without posting, or last posted before the selected dates, appears with zero messages.
+Sorting applies to the full directory, including subsequent pages. The directory
+keeps historical participants and uses the activity-tracking setting for new observations.
+Telegram does not provide a full group roster. The bot can discover new members
+through join messages and membership updates. For the latter, make the bot a group
+administrator and include `chat_member` in the webhook’s allowed updates. New webhook
+registrations from `/admin/setup` include it automatically. For an existing custom
+webhook, re-register it with Telegram’s `setWebhook` using its original URL, secret
+token and delivery options. Add `chat_member` to the existing `allowed_updates`
+list and keep `drop_pending_updates` false. If the webhook uses Telegram’s default
+update set, preserve the update types your integration uses, including `message`,
+`my_chat_member` and `callback_query`.
+
 **Forwards.** The dashboard’s Forwards tab ranks members and sources by the number
 of manual forwards in a group during the selected period. This includes media.
 The data starts when the feature is enabled and follows the activity-tracking setting.

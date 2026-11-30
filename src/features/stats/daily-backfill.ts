@@ -345,6 +345,7 @@ const PROFILE_UPSERT = `
   SELECT ?, ?, ?, ? WHERE ${EPOCH_FENCE}
   ON CONFLICT(chat_id, user_id) DO UPDATE SET
     username = excluded.username,
+    name_sort_key = CASE WHEN excluded.username <> username THEN NULL ELSE name_sort_key END,
     last_message_ts = MAX(COALESCE(last_message_ts, 0), COALESCE(excluded.last_message_ts, 0))
   WHERE ${EPOCH_FENCE}
 `;

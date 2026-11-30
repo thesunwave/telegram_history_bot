@@ -431,10 +431,11 @@ export async function getAdminChatStatsFromD1(
   db: D1Database,
   chatId: number,
   range: AdminDateRange,
+  includeAllUsers = true,
 ): Promise<AdminChatStats> {
   const plan = createAdminStatsD1QueryPlan(db, chatId, range);
   const results = await db.batch(plan.statements);
-  return mapAdminChatStatsFromD1Results(chatId, range, results, plan.indexes);
+  return mapAdminChatStatsFromD1Results(chatId, range, results, plan.indexes, 'final', undefined, includeAllUsers);
 }
 
 /**
@@ -555,6 +556,7 @@ function mapAdminChatStatsFromD1Results(
   indexes: AdminStatsD1ResultIndexes,
   status: 'final' | 'provisional' = 'final',
   progress?: LiveProgressSnapshot,
+  includeAllUsers = true,
 ): AdminChatStats {
   const users = resultRows<User>(results, indexes.users);
   const dailyRows = resultRows<DayRow>(results, indexes.daily);
@@ -687,10 +689,9 @@ function mapAdminChatStatsFromD1Results(
     )
     .slice(0, TOP_LIMIT);
 
-  const allUsers = activityUsers
-    .filter((user) => user.message_count > 0)
+  const allUsers = includeAllUsers ? [...activityUsers]
     .sort((a, b) => b.message_count - a.message_count || byIdAsc(a, b))
-    .slice(0, ALL_USERS_LIMIT);
+    .slice(0, ALL_USERS_LIMIT) : [];
 
   const participants = activityUsers
     .filter((user) => user.active_days > 0)
