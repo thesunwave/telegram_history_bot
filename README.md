@@ -140,7 +140,7 @@ webhook, re-register it with Telegram’s `setWebhook` using its original URL, s
 token and delivery options. Add `chat_member` to the existing `allowed_updates`
 list and keep `drop_pending_updates` false. If the webhook uses Telegram’s default
 update set, preserve the update types your integration uses, including `message`,
-`edited_message`, `my_chat_member` and `callback_query`.
+`my_chat_member` and `callback_query`.
 
 **Forwards.** The dashboard’s Forwards tab ranks members and sources by the number
 of manual forwards in a group during the selected period. This includes media.

@@ -8,6 +8,16 @@ interface Member {
 }
 
 interface Group { id?: number; type?: string }
+
+/** Prefix the folded name with its alphabet group for Russian ascending order. */
+function directoryNameSortKey(name: string): string {
+  const folded = name.normalize('NFC').toLowerCase().replaceAll('ё', 'е');
+  if (/^\p{Script=Cyrillic}/u.test(folded)) return '1' + folded;
+  if (/^\p{Script=Latin}/u.test(folded)) return '2' + folded;
+  if (/^\p{Letter}/u.test(folded)) return '3' + folded;
+  return '0' + folded;
+}
+
 interface MemberUpdate {
   chat_member?: {
     chat?: Group;
@@ -48,9 +58,7 @@ export async function recordKnownChatUsers(db: D1Database, update: unknown, coun
   const profiles = members.filter(user => !user?.is_bot && Number.isSafeInteger(user?.id) &&
     Number(user.id) > 0).map(user => {
       const name = user.username || user.first_name || `id${user.id}`;
-      // SQLite lower() folds only ASCII. Fold Telegram display names before paging.
-      const sortKey = name.normalize('NFC').toLowerCase().replaceAll('ё', 'е');
-      return { id: user.id, name, sortKey };
+      return { id: user.id, name, sortKey: directoryNameSortKey(name) };
     });
   if (!profiles.length) return;
   // A service message may introduce several members in one delivery.

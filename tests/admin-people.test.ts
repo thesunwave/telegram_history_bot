@@ -61,16 +61,19 @@ describe('paged chat directory', () => {
   it('sorts mixed-case display names before paging and uses the selected language for mixed alphabets', async () => {
     const d1 = createRealD1();
     await recordKnownChatUsers(d1.db, { message: { chat: { id: -1, type: 'group' },
-      new_chat_members: ['Яна', 'андрей', 'Ёлка', 'жора', 'Alice'].map((first_name, index) => ({
+      new_chat_members: ['Яна', 'андрей', 'Ёлка', 'жора', 'Alice', 'Іван', '李', 'Βέρα', '123'].map((first_name, index) => ({
         id: index + 1, first_name,
       })) } }, false);
     const order = { sort: 'username', dir: 'asc', page: 1 } as const;
-    const names = async (language: 'ru' | 'en') => (await getAdminPeoplePage(d1.db, -1, range, order, language))
+    const names = async (language: 'ru' | 'en', dir: 'asc' | 'desc' = 'asc') =>
+      (await getAdminPeoplePage(d1.db, -1, range, { ...order, dir }, language))
       .rows.map(row => row.username);
-    expect(await names('ru')).toEqual(['андрей', 'Ёлка', 'жора', 'Яна', 'Alice']);
-    expect(await names('en')).toEqual(['Alice', 'андрей', 'Ёлка', 'жора', 'Яна']);
+    const ru = ['123', 'андрей', 'Ёлка', 'жора', 'Яна', 'Іван', 'Alice', 'Βέρα', '李'];
+    expect(await names('ru')).toEqual(ru);
+    expect(await names('ru', 'desc')).toEqual([...ru].reverse());
+    expect((await names('en')).slice(0, 2)).toEqual(['123', 'Alice']);
     seedUsername(d1, -1, 1, 'Aaron');
-    expect((await names('en')).slice(0, 2)).toEqual(['Aaron', 'Alice']);
+    expect((await names('en')).slice(0, 3)).toEqual(['123', 'Aaron', 'Alice']);
   });
 
   it.each(['page=0', 'page=-1', 'page=2.5', 'page=x', 'page=1e20', 'sort=other', 'dir=down'])(

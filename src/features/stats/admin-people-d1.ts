@@ -38,13 +38,11 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
   const { sort, dir, page } = options;
   const direction = dir === 'asc' ? 'ASC' : 'DESC';
   const name = "COALESCE(p.username, 'id' || ids.user_id)";
-  // Russian lists place Cyrillic before Latin. Digits and punctuation precede both.
-  const alphabet = sort === 'username' && language === 'ru'
-    ? `CASE WHEN ${name} GLOB '[А-Яа-яЁё]*' THEN 1 WHEN ${name} GLOB '[A-Za-z]*' THEN 2 ELSE 0 END ${direction},`
-    : '';
-  const order = sort === 'username'
-    ? "COALESCE(p.name_sort_key, lower(p.username), 'id' || ids.user_id)"
-    : sort;
+  // Legacy Telegram handles are ASCII. Descending order reverses the entire name key.
+  const nameKey = language === 'ru'
+    ? `COALESCE(p.name_sort_key, (CASE WHEN ${name} GLOB '[A-Za-z]*' THEN '2' ELSE '0' END) || lower(${name}))`
+    : `COALESCE(substr(p.name_sort_key, 2), lower(${name}))`;
+  const order = sort === 'username' ? nameKey : sort;
   try {
     const { results } = await db.prepare(`
       WITH activity AS (
@@ -68,7 +66,7 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
       FROM ids CROSS JOIN size
       LEFT JOIN stats_chat_user_profile p ON p.chat_id = ? AND p.user_id = ids.user_id
       LEFT JOIN activity a ON a.user_id = ids.user_id
-      ORDER BY ${alphabet} ${order} ${direction} NULLS LAST, messages DESC, ids.user_id ASC
+      ORDER BY ${order} ${direction} NULLS LAST, messages DESC, ids.user_id ASC
       LIMIT ${PAGE_SIZE} OFFSET MIN(?, (SELECT MAX(0, (total - 1) / ${PAGE_SIZE}) * ${PAGE_SIZE} FROM size))
     `).bind(chatId, range.from, range.to, chatId, PROFANITY_RATE_MIN_WORDS, chatId, (page - 1) * PAGE_SIZE)
       .all<PersonRow>();
