@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { URL as NodeURL } from 'node:url';
 import { getAdminPeoplePage, parsePeoplePage } from '../src/features/stats/admin-people-d1';
 import { parseAdminPeriod } from '../src/api/admin-stats';
 import { recordKnownChatUsers } from '../src/features/stats/known-chat-users';
-import { createRealD1, seedUserDay, seedUsername } from './helpers/real-d1';
+import { writeActivityAggregates } from '../src/features/stats/d1-aggregate-writer';
+import { createRealD1, seedUserDay, seedUsername, type RealD1 } from './helpers/real-d1';
+
+// The message-counter path, which renames a profile to the author's current handle.
+const countMessage = (d1: RealD1, userId: number, username: string) => writeActivityAggregates(d1.db, {
+  chatId: -1, day: '2025-01-01', userId, username, messageCount: 1, activityCount: 1, wordCount: 1, ts: 1_735_700_000,
+});
 
 const range = parseAdminPeriod('custom', '2025-01-01', '2025-01-02');
 
@@ -40,22 +44,26 @@ describe('paged chat directory', () => {
       .toEqual({ total: 0, page: 1, pages: 1, rows: [] });
   });
 
-  it('fills historical forward-only and counter-only users without overwriting known profiles', async () => {
+  it('lists historical forward-only users under their latest name without overriding profiles', async () => {
     const d1 = createRealD1();
-    seedUserDay(d1, { chatId: -1, userId: 11, day: '2024-12-01', messages: 10 });
     seedUsername(d1, -1, 13, 'current');
-    seedUserDay(d1, { chatId: -1, userId: 12, day: '2024-12-02', messages: 1 });
-    d1.sqlite.exec('UPDATE stats_daily_user SET last_message_ts=123 WHERE user_id=12');
     d1.sqlite.exec(`INSERT INTO stats_forwards(chat_id, message_id, day, user_id, username, source_type)
       VALUES (-1, 1, '2024-12-01', 12, 'old', 'other'), (-1, 2, '2024-12-02', 12, 'latest', 'other'),
-             (-1, 3, '2024-12-02', 13, 'outdated', 'other')`);
-    const migration = readFileSync(new NodeURL('../migrations/0025_known_chat_users.sql', import.meta.url), 'utf8');
-    d1.sqlite.exec(migration);
-    d1.sqlite.exec(migration);
-    const { rows } = await getAdminPeoplePage(d1.db, -1, range, { sort: 'messages', dir: 'desc', page: 1 });
-    expect(rows.map(row => [row.username, row.messages])).toEqual([['id11', 0], ['latest', 0], ['current', 0]]);
-    expect(d1.rows('SELECT last_message_ts FROM stats_chat_user_profile WHERE user_id=12'))
-      .toEqual([{ last_message_ts: 123 }]);
+             (-1, 3, '2024-12-02', 13, 'outdated', 'other'), (-2, 4, '2024-12-02', 14, 'elsewhere', 'other')`);
+    const page = await getAdminPeoplePage(d1.db, -1, range, { sort: 'username', dir: 'asc', page: 1 });
+    expect(page.total).toBe(2);
+    expect(page.rows.map(row => [row.userId, row.username, row.messages])).toEqual([[13, 'current', 0], [12, 'latest', 0]]);
+  });
+
+  it('drops a display-name sort key when message counters rename the profile', async () => {
+    const d1 = createRealD1();
+    await recordKnownChatUsers(d1.db, { message: { chat: { id: -1, type: 'group' },
+      new_chat_members: [{ id: 5, first_name: 'Яна' }] } }, false);
+    const before = d1.rows('SELECT name_sort_key FROM stats_chat_user_profile');
+    expect(before).toEqual([{ name_sort_key: '1яна' }]);
+    await countMessage(d1, 5, 'yana');
+    expect(d1.rows('SELECT username, name_sort_key FROM stats_chat_user_profile'))
+      .toEqual([{ username: 'yana', name_sort_key: null }]);
   });
 
   it('sorts mixed-case display names before paging and uses the selected language for mixed alphabets', async () => {
@@ -72,7 +80,7 @@ describe('paged chat directory', () => {
     expect(await names('ru')).toEqual(ru);
     expect(await names('ru', 'desc')).toEqual([...ru].reverse());
     expect((await names('en')).slice(0, 2)).toEqual(['123', 'Alice']);
-    seedUsername(d1, -1, 1, 'Aaron');
+    await countMessage(d1, 1, 'Aaron');
     expect((await names('en')).slice(0, 3)).toEqual(['123', 'Aaron', 'Alice']);
   });
 

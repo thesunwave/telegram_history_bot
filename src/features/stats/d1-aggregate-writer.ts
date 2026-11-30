@@ -141,6 +141,12 @@ const USER_PROFILE_UPSERT = `
         THEN excluded.username
       ELSE stats_chat_user_profile.username
     END,
+    -- A directory sort key belongs to the display name it was derived from.
+    name_sort_key = CASE
+      WHEN excluded.last_message_ts >= COALESCE(stats_chat_user_profile.last_message_ts, 0)
+        AND excluded.username <> stats_chat_user_profile.username THEN NULL
+      ELSE stats_chat_user_profile.name_sort_key
+    END,
     last_message_ts = MAX(COALESCE(stats_chat_user_profile.last_message_ts, 0), COALESCE(excluded.last_message_ts, 0))
 `;
 

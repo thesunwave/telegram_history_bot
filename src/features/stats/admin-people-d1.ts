@@ -37,7 +37,7 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
   options: NonNullable<ReturnType<typeof parsePeoplePage>>, language: AdminLanguage = 'ru') {
   const { sort, dir, page } = options;
   const direction = dir === 'asc' ? 'ASC' : 'DESC';
-  const name = "COALESCE(p.username, 'id' || ids.user_id)";
+  const name = "COALESCE(p.username, f.username, 'id' || ids.user_id)";
   // Legacy Telegram handles are ASCII. Descending order reverses the entire name key.
   const nameKey = language === 'ru'
     ? `COALESCE(p.name_sort_key, (CASE WHEN ${name} GLOB '[A-Za-z]*' THEN '2' ELSE '0' END) || lower(${name}))`
@@ -51,9 +51,15 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
           SUM(profanity_count) AS profanity, SUM(criminal_count) AS criminal
         FROM stats_daily_user WHERE chat_id = ? AND day BETWEEN ? AND ? AND user_id > 0
         GROUP BY user_id
+      ), forwarders AS (
+        -- Manual forwards predate directory profiles. SQLite takes username from
+        -- the row with the largest (unique in this chat) message_id.
+        SELECT user_id, username, MAX(message_id) FROM stats_forwards
+        WHERE chat_id = ? AND user_id > 0 GROUP BY user_id
       ), ids AS (
         SELECT user_id FROM stats_chat_user_profile WHERE chat_id = ? AND user_id > 0
         UNION SELECT user_id FROM activity
+        UNION SELECT user_id FROM forwarders
       ), size AS (SELECT COUNT(*) AS total FROM ids)
       SELECT ids.user_id AS userId, ${name} AS username,
         COALESCE(a.messages, 0) AS messages, COALESCE(a.words, 0) AS words,
@@ -66,9 +72,10 @@ export async function getAdminPeoplePage(db: D1Database, chatId: number, range: 
       FROM ids CROSS JOIN size
       LEFT JOIN stats_chat_user_profile p ON p.chat_id = ? AND p.user_id = ids.user_id
       LEFT JOIN activity a ON a.user_id = ids.user_id
+      LEFT JOIN forwarders f ON p.user_id IS NULL AND f.user_id = ids.user_id
       ORDER BY ${order} ${direction} NULLS LAST, messages DESC, ids.user_id ASC
       LIMIT ${PAGE_SIZE} OFFSET MIN(?, (SELECT MAX(0, (total - 1) / ${PAGE_SIZE}) * ${PAGE_SIZE} FROM size))
-    `).bind(chatId, range.from, range.to, chatId, PROFANITY_RATE_MIN_WORDS, chatId, (page - 1) * PAGE_SIZE)
+    `).bind(chatId, range.from, range.to, chatId, chatId, PROFANITY_RATE_MIN_WORDS, chatId, (page - 1) * PAGE_SIZE)
       .all<PersonRow>();
     const total = results[0]?.total ?? 0;
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
