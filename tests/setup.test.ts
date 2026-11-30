@@ -318,7 +318,7 @@ describe('owner setup', () => {
     expect(calls[0].url).toContain('/setWebhook');
     expect(calls[0].body.url).toBe(origin + '/telegram/webhook');
     expect(calls[0].body.secret_token).toBe(await getWebhookSecret(env));
-    expect(calls[0].body.allowed_updates).toEqual(['message', 'edited_message', 'my_chat_member', 'callback_query']);
+    expect(calls[0].body.allowed_updates).toEqual(['message', 'edited_message', 'my_chat_member', 'callback_query', 'chat_member']);
   });
 
   describe('repairing button delivery', () => {

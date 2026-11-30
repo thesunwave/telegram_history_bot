@@ -406,6 +406,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     .weekRhythm span { width: 10px; height: 18px; border-radius: 3px; }
     .peopleTable { min-width: 920px; }
     .peopleSort { display: none; }
+    .peoplePager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 
     .heatmap-inactive { background: var(--track); }
     .heatmap-active { background: var(--accent-mid); }
@@ -830,6 +831,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
                   <tbody id="peopleRows"></tbody>
                 </table>
               </div>
+              <p class="muted" id="peopleStatus" role="status"></p>
+              <button type="button" id="peopleRetry" class="secondary hidden">${h('Повторить')}</button>
+              <nav id="peoplePager" class="peoplePager hidden" aria-label="${h('Страницы списка участников')}">
+                <button type="button" id="peoplePrev" class="secondary">${h('Назад')}</button>
+                <span id="peoplePageLabel" class="num" aria-live="polite"></span>
+                <button type="button" id="peopleNext" class="secondary">${h('Далее')}</button>
+              </nav>
             </section>
             <section class="card">
               <div class="cardHead">
@@ -1110,6 +1118,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       achievementChatId: null,
       currentActivity: null,
       leaderMetric: 'messages',
+      peoplePage: 1,
+      peopleRequestId: 0,
       peopleSort: { key: 'messages', dir: -1 },
       profanitySort: 'rate',
       criminalDetailsRequestId: 0,
@@ -1457,6 +1467,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const url = new URL('/admin/api/chat', window.location.origin);
       url.searchParams.set('chatId', chatId);
       url.searchParams.set('period', period);
+      url.searchParams.set('includeAllUsers', '0');
 
       if (period === 'custom') {
         const from = document.getElementById('dateFrom').value;
@@ -1516,6 +1527,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (name === 'lab' && state.chatId && !state.shadowPayload) {
         loadShadowComparisons();
       }
+      if (name === 'people' && !state.loading) void loadPeoplePage(state.peoplePage);
       if (name === 'forwards' && !state.loading) void loadForwardStats();
       if (name === 'achievements' && state.chatId) void loadAchievements();
       // Charts drawn while hidden have zero size; redraw them once visible.
@@ -1527,6 +1539,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function renderDashboardSkeleton() {
       state.loading = true;
       state.forwardRequestId += 1;
+      state.peopleRequestId += 1;
+      state.peoplePage = 1;
       document.getElementById('forwardReport').classList.add('hidden');
       document.getElementById('forwardStatus').textContent = ${js('Загрузка...')};
       closeCriminalDetails();
@@ -1874,55 +1888,45 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       { key: 'rhythm', label: ${js('Ритм по дням недели')}, sortable: false }
     ];
 
-    function mergePeople(stats) {
-      const people = new Map();
-      const entry = (userId, username) => {
-        const key = String(userId);
-        if (!people.has(key)) {
-          people.set(key, {
-            userId: key, username: username || 'id' + key, messages: 0, words: 0, wordsPerMessage: 0,
-            voiceMinutes: 0, videoNoteMinutes: 0, profanity: 0, rate: null, criminal: 0, sentence: ''
-          });
-        }
-        return people.get(key);
-      };
-      const activity = stats.activity || {};
-      for (const row of [
-        ...(activity.allUsers || []),
-        ...(activity.topUsers || []), ...(activity.topTalkers || []),
-        ...(activity.topVoiceUsers || []), ...(activity.topVideoNoteUsers || [])
-      ]) {
-        const person = entry(row.userId, row.username);
-        person.messages = Number(row.count) || 0;
-        person.words = Number(row.words) || 0;
-        person.wordsPerMessage = Number(row.wordsPerMessage) || 0;
-        person.voiceMinutes = Number(row.voiceMinutes) || 0;
-        person.videoNoteMinutes = Number(row.videoNoteMinutes) || 0;
+    async function loadPeoplePage(page = 1) {
+      const stats = state.stats;
+      if (!stats?.range || String(stats.chatId) !== String(state.chatId)) return;
+      const requestId = ++state.peopleRequestId;
+      state.peoplePage = page;
+      const status = document.getElementById('peopleStatus');
+      const retry = document.getElementById('peopleRetry');
+      const pager = document.getElementById('peoplePager');
+      const prev = document.getElementById('peoplePrev');
+      const next = document.getElementById('peopleNext');
+      prev.disabled = next.disabled = true;
+      retry.classList.add('hidden');
+      status.textContent = ${js('Загрузка...')};
+      document.getElementById('peopleRows').replaceChildren();
+      renderPeopleHeader();
+      const params = new URLSearchParams({
+        chatId: state.chatId, period: 'custom', from: stats.range.from, to: stats.range.to,
+        page: String(page), sort: state.peopleSort.key, dir: state.peopleSort.dir < 0 ? 'desc' : 'asc'
+      });
+      try {
+        const res = await fetch('/admin/api/people?' + params, { cache: 'no-store' });
+        if (res.status === 401) return redirectToLogin();
+        if (!res.ok) throw new Error('participant list unavailable');
+        const data = await res.json();
+        if (requestId !== state.peopleRequestId) return;
+        state.peoplePage = data.page;
+        renderPeopleRows(stats, data.rows);
+        status.textContent = data.total ? '' : ${js('Пока нет известных участников.')};
+        document.getElementById('peoplePageLabel').textContent =
+          ${js('Страница')} + ' ' + data.page + ' / ' + data.pages + ' · ' + ${js('Всего')} + ' ' + formatNumber(data.total);
+        prev.disabled = data.page <= 1;
+        next.disabled = data.page >= data.pages;
+        pager.classList.toggle('hidden', data.pages < 2);
+      } catch {
+        if (requestId !== state.peopleRequestId) return;
+        status.textContent = ${js('Не удалось загрузить список участников.')};
+        pager.classList.add('hidden');
+        retry.classList.remove('hidden');
       }
-      // allUsers carries per-person profanity and criminal counts beyond the top-10 lists.
-      for (const row of activity.allUsers || []) {
-        const person = entry(row.userId, row.username);
-        person.profanity = Number(row.profanityCount) || 0;
-        person.rate = row.profanityRate === null || row.profanityRate === undefined ? null : Number(row.profanityRate) || 0;
-        person.criminal = Number(row.criminalCount) || 0;
-        person.fromAllUsers = true;
-      }
-      for (const row of stats.profanity?.topUsers || []) {
-        entry(row.userId, row.username).profanity = Number(row.count) || 0;
-      }
-      for (const row of stats.profanity?.topRateUsers || []) {
-        const person = entry(row.userId, row.username);
-        person.rate = Number(row.rate) || 0;
-        person.profanity = Math.max(person.profanity, Number(row.profanityCount) || 0);
-      }
-      for (const row of stats.criminal?.topUsers || []) {
-        const person = entry(row.userId, row.username);
-        // Keep one count source per column: allUsers' daily criminal_count wins,
-        // the top list only adds the sentence (and covers users missing from allUsers).
-        if (!person.fromAllUsers) person.criminal = Number(row.count) || 0;
-        person.sentence = formatSentence(row);
-      }
-      return [...people.values()];
     }
 
     function weekRhythmLevels(participant) {
@@ -1932,7 +1936,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       ));
     }
 
-    function renderPeople(stats) {
+    function renderPeopleHeader() {
       const head = document.getElementById('peopleHead');
       head.replaceChildren();
       for (const column of PEOPLE_COLUMNS) {
@@ -1950,7 +1954,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             state.peopleSort = active
               ? { key: column.key, dir: -state.peopleSort.dir }
               : { key: column.key, dir: column.key === 'username' ? 1 : -1 };
-            renderPeople(state.stats);
+            void loadPeoplePage();
           });
           th.append(button);
         }
@@ -1958,24 +1962,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
 
       renderPeopleSortSelect();
+    }
 
+    function renderPeopleRows(stats, people) {
       const tbody = document.getElementById('peopleRows');
-      tbody.replaceChildren();
-      const people = mergePeople(stats);
-      if (!people.length) {
-        const tr = el('tr');
-        const td = el('td', 'muted peopleEmpty peopleWide', ${js('Нет данных')});
-        td.colSpan = PEOPLE_COLUMNS.length;
-        tr.append(td);
-        tbody.append(tr);
-        return;
-      }
-      const { key, dir } = state.peopleSort;
-      people.sort((a, b) => {
-        if (key === 'username') return dir * String(a.username).localeCompare(String(b.username), 'ru');
-        return dir * ((Number(a[key]) || 0) - (Number(b[key]) || 0)) || b.messages - a.messages;
-      });
-      const maxMessages = Math.max(...people.map(person => person.messages), 0);
+      const maxMessages = Number(stats.activity?.topUsers?.[0]?.count) || 0;
+      const sentences = new Map((stats.criminal?.topUsers || []).map(row => [String(row.userId), formatSentence(row)]));
       // Join on userId: the timeline renames users without a username.
       const timeline = new Map(
         (stats.activity?.participantTimeline?.participants || []).map(participant => [String(participant.userId), participant])
@@ -2005,7 +1997,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           rhythmCell.textContent = '—';
         }
 
-        const criminalCell = el('td', 'years', person.criminal ? person.criminal + (person.sentence ? ' · ' + person.sentence : '') : '—');
+        const sentence = sentences.get(String(person.userId));
+        const criminalCell = el('td', 'years', person.criminal ? person.criminal + (sentence ? ' · ' + sentence : '') : '—');
         tr.append(
           nameCell,
           messagesCell,
@@ -2033,7 +2026,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         }
         select.addEventListener('change', () => {
           state.peopleSort = { key: select.value, dir: select.value === 'username' ? 1 : -1 };
-          renderPeople(state.stats);
+          void loadPeoplePage();
         });
       }
       select.value = state.peopleSort.key;
@@ -3665,7 +3658,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function renderStats(stats) {
       state.stats = stats;
       renderOverview(stats);
-      renderPeople(stats);
+      if (state.view === 'people' && stats.range) void loadPeoplePage();
       renderActivityHeatmap(stats.activity?.participantTimeline);
       renderMedia(stats);
       if (state.view === 'forwards' && stats.range) void loadForwardStats();
@@ -3831,6 +3824,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (state.loading && state.view === 'achievements') void loadAchievements();
       else void loadDashboard();
     });
+    document.getElementById('peoplePrev').addEventListener('click', () => void loadPeoplePage(state.peoplePage - 1));
+    document.getElementById('peopleNext').addEventListener('click', () => void loadPeoplePage(state.peoplePage + 1));
+    document.getElementById('peopleRetry').addEventListener('click', () => void loadPeoplePage(state.peoplePage));
     document.getElementById('achievementRetry').addEventListener('click', () => void loadAchievements());
     document.addEventListener('visibilitychange', refreshVisibleAchievements);
     window.setInterval(refreshVisibleAchievements, 60_000);

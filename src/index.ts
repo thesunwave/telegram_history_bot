@@ -24,6 +24,7 @@ import { announceBadges } from "./features/achievements/announce";
 import { ACHIEVEMENT_CRON, runAchievementJobs } from "./features/achievements/jobs";
 import { handleAdminRequest } from "./api/admin";
 import { recordBotMembership } from "./api/admin-installations";
+import { recordKnownChatUsers } from "./features/stats/known-chat-users";
 import { telegramLoginConfig, telegramLoginSession } from "./api/telegram-oidc";
 import { CountersDO } from "./durable-objects/counters-do";
 import { DayBlockManager } from "./durable-objects/day-block-manager";
@@ -82,6 +83,15 @@ function adminUnavailableResponse(requestId: string): Response {
 }
 
 async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionContext, origin: string) {
+  const message = getTextMessage(update);
+  if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false') {
+    try {
+      await recordKnownChatUsers(env.DB, update, !!message && !message.text?.startsWith('/'));
+    } catch {
+      Logger.warn('Chat member directory write failed', { op: 'recordKnownChatUsers' });
+      return new Response("Chat member directory temporarily unavailable", { status: 503 });
+    }
+  }
   if (await handleAchievementUpdate(env, update)) return Response.json({});
   if (!(await recordForwardedUpdate(update, env))) {
     return new Response("Forward statistics temporarily unavailable", { status: 503 });
@@ -112,7 +122,6 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
   } catch {
     Logger.warn('Achievement activity unavailable', { op: 'observeAchievementActivity' });
   }
-  const message = getTextMessage(update);
   await recordMessage(message, env, ctx);
   ctx.waitUntil(handleUpdate(message, env, origin));
   return Response.json({});

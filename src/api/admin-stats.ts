@@ -73,7 +73,7 @@ export interface AdminChatStats {
     topTalkers: AdminUserCount[];
     topVoiceUsers: AdminUserCount[];
     topVideoNoteUsers: AdminUserCount[];
-    /** Every participant with messages in the range, capped for response size. */
+    /** Legacy, capped list of active authors. The People tab uses /admin/api/people. */
     allUsers: Array<
       AdminUserCount & {
         profanityCount: number;
@@ -253,13 +253,14 @@ export async function getAdminChatStats(
   env: Env,
   chatId: number,
   range: AdminDateRange,
+  includeAllUsers = true,
 ): Promise<AdminChatStats> {
   try {
     // D1 aggregate success is served directly. Missing coverage/progress
     // metadata never makes a successful read not-ready: no aggregate rows mean
     // zero stats for the requested days (KV-equivalent behavior). No KV,
     // CountersDO, or readiness classification is involved on this path.
-    return await getAdminChatStatsFromD1(env.DB, chatId, range);
+    return await getAdminChatStatsFromD1(env.DB, chatId, range, includeAllUsers);
   } catch (error) {
     // D1 is the only admin stats storage: any aggregate read failure surfaces
     // the structured AdminUnavailable (503). Legacy KV is never consulted.
