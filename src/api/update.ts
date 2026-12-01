@@ -888,7 +888,11 @@ async function ensureCanResetChatStats(env: Env, msg: any): Promise<boolean> {
   if (typeof userId === 'number' && Number.isFinite(userId)) {
     try {
       allowed = await isTelegramUserChatAdmin(env, chatId, userId);
-    } catch {
+    } catch (error) {
+      Logger.warn('Chat admin check failed, denying stats reset', {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       allowed = false;
     }
   }
