@@ -119,10 +119,12 @@ describe('renderAdminHtml', () => {
       },
     });
 
-    for (const view of ['overview', 'people', 'media', 'profanity', 'criminal', 'notifications', 'lab']) {
+    for (const view of ['overview', 'people', 'media', 'profanity', 'criminal', 'lab']) {
       expect(html).toContain(`href="#${view}" data-view-link="${view}"`);
       expect(html).toMatch(new RegExp(`<section class="view[^"]*" data-view="${view}"`));
     }
+    // Automatic notifications are not implemented yet, so the dashboard hides that view.
+    expect(html).not.toContain('data-view-link="notifications"');
     expect(html).toContain('function showView');
     expect(html).toContain('function currentViewFromHash');
     expect(html).toContain("window.addEventListener('hashchange'");

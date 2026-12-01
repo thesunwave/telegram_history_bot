@@ -684,7 +684,6 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       <nav class="navGroup settings" aria-label="${h('Настройки')}">
         <a class="navLink" href="#chats" data-view-link="chats">${navIcon('chats')}<span>${h('Все чаты')}</span></a>
         <a class="navLink" href="#modules" data-view-link="modules">${navIcon('modules')}<span>${h('Модули')}</span></a>
-        <a class="navLink" href="#notifications" data-view-link="notifications">${navIcon('notifications')}<span>${h('Уведомления')}</span></a>
         <a class="navLink" href="#lab" data-view-link="lab">${navIcon('lab')}<span>${h('Модели')}</span></a>
         ${setupLink}
         ${installationsLink}
@@ -1096,7 +1095,6 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       achievements: ${js('Достижения')},
       profanity: ${js('Мат')},
       criminal: ${js('УК РФ')},
-      notifications: ${js('Автоуведомления')},
       lab: ${js('Лаборатория моделей')},
       chats: ${js('Все чаты')},
       modules: ${js('Модули чата')}

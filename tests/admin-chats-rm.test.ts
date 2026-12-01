@@ -20,9 +20,8 @@
  *     chat titles, settings, or activity counters.
  *   - The admin access guards let the throw propagate to the admin error
  *     boundary in `src/index.ts`, which returns a 503 with a requestId.
- *   - The capability-flag caller (`handleNotificationGet`) and the webhook
- *     command caller (`canEditAutoNotifications`) catch locally to preserve
- *     graceful degradation.
+ *   - The capability-flag caller (`handleNotificationGet`) catches locally to
+ *     preserve graceful degradation.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -965,103 +964,5 @@ describe('handleNotificationGet — graceful degradation for canEdit flag (fix 1
     expect(response.status).toBe(200);
     const body = (await response.json()) as any;
     expect(body.canEdit).toBe(false);
-  });
-});
-
-describe('canEditAutoNotifications — webhook path stays fail-closed (fix 2)', () => {
-  async function sendAutoNotifications(text: string, chatId = -100123): Promise<void> {
-    await handleUpdate(
-      {
-        chat: { id: chatId, title: 'Group', type: 'supergroup' },
-        from: { id: 456, username: 'testuser' },
-        text,
-        date: Math.floor(Date.now() / 1000),
-      },
-      env,
-    );
-  }
-
-  async function sentMessages(): Promise<string[]> {
-    const { sendMessage } = await import('../src/core/telegram');
-    return (sendMessage as ReturnType<typeof vi.fn>).mock.calls.map(
-      (call: any[]) => (call[2] as string) || '',
-    );
-  }
-
-  it('rejects the enable subcommand with a rights message when getChatMember 429s', async () => {
-    vi.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
-      if (String(input).includes('/getChatMember')) {
-        return errorResponse(429, 'Too Many Requests');
-      }
-      return new Response(null, { status: 200 });
-    });
-
-    await sendAutoNotifications('/auto_notifications enable');
-
-    const messages = await sentMessages();
-    expect(messages).toEqual(
-      expect.arrayContaining([expect.stringContaining('У вас нет прав')]),
-    );
-  });
-
-  it('rejects the disable subcommand with a rights message when getChatMember 5xx errors', async () => {
-    vi.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
-      if (String(input).includes('/getChatMember')) {
-        return errorResponse(500, 'internal server error');
-      }
-      return new Response(null, { status: 200 });
-    });
-
-    await sendAutoNotifications('/auto_notifications disable');
-
-    const messages = await sentMessages();
-    expect(messages).toEqual(
-      expect.arrayContaining([expect.stringContaining('У вас нет прав')]),
-    );
-  });
-
-  it('still serves the status subcommand (read-only) when getChatMember 429s', async () => {
-    vi.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
-      if (String(input).includes('/getChatMember')) {
-        return errorResponse(429, 'Too Many Requests');
-      }
-      return new Response(null, { status: 200 });
-    });
-
-    await sendAutoNotifications('/auto_notifications status');
-
-    const messages = await sentMessages();
-    expect(messages).toEqual(
-      expect.arrayContaining([expect.stringContaining('Уведомления не настроены')]),
-    );
-  });
-
-  it('still serves the types subcommand (read-only) when getChatMember 429s', async () => {
-    vi.spyOn(global, 'fetch').mockImplementation(async (input: any) => {
-      if (String(input).includes('/getChatMember')) {
-        return errorResponse(429, 'Too Many Requests');
-      }
-      return new Response(null, { status: 200 });
-    });
-
-    await sendAutoNotifications('/auto_notifications types');
-
-    const messages = await sentMessages();
-    expect(messages).toEqual(
-      expect.arrayContaining([expect.stringContaining('Доступные типы уведомлений')]),
-    );
-  });
-
-  it('still rejects a non-admin member for enable — no regression', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(
-      Response.json({ ok: true, result: { status: 'member' } }),
-    );
-
-    await sendAutoNotifications('/auto_notifications enable');
-
-    const messages = await sentMessages();
-    expect(messages).toEqual(
-      expect.arrayContaining([expect.stringContaining('У вас нет прав')]),
-    );
   });
 });

@@ -11,6 +11,6 @@ This folder keeps project documentation organized by purpose.
 - docs/images/ — screenshots referenced from README and docs
 
 ## Naming
-- Use lowercase kebab-case for filenames (e.g., "auto-notifications-guide.md").
+- Use lowercase kebab-case for filenames (e.g., "admin-guide.md").
 - Keep titles inside files in Title Case.
 - Prefer short, specific names that match the content purpose.
