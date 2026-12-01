@@ -29,6 +29,7 @@ import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
 import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink } from './dashboard-link';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
+import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
 
 function isTestEnvironment(env: Env): boolean {
   // Check if we're in a test environment by looking for test-specific values
@@ -90,6 +91,11 @@ export function buildHelpText(env: Env): string {
     `/criminal_top [n] [period] – топ N нарушителей УК РФ${criminalLabel}`,
     `/criminal_backfill [n|today|week|month] – админский replay последних сообщений${criminalLabel}`,
     'period: today | week | month',
+    '',
+    'Данные',
+    '/forget_chat – удалить сообщения, статистику и достижения этого чата ' +
+      '(админ группы или владелец лички; настройки анализов и доступа к дашборду ' +
+      'сохраняются, настройки уведомлений удаляются)',
     '',
     '/help – показать эту справку',
   ].join('\n');
@@ -770,6 +776,8 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
     if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetCriminalCounters(env, chatId);
     await sendMessage(env, chatId, 'Счетчики нарушений УК РФ сброшены');
+  } else if (command.name === '/forget_chat') {
+    await handleForgetChatCommand(env, msg, command.args);
   } else if (command.name === '/help') {
     await sendMessage(env, chatId, buildHelpText(env));
   }

@@ -33,6 +33,10 @@ import { ProviderInitializer } from "./core/providers/provider-init";
 import { Logger } from "./core/logger";
 import { withRuntimeSettings } from "./core/runtime-settings";
 import { getWebhookSecret } from "./core/webhook-secret";
+import { continueChatErasures } from "./features/privacy/chat-erasure";
+import { installLogRedaction } from "./core/log-redaction";
+import { migrateLegacyWebhook } from "./api/setup-webhook";
+import { telegramApi } from "./api/setup";
 import {
   BACKFILL_CRON,
   DAILY_SUMMARY_CRON,
@@ -45,6 +49,9 @@ import type {
   ExecutionContext,
   ScheduledEvent,
 } from "@cloudflare/workers-types";
+
+// Workers Logs must never receive message text, raw IDs or secrets (#174).
+installLogRedaction();
 
 const ADMIN_UNAVAILABLE_ERROR_CODE = "ADMIN_UNAVAILABLE";
 
@@ -374,11 +381,15 @@ export default {
       }
       Logger.debug(env, "webhook received", {
         updateType: (update as any).message ? "message" : "other",
-        chatId: (update as any).message?.chat?.id,
-        messageId: (update as any).message?.message_id,
         hasText: !!(update as any).message?.text,
         isBot: (update as any).message?.from?.is_bot,
       });
+      // The token is in this URL. Move Telegram to /telegram/webhook (#174).
+      ctx.waitUntil(migrateLegacyWebhook(env, url.origin, (method, args) => telegramApi(env, method, args))
+        .then((result) => {
+          if (result === 'migrated') Logger.info(env, "Legacy webhook moved to tokenless path");
+        })
+        .catch(() => Logger.warn("Legacy webhook migration failed", { op: "webhookMigration" })));
 
       return acceptTelegramUpdate(update, env, ctx, url.origin);
     }
@@ -862,6 +873,12 @@ export default {
     // original behavior; any unknown cron no-ops safely.
     const cron = event && typeof event.cron === "string" ? event.cron : "";
     if (cron === ACHIEVEMENT_CRON) {
+      // Finish the oldest /forget_chat request whose cleanup did not fit in one run.
+      try {
+        await continueChatErasures(env);
+      } catch {
+        Logger.warn('Chat erasure continuation unavailable', { op: 'chatErasure' });
+      }
       if (env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' && String(env.ENABLE_ACTIVITY_TRACKING) !== 'false') {
         await runAchievementJobs(env, new Date(event.scheduledTime));
       }

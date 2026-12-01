@@ -18,6 +18,7 @@ import {
   type ProfanityCounterTotals,
 } from '../features/stats/d1-counter-reader';
 import { deleteChatStats, type StatsResetScope } from '../features/stats/stats-d1-queries';
+import { eraseChatD1Rows } from '../features/privacy/chat-erasure';
 import {
   applyCompletion,
   applyFailure,
@@ -603,6 +604,23 @@ export class CountersDO {
         logCounterOperationError('reset', err);
         return new Response('error', { status: 500 });
       }
+    } else if (endpoint === '/forget') {
+      let chatId: number;
+      try {
+        const body = (await request.json()) as { chatId?: unknown };
+        if (typeof body.chatId !== 'number' || !Number.isSafeInteger(body.chatId))
+          throw new Error('invalid forget payload');
+        chatId = body.chatId;
+      } catch {
+        return new Response('Bad request', { status: 400 });
+      }
+      try {
+        const d1Rows = await this.state.blockConcurrencyWhile(() => this.forgetChat(chatId));
+        return Response.json({ d1Rows });
+      } catch (err: unknown) {
+        logCounterOperationError('forget', err);
+        return new Response('error', { status: 500 });
+      }
     } else if (endpoint === '/batch') {
       return await this.processBatchRequest(request);
     }
@@ -959,6 +977,17 @@ export class CountersDO {
         : ['tot:c:'];
     for (const prefix of prefixes) await this.deleteStorageByPrefix(prefix);
     if (this.env.DB) await deleteChatStats(this.env, chatId, scope);
+  }
+
+  /**
+   * Full erasure for /forget_chat: every cached total, idempotency marker and
+   * pipeline state goes, then every D1 row for the chat, all under the DO lock.
+   */
+  private async forgetChat(chatId: number): Promise<number> {
+    const durable = (this.state as unknown as { storage?: { deleteAll?: () => Promise<void> } }).storage;
+    if (durable && typeof durable.deleteAll === 'function') await durable.deleteAll();
+    else await this.deleteStorageByPrefix('');
+    return this.env.DB ? eraseChatD1Rows(this.env.DB, chatId) : 0;
   }
 
   private async incrementProfanityCounters(payload: ProfanityIncrementPayload) {

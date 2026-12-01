@@ -110,7 +110,7 @@ expires under the retention policy.
   after 30 days (a failed or skipped cleanup run leaves them longer); analysis results may include short quotes. Both are off by
   default on a new self-hosted install; the hosted @stat_history_bot runs
   criminal analysis.
-- Counters and usernames do not expire automatically yet.
+- Counters and usernames do not expire automatically; `/forget_chat` removes them (see below).
 - A group that enables **achievements** keeps its group ID, weekly activity totals
   and earned badges. Members participate automatically when the bot observes
   their activity. A personal album saves the member's Telegram ID for that group,
@@ -150,7 +150,7 @@ to deduplicate deliveries. For channel sources it keeps the channel ID, title an
 username when supplied. Person and other sources are counted by category.
 Forwarded content, original message IDs and original user details are discarded.
 Forward records follow the same retention as the activity counters and are cleared
-by `/reset`.
+by `/reset` and `/forget_chat`.
 
 **Where it lives.** With [@stat_history_bot](https://t.me/stat_history_bot) the
 data is in the maintainer's Cloudflare account. With your own instance it is only
@@ -171,12 +171,62 @@ status/dates and the last-message timestamp. This directory is visible only to t
 configured or paired bot owner through Telegram sign-in. It does not grant access
 to other users' private message content or their chat statistics dashboards.
 
-**Deleting it.** `/reset` clears all counters for the chat; `/profanity_reset`
-and `/criminal_reset` clear those analyses. Removing the bot stops collection,
-and stored message text then expires with the retention period. One-step
-deletion of everything about a chat, including usernames and metadata, is
-tracked in [#173](https://github.com/thesunwave/telegram_history_bot/issues/173).
+**Deleting it.** A chat administrator (or the owner of a private dialog with the
+bot) can send `/forget_chat`. The bot explains what will go, and
+`/forget_chat confirm` then deletes, for that chat:
+
+- saved message text (Durable Object day blocks and their KV copies, single-message
+  fallback keys) and the queue of messages waiting for criminal analysis;
+- every D1 row keyed by the chat: daily statistics, activity, forwards, coverage and
+  pipeline state, the member directory with usernames, summaries, profanity words,
+  criminal-analysis results with their quotes, achievements, albums and reply
+  evidence;
+- the counters Durable Object, legacy `COUNTERS` KV keys (so the statistics backfill
+  cannot bring them back), the chat title used by the dashboard, notification
+  settings and scheduled notifications, and stored model-comparison samples;
+- a member's global username record when that member is not known in any other chat.
+
+The bot replies with how many database records and storage keys it deleted in that
+run. If a large chat does not fit into one run, the reply says so and the
+five-minute cron finishes the rest without another message.
+
+What stays: the chat's own settings (which analyses are off, who may open the
+dashboard), because deleting them would silently re-enable analyses, and the record
+of whether the bot is in the chat. Neither contains messages; the settings record
+keeps the display name of the administrator who last changed them. Analysis caches keyed
+by a hash of a message's text are not tied to a chat and expire on their own
+(criminal analysis 24 hours, profanity 4 hours, prefilter verdicts up to 30 days).
+If the bot stays in the group, new messages are collected again; remove the bot
+afterwards if you want collection to stop. Cloudflare's own backups (D1 Time Travel keeps 7 to 30 days
+depending on plan), Workers Logs, Telegram, and any AI provider that already processed a
+message are outside what the bot can delete.
+
+`/reset` is narrower: it clears the counters and daily statistics but keeps the member
+directory, message history and achievements. `/profanity_reset` and
+`/criminal_reset` clear only those analyses.
+
 On your own instance you can also delete anything from the Cloudflare dashboard.
+
+**Logs.** Cloudflare Workers Logs are on in the shipped configuration. Every log
+line passes through a redaction filter. In structured fields, message text,
+usernames and titles are replaced by their length and chat, user and message IDs by
+short hashes. Free-form strings have bot tokens, API keys and any number of seven or
+more digits (which covers Telegram IDs) replaced; a bare string passed after the log
+message is replaced by its length. Stack traces and secrets are dropped, logged exception
+objects keep only their class and message length, and error strings are shortened to 160 characters. The filter cannot recognise message text
+written into the log message itself, so it is a safety net, not a guarantee. Logs still show which
+operation failed and when. Workers Logs keep entries for a limited period set by
+your Cloudflare plan, and anyone with access to the Cloudflare account can read
+them; turn `observability` off in `wrangler.jsonc` if you do not want them at all.
+
+**Webhook URL.** New installs register `/telegram/webhook`, authenticated by
+Telegram's secret header, with no bot token in the URL. Older installs that still
+use `/tg/<token>/webhook` are moved when it is safe: on an authenticated update to
+the old path, the bot reads Telegram's current registration and, only if it is
+exactly this Worker's old URL, has no custom certificate, and `SECRET` is set
+explicitly, re-registers `/telegram/webhook` with the same secret, update types and
+connection limit. Otherwise nothing changes. The old path keeps working for updates already in
+flight. Set `LEGACY_WEBHOOK_AUTO_MIGRATE=false` to keep the old URL.
 
 The anonymous install ping is described [below](#anonymous-usage-ping).
 
@@ -285,6 +335,7 @@ Durable Object proof.
 - `/criminal_top [n] [period]` – top N criminal violations
 - `/criminal_reset` – reset criminal counters for chat
 - `/reset` – reset all counters for the current chat
+- `/forget_chat` – chat admins: delete everything the bot stores about the chat (asks for `confirm`)
 - `/activity_week` – activity chart for week
 - `/activity_month` – activity chart for month
 - `/activity_users_week` – per-user activity for week

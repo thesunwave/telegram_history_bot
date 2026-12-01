@@ -48,3 +48,53 @@ export async function callbackRegistration(info: Record<string, unknown>, reques
     max_connections: connections, secret_token: secret, drop_pending_updates: false,
   };
 }
+
+const LEGACY_MIGRATION_INTERVAL_MS = 10 * 60 * 1000;
+let lastLegacyMigrationAttempt = 0;
+
+/** Test hook: forget the per-isolate attempt time. */
+export function resetLegacyWebhookMigration(): void {
+  lastLegacyMigrationAttempt = 0;
+}
+
+/**
+ * Moves a live webhook from the token-bearing `/tg/:token/webhook` URL to the
+ * tokenless `/telegram/webhook` one (#174). Runs after an authenticated legacy
+ * delivery, at most once per isolate every ten minutes. It changes only the
+ * URL: secret, update types and connection limit are copied from Telegram's
+ * current registration. The legacy route keeps working, so updates already
+ * in flight and any manual rollback to the old URL are still accepted.
+ * Set LEGACY_WEBHOOK_AUTO_MIGRATE=false to keep the old URL.
+ */
+export async function migrateLegacyWebhook(
+  env: Env,
+  requestOrigin: string,
+  callTelegram: (method: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  now = Date.now(),
+): Promise<'migrated' | 'skipped'> {
+  if (String(env.LEGACY_WEBHOOK_AUTO_MIGRATE) === 'false') {
+    return 'skipped';
+  }
+  if (now - lastLegacyMigrationAttempt < LEGACY_MIGRATION_INTERVAL_MS) return 'skipped';
+  lastLegacyMigrationAttempt = now;
+  if (!env.TOKEN || !requestOrigin.startsWith('https://')) return 'skipped';
+  const secret = await getWebhookSecret(env);
+  // The tokenless route checks getWebhookSecret(); only move when it equals the secret in use now.
+  if (!secret || secret !== env.SECRET || !/^[A-Za-z0-9_-]{1,256}$/.test(secret)) return 'skipped';
+  const info = await callTelegram('getWebhookInfo');
+  if (info.url !== requestOrigin + '/tg/' + env.TOKEN + '/webhook' || info.has_custom_certificate !== false) {
+    return 'skipped';
+  }
+  const connections = info.max_connections;
+  const filters = info.allowed_updates;
+  await callTelegram('setWebhook', {
+    url: requestOrigin + '/telegram/webhook',
+    secret_token: secret,
+    ...(Array.isArray(filters) && filters.every((type) => typeof type === 'string')
+      ? { allowed_updates: filters } : {}),
+    ...(typeof connections === 'number' && Number.isInteger(connections) && connections >= 1 && connections <= 100
+      ? { max_connections: connections } : {}),
+    drop_pending_updates: false,
+  });
+  return 'migrated';
+}
