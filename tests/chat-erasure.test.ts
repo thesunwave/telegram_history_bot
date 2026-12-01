@@ -43,6 +43,8 @@ const COUNTERS_KEYS = (chat: number) => [
   'criminal', 'criminal_severity', 'last_message',
 ].map((prefix) => `${prefix}:${chat}:2026-01-01:${SHARED_USER}`);
 
+const scheduledId = (chat: number) => `daily_summary-${chat}-1764547200000-abc123`;
+
 /** Inserts one row with the given chat id, filling every required column. */
 function seedTable(d1: RealD1, table: string, chatId: number, userId: number) {
   const columns = d1.rows<{ name: string; type: string; notnull: number; dflt_value: unknown; pk: number }>(
@@ -119,6 +121,12 @@ async function seedEverything() {
     for (const key of COUNTERS_KEYS(chat)) await bindings.counters.put(key, '3');
   }
   await bindings.history.put('notification_chat_list', JSON.stringify([String(CHAT), String(OTHER)]));
+  for (const chat of [CHAT, OTHER]) {
+    // Malformed records must go too: erasure matches the key, not the parsed body.
+    await bindings.history.put(`scheduled_notification:${scheduledId(chat)}`, 'not json');
+  }
+  await bindings.history.put('scheduled_notifications_list',
+    JSON.stringify([scheduledId(CHAT), scheduledId(OTHER)]));
   // A longer chat id sharing the prefix must survive.
   await bindings.history.put(`admin_chat:${CHAT}5`, '{}');
 }
@@ -153,6 +161,9 @@ describe('eraseChat', () => {
     for (const key of COUNTERS_KEYS(OTHER)) expect({ key, kept: (await bindings.counters.get(key)) !== null }).toEqual({ key, kept: true });
     expect(await bindings.history.get(`admin_chat:${CHAT}5`)).not.toBeNull();
     expect(JSON.parse((await bindings.history.get('notification_chat_list'))!)).toEqual([String(OTHER)]);
+    expect(await bindings.history.get(`scheduled_notification:${scheduledId(CHAT)}`)).toBeNull();
+    expect(await bindings.history.get(`scheduled_notification:${scheduledId(OTHER)}`)).not.toBeNull();
+    expect(JSON.parse((await bindings.history.get('scheduled_notifications_list'))!)).toEqual([scheduledId(OTHER)]);
     expect(analyzerCalls).toEqual([`${CHAT} /forget`]);
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-12-01`.concat(' /cleanup'));
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-11-23`.concat(' /cleanup'));
@@ -205,6 +216,31 @@ describe('eraseChat', () => {
     env.CRIMINAL_CODE_ANALYZER_DO = durableNamespace(analyzerCalls);
     expect(await continueChatErasures(env, NOW)).toBe(true);
     expect(count(d1, 'stats_daily_user', CHAT)).toBe(0);
+  });
+});
+
+describe('eraseChat notifications', () => {
+  it('keeps the job pending when the notification index cannot be read', async () => {
+    await seedEverything();
+    const history = env.HISTORY;
+    env.HISTORY = new Proxy(history, {
+      get(target, prop) {
+        if (prop === 'get') {
+          return (key: string, ...rest: unknown[]) => key === 'scheduled_notifications_list'
+            ? Promise.reject(new Error('kv unavailable'))
+            : (target.get as any)(key, ...rest);
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    await expect(eraseChat(env, CHAT, NOW)).rejects.toThrow('kv unavailable');
+    expect(d1.rows('SELECT durable_done FROM chat_erasure_jobs')).toEqual([{ durable_done: 1 }]);
+
+    env.HISTORY = history;
+    expect(await continueChatErasures(env, NOW)).toBe(true);
+    expect(JSON.parse((await bindings.history.get('scheduled_notifications_list'))!)).toEqual([scheduledId(OTHER)]);
+    expect(await bindings.history.get(`notification_settings:${CHAT}`)).toBeNull();
   });
 });
 

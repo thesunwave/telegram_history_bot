@@ -183,7 +183,7 @@ bot) can send `/forget_chat`. The bot explains what will go, and
   evidence;
 - the counters Durable Object, legacy `COUNTERS` KV keys (so the statistics backfill
   cannot bring them back), the chat title used by the dashboard, notification
-  settings and stored model-comparison samples;
+  settings and scheduled notifications, and stored model-comparison samples;
 - a member's global username record when that member is not known in any other chat.
 
 The bot replies with how many database records and storage keys it deleted in that
@@ -213,7 +213,7 @@ usernames and titles are replaced by their length and chat, user and message IDs
 short hashes. Free-form strings have bot tokens, API keys and any number of seven or
 more digits (which covers Telegram IDs) replaced; a bare string passed after the log
 message is replaced by its length. Stack traces and secrets are dropped, logged exception
-objects keep only their class, and error strings are shortened to 160 characters. The filter cannot recognise message text
+objects keep only their class and message length, and error strings are shortened to 160 characters. The filter cannot recognise message text
 written into the log message itself, so it is a safety net, not a guarantee. Logs still show which
 operation failed and when. Workers Logs keep entries for a limited period set by
 your Cloudflare plan, and anyone with access to the Cloudflare account can read

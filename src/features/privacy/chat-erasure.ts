@@ -1,7 +1,7 @@
 import type { D1Database, KVNamespace } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { Logger } from '../../core/logger';
-import { NotificationRepository } from '../../core/repositories/notification-repository';
+import type { NotificationType } from '../../core/models/notification-settings';
 
 /**
  * Per-chat erasure (`/forget_chat`, issue #173).
@@ -151,16 +151,54 @@ async function deletePrefix(kv: KVNamespace, prefix: string, budget: KvBudget, d
   }
 }
 
+/** Notification types; scheduled notification ids are `${type}-${chatId}-${timestamp}-${hash}`. */
+const NOTIFICATION_TYPES = Object.keys({
+  criminal_reports: true, profanity_reports: true, activity_summary: true,
+  daily_summary: true, weekly_summary: true, monthly_summary: true,
+} satisfies Record<NotificationType, true>);
+const NOTIFICATION_CHAT_LIST = 'notification_chat_list';
+const SCHEDULED_LIST = 'scheduled_notifications_list';
+const INDEX_TTL_SECONDS = 365 * 24 * 60 * 60;
+
 /**
- * Notification settings, the chat directory entry and scheduled notifications
- * go through the repository so its index lists stay consistent.
+ * Removes matching entries from a JSON id index. Read and write errors
+ * propagate so the job stays pending; an index that is not a JSON array holds
+ * nothing this chat can be found by and is left alone.
  */
-async function eraseNotifications(env: Env, chatId: number): Promise<number> {
-  const repository = new NotificationRepository(env);
-  const scheduled = await repository.getScheduledNotifications(String(chatId));
-  for (const notification of scheduled) await repository.deleteScheduledNotification(notification.id);
-  await repository.deleteChatSettings(String(chatId));
-  return 4 + scheduled.length * 3;
+async function pruneIndex(kv: KVNamespace, key: string, budget: KvBudget, matches: (id: string) => boolean) {
+  budget.used += 1;
+  const stored = await kv.get(key);
+  if (!stored) return;
+  let ids: unknown;
+  try {
+    ids = JSON.parse(stored);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(ids)) return;
+  const kept = ids.filter((id) => !matches(String(id)));
+  if (kept.length === ids.length) return;
+  budget.used += 1;
+  await kv.put(key, JSON.stringify(kept), { expirationTtl: INDEX_TTL_SECONDS });
+}
+
+/**
+ * Notification settings, the chat directory entry and scheduled notifications.
+ * Records are found by key prefix rather than through the repository, so an
+ * unreadable record or index cannot be skipped silently, every call counts
+ * against the run budget, and a run that stops part-way resumes from the cron.
+ */
+async function eraseNotifications(kv: KVNamespace, chatId: number, budget: KvBudget, deleted: { count: number }) {
+  const idPrefixes = NOTIFICATION_TYPES.map((type) => `${type}-${chatId}-`);
+  for (const idPrefix of idPrefixes) {
+    if (!(await deletePrefix(kv, `scheduled_notification:${idPrefix}`, budget, deleted))) return false;
+  }
+  if (budget.used + 5 > KV_OPS_PER_RUN) return false;
+  await pruneIndex(kv, SCHEDULED_LIST, budget, (id) => idPrefixes.some((prefix) => id.startsWith(prefix)));
+  budget.used += 1;
+  await kv.delete(`notification_settings:${chatId}`);
+  await pruneIndex(kv, NOTIFICATION_CHAT_LIST, budget, (id) => id === String(chatId));
+  return true;
 }
 
 async function eraseKv(env: Env, chatId: number, now: number): Promise<{ kvKeys: number; complete: boolean }> {
@@ -179,7 +217,9 @@ async function eraseKv(env: Env, chatId: number, now: number): Promise<{ kvKeys:
       budget.used += 1;
       await env.HISTORY.delete(`${name}:${chatId}`);
     }
-    budget.used += await eraseNotifications(env, chatId);
+    if (!(await eraseNotifications(env.HISTORY, chatId, budget, deleted))) {
+      return { kvKeys: deleted.count, complete: false };
+    }
   }
   for (const [kv, prefix] of work) {
     if (!kv) continue;
