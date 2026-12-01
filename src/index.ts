@@ -34,6 +34,9 @@ import { Logger } from "./core/logger";
 import { withRuntimeSettings } from "./core/runtime-settings";
 import { getWebhookSecret } from "./core/webhook-secret";
 import { continueChatErasures } from "./features/privacy/chat-erasure";
+import { installLogRedaction } from "./core/log-redaction";
+import { migrateLegacyWebhook } from "./api/setup-webhook";
+import { telegramApi } from "./api/setup";
 import {
   BACKFILL_CRON,
   DAILY_SUMMARY_CRON,
@@ -46,6 +49,9 @@ import type {
   ExecutionContext,
   ScheduledEvent,
 } from "@cloudflare/workers-types";
+
+// Workers Logs must never receive message text, raw IDs or secrets (#174).
+installLogRedaction();
 
 const ADMIN_UNAVAILABLE_ERROR_CODE = "ADMIN_UNAVAILABLE";
 
@@ -375,11 +381,15 @@ export default {
       }
       Logger.debug(env, "webhook received", {
         updateType: (update as any).message ? "message" : "other",
-        chatId: (update as any).message?.chat?.id,
-        messageId: (update as any).message?.message_id,
         hasText: !!(update as any).message?.text,
         isBot: (update as any).message?.from?.is_bot,
       });
+      // The token is in this URL. Move Telegram to /telegram/webhook (#174).
+      ctx.waitUntil(migrateLegacyWebhook(env, url.origin, (method, args) => telegramApi(env, method, args))
+        .then((result) => {
+          if (result === 'migrated') Logger.info(env, "Legacy webhook moved to tokenless path");
+        })
+        .catch(() => Logger.warn("Legacy webhook migration failed", { op: "webhookMigration" })));
 
       return acceptTelegramUpdate(update, env, ctx, url.origin);
     }

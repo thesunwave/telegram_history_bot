@@ -97,7 +97,7 @@ function errorResponse(message: string, status: number): Response {
   });
 }
 
-async function telegramApi(env: Env, method: string, args?: Record<string, unknown>) {
+export async function telegramApi(env: Env, method: string, args?: Record<string, unknown>) {
   const response = await fetch('https://api.telegram.org/bot' + env.TOKEN + '/' + method, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(args || {}),
