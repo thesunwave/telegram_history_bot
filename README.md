@@ -212,8 +212,8 @@ line passes through a redaction filter. In structured fields, message text,
 usernames and titles are replaced by their length and chat, user and message IDs by
 short hashes. Free-form strings have bot tokens, API keys and any number of seven or
 more digits (which covers Telegram IDs) replaced; a bare string passed after the log
-message is replaced by its length. Stack traces and secrets are dropped and error
-strings are shortened to 160 characters. The filter cannot recognise message text
+message is replaced by its length. Stack traces and secrets are dropped, logged exception
+objects keep only their class, and error strings are shortened to 160 characters. The filter cannot recognise message text
 written into the log message itself, so it is a safety net, not a guarantee. Logs still show which
 operation failed and when. Workers Logs keep entries for a limited period set by
 your Cloudflare plan, and anyone with access to the Cloudflare account can read

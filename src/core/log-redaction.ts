@@ -72,7 +72,8 @@ function redactValue(value: unknown, key: string | null, depth: number, seen: We
   if (typeof value === 'string') return truncate(scrubLogString(value));
   if (value === null || typeof value !== 'object') return value;
   if (value instanceof Error) {
-    return { errorName: value.name, message: truncate(scrubLogString(value.message ?? '')) };
+    // Thrown errors can wrap response bodies or message text: keep only the class.
+    return { errorName: value.name, message: `[redacted:${(value.message ?? '').length}]` };
   }
   if (seen.has(value)) return '[circular]';
   if (depth >= MAX_DEPTH) return '[object]';

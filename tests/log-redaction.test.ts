@@ -39,7 +39,7 @@ describe('log redaction', () => {
     expect(data.chatId).toBe(hashLogId(GROUP));
     expect(data.count).toBe(3);
     expect(data.url).toBe('https://example.com/tg/[token]/webhook');
-    expect(data.caught.errorName).toBe('Error');
+    expect(data.caught).toEqual({ errorName: 'Error', message: `[redacted:${error.message.length}]` });
   });
 
   it('hashes user and private-chat IDs written into free-form strings', () => {
