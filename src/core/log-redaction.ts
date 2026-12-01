@@ -39,7 +39,10 @@ export function scrubLogString(value: string): string {
     .replace(/\b\d{5,}:[A-Za-z0-9_-]{30,}\b/g, '[token]')
     .replace(/\/tg\/[^/\s]+\/webhook/g, '/tg/[token]/webhook')
     .replace(/(sk|or)-[A-Za-z0-9_-]{16,}/g, '[api-key]')
-    .replace(/-100\d{6,}/g, (id) => hashLogId(id));
+    .replace(/-100\d{6,}/g, (id) => hashLogId(id))
+    // User and private-chat IDs interpolated into text. Also hashes other long
+    // standalone numbers (e.g. unix timestamps); correlation is kept, values are not.
+    .replace(/(?<![\w.:-])-?\d{7,}(?![\w.])/g, (id) => hashLogId(id));
 }
 
 function truncate(value: string): string {

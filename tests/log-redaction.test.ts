@@ -41,6 +41,14 @@ describe('log redaction', () => {
     expect(data.caught.errorName).toBe('Error');
   });
 
+  it('hashes user and private-chat IDs written into free-form strings', () => {
+    const [line] = redactLogArgs(['failed for user 5123456789 in chat -987654321, took 120 ms']) as [string];
+    expect(line).not.toContain('5123456789');
+    expect(line).not.toContain('987654321');
+    expect(line).toContain(hashLogId('5123456789'));
+    expect(line).toContain('120 ms');
+  });
+
   it('truncates long free-form error strings', () => {
     const [data] = redactLogArgs([{ error: 'x'.repeat(500) }]) as [{ error: string }];
     expect(data.error.length).toBeLessThan(200);
