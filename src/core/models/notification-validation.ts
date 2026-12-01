@@ -478,9 +478,9 @@ export const NotificationValidationUtils = {
       return true;
     }
 
-    // В групповых чатах (отрицательный chatId) пока разрешаем всем
-    // TODO: Добавить реальную проверку на администратора чата через Telegram API
-    // Для этого нужно будет делать запрос к getChatMember API
+    // В групповых чатах проверка роли через Telegram getChatMember делается
+    // вызывающим кодом (canEditAutoNotifications в src/api/update.ts),
+    // здесь проверяются только сохранённые настройки.
     return true;
   },
 
