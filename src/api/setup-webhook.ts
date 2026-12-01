@@ -72,7 +72,7 @@ export async function migrateLegacyWebhook(
   callTelegram: (method: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>,
   now = Date.now(),
 ): Promise<'migrated' | 'skipped'> {
-  if (String((env as { LEGACY_WEBHOOK_AUTO_MIGRATE?: unknown }).LEGACY_WEBHOOK_AUTO_MIGRATE) === 'false') {
+  if (String(env.LEGACY_WEBHOOK_AUTO_MIGRATE) === 'false') {
     return 'skipped';
   }
   if (now - lastLegacyMigrationAttempt < LEGACY_MIGRATION_INTERVAL_MS) return 'skipped';

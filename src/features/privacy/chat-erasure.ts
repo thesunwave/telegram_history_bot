@@ -1,6 +1,7 @@
 import type { D1Database, KVNamespace } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { Logger } from '../../core/logger';
+import { NotificationRepository } from '../../core/repositories/notification-repository';
 
 /**
  * Per-chat erasure (`/forget_chat`, issue #173).
@@ -47,7 +48,7 @@ export const CHAT_SCOPED_TABLES = [
 
 /** Raw history, chat metadata and notification state in HISTORY KV. */
 const HISTORY_PREFIXES = ['msg', 'msg_day', 'msg_day_meta', 'msg_day_shard', 'notification_stats'];
-const HISTORY_EXACT = ['admin_chat', 'notification_settings'];
+const HISTORY_EXACT = ['admin_chat'];
 /** Legacy counters that the daily backfill could otherwise copy back into D1. */
 const COUNTERS_PREFIXES = [
   'stats', 'stats_v2', 'word_stats_v2', 'media_stats_v2', 'media_duration_v2', 'activity',
@@ -56,7 +57,8 @@ const COUNTERS_PREFIXES = [
 ];
 const SHADOW_EVAL_PREFIX = 'shadow_eval:v1';
 const SHADOW_EVAL_DAYS = 8;
-const MAX_DAY_BLOCK_DAYS = 60;
+/** Day-block DOs cannot be listed, so each retained day is addressed by name. */
+const MAX_DAY_BLOCK_DAYS = 400;
 /** KV list + delete calls per run; well under Workers subrequest limits. */
 export const KV_OPS_PER_RUN = 400;
 
@@ -149,6 +151,18 @@ async function deletePrefix(kv: KVNamespace, prefix: string, budget: KvBudget, d
   }
 }
 
+/**
+ * Notification settings, the chat directory entry and scheduled notifications
+ * go through the repository so its index lists stay consistent.
+ */
+async function eraseNotifications(env: Env, chatId: number): Promise<number> {
+  const repository = new NotificationRepository(env);
+  const scheduled = await repository.getScheduledNotifications(String(chatId));
+  for (const notification of scheduled) await repository.deleteScheduledNotification(notification.id);
+  await repository.deleteChatSettings(String(chatId));
+  return 4 + scheduled.length * 3;
+}
+
 async function eraseKv(env: Env, chatId: number, now: number): Promise<{ kvKeys: number; complete: boolean }> {
   const budget = new KvBudget();
   const deleted = { count: 0 };
@@ -160,10 +174,12 @@ async function eraseKv(env: Env, chatId: number, now: number): Promise<{ kvKeys:
     ...COUNTERS_PREFIXES.map((name) => [env.COUNTERS, `${name}:${chatId}:`] as [KVNamespace | undefined, string]),
   ];
   if (env.HISTORY) {
+    // KV delete does not say whether a key existed, so exact keys are not counted.
     for (const name of HISTORY_EXACT) {
       budget.used += 1;
       await env.HISTORY.delete(`${name}:${chatId}`);
     }
+    budget.used += await eraseNotifications(env, chatId);
   }
   for (const [kv, prefix] of work) {
     if (!kv) continue;
@@ -175,42 +191,57 @@ async function eraseKv(env: Env, chatId: number, now: number): Promise<{ kvKeys:
   return { kvKeys: deleted.count, complete };
 }
 
-async function markRequested(db: D1Database | undefined, chatId: number, now: number) {
+async function markRequested(db: D1Database | undefined, chatId: number, generation: string, now: number) {
   const seconds = Math.floor(now / 1000);
-  // A repeated request restarts the whole erasure, including durable state.
+  // A repeated request restarts the whole erasure under a new generation, so an
+  // older run still in flight can no longer update or delete this row.
   await db?.prepare(
-    `INSERT INTO chat_erasure_jobs(chat_id, requested_at, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(chat_id) DO UPDATE SET durable_done = 0, updated_at = excluded.updated_at`,
-  ).bind(chatId, seconds, seconds).run();
+    `INSERT INTO chat_erasure_jobs(chat_id, generation, requested_at, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(chat_id) DO UPDATE SET generation = excluded.generation, durable_done = 0,
+       updated_at = excluded.updated_at`,
+  ).bind(chatId, generation, seconds, seconds).run();
 }
 
-async function markDurableDone(db: D1Database | undefined, chatId: number, d1Rows: number, now: number) {
+async function markDurableDone(db: D1Database | undefined, chatId: number, generation: string, d1Rows: number, now: number) {
   await db?.prepare(
     `UPDATE chat_erasure_jobs SET durable_done = 1, d1_rows = d1_rows + ?, updated_at = ?
-     WHERE chat_id = ?`,
-  ).bind(d1Rows, Math.floor(now / 1000), chatId).run();
+     WHERE chat_id = ? AND generation = ?`,
+  ).bind(d1Rows, Math.floor(now / 1000), chatId, generation).run();
 }
 
-async function finishRun(db: D1Database | undefined, chatId: number, kv: { kvKeys: number; complete: boolean }, now: number) {
+async function finishRun(
+  db: D1Database | undefined,
+  chatId: number,
+  generation: string,
+  kv: { kvKeys: number; complete: boolean },
+  now: number,
+) {
   if (!db) return;
   if (kv.complete) {
-    await db.prepare('DELETE FROM chat_erasure_jobs WHERE chat_id = ?').bind(chatId).run();
+    await db.prepare('DELETE FROM chat_erasure_jobs WHERE chat_id = ? AND generation = ?')
+      .bind(chatId, generation).run();
     return;
   }
   await db.prepare(
     `UPDATE chat_erasure_jobs SET kv_keys = kv_keys + ?, attempts = attempts + 1, updated_at = ?
-     WHERE chat_id = ?`,
-  ).bind(kv.kvKeys, Math.floor(now / 1000), chatId).run();
+     WHERE chat_id = ? AND generation = ?`,
+  ).bind(kv.kvKeys, Math.floor(now / 1000), chatId, generation).run();
 }
 
-async function runErasure(env: Env, chatId: number, durableDone: boolean, now: number): Promise<ChatErasureReport> {
+async function runErasure(
+  env: Env,
+  chatId: number,
+  generation: string,
+  durableDone: boolean,
+  now: number,
+): Promise<ChatErasureReport> {
   let d1Rows = 0;
   if (!durableDone) {
     d1Rows = await eraseDurableState(env, chatId, now);
-    await markDurableDone(env.DB, chatId, d1Rows, now);
+    await markDurableDone(env.DB, chatId, generation, d1Rows, now);
   }
   const kv = await eraseKv(env, chatId, now);
-  await finishRun(env.DB, chatId, kv, now);
+  await finishRun(env.DB, chatId, generation, kv, now);
   return { d1Rows, kvKeys: kv.kvKeys, complete: kv.complete };
 }
 
@@ -220,28 +251,33 @@ async function runErasure(env: Env, chatId: number, durableDone: boolean, now: n
  */
 export async function eraseChat(env: Env, chatId: number, now = Date.now()): Promise<ChatErasureReport> {
   if (!Number.isSafeInteger(chatId) || chatId === 0) throw new ChatErasureError('invalid chat id');
+  const generation = crypto.randomUUID();
   // Record the request first so a failure part-way is retried by the cron.
-  await markRequested(env.DB, chatId, now);
-  return runErasure(env, chatId, false, now);
+  await markRequested(env.DB, chatId, generation, now);
+  return runErasure(env, chatId, generation, false, now);
 }
 
-/** Continues unfinished erasures from the five-minute cron. Returns how many finished. */
-export async function continueChatErasures(env: Env, now = Date.now()): Promise<number> {
-  if (!env.DB) return 0;
-  const { results } = await env.DB.prepare(
-    'SELECT chat_id, durable_done FROM chat_erasure_jobs ORDER BY updated_at LIMIT 3',
-  ).all<{ chat_id: number; durable_done: number }>();
-  let finished = 0;
-  for (const row of results ?? []) {
-    try {
-      const report = await runErasure(env, Number(row.chat_id), Number(row.durable_done) === 1, now);
-      if (report.complete) finished += 1;
-    } catch (error) {
-      Logger.warn('Chat erasure continuation failed', {
-        op: 'chatErasure',
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-    }
+/**
+ * Continues the oldest unfinished erasure from the five-minute cron. One job
+ * per invocation keeps the run inside the Workers subrequest budget.
+ */
+export async function continueChatErasures(env: Env, now = Date.now()): Promise<boolean> {
+  if (!env.DB) return false;
+  const row = await env.DB.prepare(
+    'SELECT chat_id, generation, durable_done FROM chat_erasure_jobs ORDER BY updated_at LIMIT 1',
+  ).first<{ chat_id: number; generation: string; durable_done: number }>();
+  if (!row) return false;
+  try {
+    const report = await runErasure(env, Number(row.chat_id), row.generation, Number(row.durable_done) === 1, now);
+    return report.complete;
+  } catch (error) {
+    // A failed run still moves to the back of the queue so one bad chat cannot block others.
+    await env.DB.prepare('UPDATE chat_erasure_jobs SET attempts = attempts + 1, updated_at = ? WHERE chat_id = ?')
+      .bind(Math.floor(now / 1000), Number(row.chat_id)).run().catch(() => undefined);
+    Logger.warn('Chat erasure continuation failed', {
+      op: 'chatErasure',
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return false;
   }
-  return finished;
 }

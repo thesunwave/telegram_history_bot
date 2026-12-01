@@ -7,7 +7,7 @@
  * IDs become short stable hashes, so related lines can still be correlated.
  */
 
-const ID_KEYS = /^(chat|chat_?id|chats|user|user_?id|from_?id|sender_?id|target_?user_?id|owner_?id|admin_?id|telegram_?user_?id)$/i;
+const ID_KEYS = /^(id|message_?id|update_?id|reply_?to_?message_?id|target_?message_?id|chat|chat_?id|chats|user|user_?id|from_?id|sender_?id|target_?user_?id|owner_?id|admin_?id|telegram_?user_?id)$/i;
 const CONTENT_KEYS = new RegExp(
   '^(text|texts|quote|quotes|content|prompt|prompts|summary_?text|raw_?response|response_?text|body|' +
   'error_?text|caption|username|user_?name|first_?name|last_?name|title|chat_?title|evidence|' +
@@ -90,9 +90,16 @@ function redactValue(value: unknown, key: string | null, depth: number, seen: We
   return result;
 }
 
+/**
+ * The first string argument is the log message and is kept (scrubbed). Any
+ * later bare string has no key to say what it is, so it may be message text
+ * and is replaced by its length.
+ */
 export function redactLogArgs(args: unknown[]): unknown[] {
   const seen = new WeakSet<object>();
-  return args.map((arg) => redactValue(arg, null, 0, seen));
+  return args.map((arg, index) => index > 0 && typeof arg === 'string'
+    ? `[redacted:${arg.length}]`
+    : redactValue(arg, null, 0, seen));
 }
 
 const INSTALLED = Symbol.for('telegram-history-bot.log-redaction');
@@ -101,9 +108,15 @@ const INSTALLED = Symbol.for('telegram-history-bot.log-redaction');
 export function installLogRedaction(target: Console = console): void {
   const marked = target as Console & { [INSTALLED]?: boolean };
   if (marked[INSTALLED]) return;
-  for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
-    const original = target[method].bind(target);
-    target[method] = (...args: unknown[]) => original(...redactLogArgs(args));
+  for (const method of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir', 'dirxml', 'table',
+    'group', 'groupCollapsed'] as const) {
+    if (typeof target[method] !== 'function') continue;
+    const original = (target[method] as (...args: unknown[]) => void).bind(target);
+    (target as any)[method] = (...args: unknown[]) => original(...redactLogArgs(args));
+  }
+  if (typeof target.assert === 'function') {
+    const assert = target.assert.bind(target);
+    target.assert = (condition?: boolean, ...args: unknown[]) => assert(condition, ...redactLogArgs(args));
   }
   marked[INSTALLED] = true;
 }

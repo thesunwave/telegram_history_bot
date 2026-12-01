@@ -186,12 +186,14 @@ bot) can send `/forget_chat`. The bot explains what will go, and
   settings and stored model-comparison samples;
 - a member's global username record when that member is not known in any other chat.
 
-The bot replies with how many records and keys it deleted. If a large chat does not
-fit into one run, the rest is finished by the five-minute cron and the reply says so.
+The bot replies with how many database records and storage keys it deleted in that
+run. If a large chat does not fit into one run, the reply says so and the
+five-minute cron finishes the rest without another message.
 
 What stays: the chat's own settings (which analyses are off, who may open the
 dashboard), because deleting them would silently re-enable analyses, and the record
-of whether the bot is in the chat. Neither contains messages or member data. Analysis caches keyed
+of whether the bot is in the chat. Neither contains messages; the settings record
+keeps the display name of the administrator who last changed them. Analysis caches keyed
 by a hash of a message's text are not tied to a chat and expire on their own
 (criminal analysis 24 hours, profanity 4 hours, prefilter verdicts up to 30 days).
 If the bot stays in the group, new messages are collected again; remove the bot
@@ -206,18 +208,24 @@ directory, message history and achievements. `/profanity_reset` and
 On your own instance you can also delete anything from the Cloudflare dashboard.
 
 **Logs.** Cloudflare Workers Logs are on in the shipped configuration. Every log
-line passes through a redaction filter: message text, usernames and titles are
-replaced by their length, chat and user IDs by short hashes, stack traces and
-secrets are dropped, and error strings are shortened. Logs still show which
+line passes through a redaction filter. In structured fields, message text,
+usernames and titles are replaced by their length and chat, user and message IDs by
+short hashes. Free-form strings have bot tokens, API keys and any number of seven or
+more digits (which covers Telegram IDs) replaced; a bare string passed after the log
+message is replaced by its length. Stack traces and secrets are dropped and error
+strings are shortened to 160 characters. The filter cannot recognise message text
+written into the log message itself, so it is a safety net, not a guarantee. Logs still show which
 operation failed and when. Workers Logs keep entries for a limited period set by
 your Cloudflare plan, and anyone with access to the Cloudflare account can read
 them; turn `observability` off in `wrangler.jsonc` if you do not want them at all.
 
 **Webhook URL.** New installs register `/telegram/webhook`, authenticated by
 Telegram's secret header, with no bot token in the URL. Older installs that still
-use `/tg/<token>/webhook` are moved automatically: the first authenticated update on
-the old path re-registers the webhook on the new one with the same secret, update
-types and connection limit. The old path keeps working for updates already in
+use `/tg/<token>/webhook` are moved when it is safe: on an authenticated update to
+the old path, the bot reads Telegram's current registration and, only if it is
+exactly this Worker's old URL, has no custom certificate, and `SECRET` is set
+explicitly, re-registers `/telegram/webhook` with the same secret, update types and
+connection limit. Otherwise nothing changes. The old path keeps working for updates already in
 flight. Set `LEGACY_WEBHOOK_AUTO_MIGRATE=false` to keep the old URL.
 
 The anonymous install ping is described [below](#anonymous-usage-ping).

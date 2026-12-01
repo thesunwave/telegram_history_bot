@@ -22,6 +22,27 @@ const SOLO_USER = 11;
 const SHARED_USER = 12;
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 
+/** Maintained independently of the implementation: every migrated table with a chat_id column. */
+function tablesWithChatId(d1: RealD1): string[] {
+  return d1.rows<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table'
+       AND name NOT IN ('chat_erasure_jobs') AND name NOT LIKE 'sqlite_%'`,
+  ).map((row) => row.name)
+    .filter((table) => d1.rows<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === 'chat_id'))
+    .sort();
+}
+
+const HISTORY_KEYS = (chat: number) => [
+  `msg:${chat}:1700000000:1`, `msg_day:${chat}:2026-12-01`, `msg_day_meta:${chat}:2026-12-01`,
+  `msg_day_shard:${chat}:2026-12-01:0`, `notification_stats:${chat}:daily`,
+  `admin_chat:${chat}`, `notification_settings:${chat}`, `shadow_eval:v1:2026-11-30:${chat}:e1:input`,
+];
+const COUNTERS_KEYS = (chat: number) => [
+  'stats', 'stats_v2', 'word_stats_v2', 'media_stats_v2', 'media_duration_v2', 'activity',
+  'activity_hour', 'activity_time_bucket', 'profanity', 'profanity_words', 'profanity_word_users',
+  'criminal', 'criminal_severity',
+].map((prefix) => `${prefix}:${chat}:2026-01-01:${SHARED_USER}`);
+
 /** Inserts one row with the given chat id, filling every required column. */
 function seedTable(d1: RealD1, table: string, chatId: number, userId: number) {
   const columns = d1.rows<{ name: string; type: string; notnull: number; dflt_value: unknown; pk: number }>(
@@ -94,19 +115,19 @@ async function seedEverything() {
   d1.sqlite.prepare('INSERT INTO stats_user_profile (user_id, username, last_seen_ts) VALUES (?, ?, 1), (?, ?, 1)')
     .run(SOLO_USER, 'solo', SHARED_USER, 'shared');
   for (const chat of [CHAT, OTHER]) {
-    await bindings.history.put(`msg:${chat}:1700000000:1`, 'sentinel-text');
-    await bindings.history.put(`msg_day_meta:${chat}:2026-12-01`, '{}');
-    await bindings.history.put(`msg_day_shard:${chat}:2026-12-01:0`, 'sentinel-text');
-    await bindings.history.put(`admin_chat:${chat}`, '{"title":"Group"}');
-    await bindings.history.put(`shadow_eval:v1:2026-11-30:${chat}:e1:input`, 'sentinel-text');
-    await bindings.counters.put(`stats_v2:${chat}:2026-01-01:${SHARED_USER}`, '3');
-    await bindings.counters.put(`profanity_words:${chat}:word:2026-01-01`, '1');
+    for (const key of HISTORY_KEYS(chat)) await bindings.history.put(key, 'sentinel-text');
+    for (const key of COUNTERS_KEYS(chat)) await bindings.counters.put(key, '3');
   }
+  await bindings.history.put('notification_chat_list', JSON.stringify([String(CHAT), String(OTHER)]));
   // A longer chat id sharing the prefix must survive.
   await bindings.history.put(`admin_chat:${CHAT}5`, '{}');
 }
 
 describe('eraseChat', () => {
+  it('covers every D1 table that has a chat_id column', () => {
+    expect([...CHAT_SCOPED_TABLES].sort()).toEqual(tablesWithChatId(d1));
+  });
+
   it('removes every D1 table, KV key and durable state for one chat only', async () => {
     await seedEverything();
     // Warm the counters DO cache so an old total would otherwise be re-written.
@@ -124,13 +145,14 @@ describe('eraseChat', () => {
       expect({ table, kept: count(d1, table, OTHER) > 0 }).toEqual({ table, kept: true });
     }
     expect(d1.rows('SELECT user_id FROM stats_user_profile ORDER BY user_id')).toEqual([{ user_id: SHARED_USER }]);
-    expect((await bindings.history.list({ prefix: `msg` })).keys.map((k) => k.name).sort()).toEqual([
-      `msg:${OTHER}:1700000000:1`, `msg_day_meta:${OTHER}:2026-12-01`, `msg_day_shard:${OTHER}:2026-12-01:0`,
-    ]);
-    expect(await bindings.history.get(`admin_chat:${CHAT}`)).toBeNull();
+    for (const key of [...HISTORY_KEYS(CHAT), ...COUNTERS_KEYS(CHAT)]) {
+      const store = HISTORY_KEYS(CHAT).includes(key) ? bindings.history : bindings.counters;
+      expect({ key, value: await store.get(key) }).toEqual({ key, value: null });
+    }
+    for (const key of HISTORY_KEYS(OTHER)) expect({ key, kept: (await bindings.history.get(key)) !== null }).toEqual({ key, kept: true });
+    for (const key of COUNTERS_KEYS(OTHER)) expect({ key, kept: (await bindings.counters.get(key)) !== null }).toEqual({ key, kept: true });
     expect(await bindings.history.get(`admin_chat:${CHAT}5`)).not.toBeNull();
-    expect(await bindings.history.get(`shadow_eval:v1:2026-11-30:${CHAT}:e1:input`)).toBeNull();
-    expect((await bindings.counters.list()).keys.every((k) => k.name.includes(String(OTHER)))).toBe(true);
+    expect(JSON.parse((await bindings.history.get('notification_chat_list'))!)).toEqual([String(OTHER)]);
     expect(analyzerCalls).toEqual([`${CHAT} /forget`]);
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-12-01`.concat(' /cleanup'));
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-11-23`.concat(' /cleanup'));
@@ -161,8 +183,11 @@ describe('eraseChat', () => {
     expect(first.complete).toBe(false);
     expect(d1.rows('SELECT chat_id, durable_done FROM chat_erasure_jobs'))
       .toEqual([{ chat_id: CHAT, durable_done: 1 }]);
+    // A newer request replaces the generation: the older run can no longer close it.
+    const before = d1.rows<{ generation: string }>('SELECT generation FROM chat_erasure_jobs')[0].generation;
+    expect(before).toMatch(/^[0-9a-f-]{36}$/);
 
-    expect(await continueChatErasures(env, NOW)).toBe(1);
+    expect(await continueChatErasures(env, NOW)).toBe(true);
     expect((await bindings.history.list({ prefix: `msg:${CHAT}:` })).keys).toHaveLength(0);
     expect(d1.rows('SELECT * FROM chat_erasure_jobs')).toEqual([]);
   });
@@ -178,7 +203,7 @@ describe('eraseChat', () => {
     expect(d1.rows('SELECT durable_done FROM chat_erasure_jobs')).toEqual([{ durable_done: 0 }]);
 
     env.CRIMINAL_CODE_ANALYZER_DO = durableNamespace(analyzerCalls);
-    expect(await continueChatErasures(env, NOW)).toBe(1);
+    expect(await continueChatErasures(env, NOW)).toBe(true);
     expect(count(d1, 'stats_daily_user', CHAT)).toBe(0);
   });
 });

@@ -33,7 +33,8 @@ describe('log redaction', () => {
     expect(serialized).not.toContain('Alice');
     expect(serialized).not.toContain(TOKEN);
     expect(serialized).not.toContain(String(GROUP));
-    expect(serialized).not.toContain('"42"');
+    expect(data.userId).toBe(hashLogId(42));
+    expect(data.nested.message.from.id).toBe(hashLogId(42));
     expect(serialized).not.toContain('at ');
     expect(data.chatId).toBe(hashLogId(GROUP));
     expect(data.count).toBe(3);
@@ -47,6 +48,11 @@ describe('log redaction', () => {
     expect(line).not.toContain('987654321');
     expect(line).toContain(hashLogId('5123456789'));
     expect(line).toContain('120 ms');
+  });
+
+  it('replaces bare string arguments after the message', () => {
+    const args = redactLogArgs(['provider input', SENTINEL]);
+    expect(args).toEqual(['provider input', `[redacted:${SENTINEL.length}]`]);
   });
 
   it('truncates long free-form error strings', () => {

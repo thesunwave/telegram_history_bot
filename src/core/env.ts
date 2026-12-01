@@ -21,6 +21,8 @@ export interface Env {
   TELEMETRY_RECEIVER?: string | boolean;
   TOKEN: string;
   SECRET?: string;
+  /** 'false' keeps a legacy /tg/:token/webhook registration instead of moving it. */
+  LEGACY_WEBHOOK_AUTO_MIGRATE?: string | boolean;
   SUMMARY_MODEL?: string;
   SUMMARY_PROMPT?: string;
   SUMMARY_SYSTEM?: string;

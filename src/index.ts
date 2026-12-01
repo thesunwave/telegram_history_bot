@@ -873,7 +873,7 @@ export default {
     // original behavior; any unknown cron no-ops safely.
     const cron = event && typeof event.cron === "string" ? event.cron : "";
     if (cron === ACHIEVEMENT_CRON) {
-      // Finish /forget_chat requests whose KV cleanup did not fit in one run.
+      // Finish the oldest /forget_chat request whose cleanup did not fit in one run.
       try {
         await continueChatErasures(env);
       } catch {

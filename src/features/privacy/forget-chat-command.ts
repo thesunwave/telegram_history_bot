@@ -47,12 +47,9 @@ export async function handleForgetChatCommand(env: Env, msg: any, args: string[]
     await sendMessage(env, chatId, EXPLANATION);
     return;
   }
+  let report;
   try {
-    const report = await eraseChat(env, chatId);
-    await sendMessage(env, chatId, report.complete
-      ? `Данные чата удалены: ${report.d1Rows} записей в базе, ${report.kvKeys} ключей в хранилище.`
-      : `Основные данные удалены (${report.d1Rows} записей в базе). ` +
-        'Остаток хранилища бот дочистит в фоне в ближайшие минуты.');
+    report = await eraseChat(env, chatId);
   } catch (error) {
     Logger.error('Chat erasure failed', {
       op: 'chatErasure',
@@ -60,5 +57,10 @@ export async function handleForgetChatCommand(env: Env, msg: any, args: string[]
     });
     await sendMessage(env, chatId,
       'Не всё удалилось. Бот попробует дочистить сам; если данные останутся, повторите команду позже.');
+    return;
   }
+  await sendMessage(env, chatId, report.complete
+    ? `Данные чата удалены: ${report.d1Rows} записей в базе, ${report.kvKeys} ключей в хранилище.`
+    : `Основные данные удалены: ${report.d1Rows} записей в базе, ${report.kvKeys} ключей в хранилище. ` +
+      'Остаток хранилища бот дочистит в фоне в ближайшие минуты.');
 }
