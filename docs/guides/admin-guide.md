@@ -27,7 +27,7 @@ Set `ADMIN_BASIC_USER` as a Worker variable. The password should stay in secrets
    from D1; days with no recorded activity show zero counts. If the stats storage
    is unavailable, the UI shows an unavailable-state message and suggests trying
    again later.
-4. Use the dashboard to view activity, profanity, criminal-code stats, and auto-notification settings.
+4. Use the dashboard to view activity, profanity, and criminal-code stats.
 5. In **"Ритм участников"**, any verified member of the selected chat can compare each
    participant's typical activity by weekday and by **night, morning, day, and evening** (UTC).
    Select a participant to see the same qualitative pattern by date. The view uses only

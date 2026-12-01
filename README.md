@@ -334,7 +334,6 @@ Durable Object proof.
 - `/my_criminal [period]` – your criminal stats (today|week|month)
 - `/criminal_top [n] [period]` – top N criminal violations
 - `/criminal_reset` – reset criminal counters for chat
-- `/auto_notifications ...` – manage automatic notifications
 - `/reset` – reset all counters for the current chat
 - `/forget_chat` – chat admins: delete everything the bot stores about the chat (asks for `confirm`)
 - `/activity_week` – activity chart for week
