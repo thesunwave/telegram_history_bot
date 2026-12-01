@@ -33,6 +33,7 @@ import { ProviderInitializer } from "./core/providers/provider-init";
 import { Logger } from "./core/logger";
 import { withRuntimeSettings } from "./core/runtime-settings";
 import { getWebhookSecret } from "./core/webhook-secret";
+import { continueChatErasures } from "./features/privacy/chat-erasure";
 import {
   BACKFILL_CRON,
   DAILY_SUMMARY_CRON,
@@ -862,6 +863,12 @@ export default {
     // original behavior; any unknown cron no-ops safely.
     const cron = event && typeof event.cron === "string" ? event.cron : "";
     if (cron === ACHIEVEMENT_CRON) {
+      // Finish /forget_chat requests whose KV cleanup did not fit in one run.
+      try {
+        await continueChatErasures(env);
+      } catch {
+        Logger.warn('Chat erasure continuation unavailable', { op: 'chatErasure' });
+      }
       if (env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' && String(env.ENABLE_ACTIVITY_TRACKING) !== 'false') {
         await runAchievementJobs(env, new Date(event.scheduledTime));
       }

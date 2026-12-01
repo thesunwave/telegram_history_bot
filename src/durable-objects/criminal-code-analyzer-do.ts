@@ -151,6 +151,16 @@ export class CriminalCodeAnalyzerDO {
         const enabled = await this.isAnalysisAllowed();
         if (!enabled) return Response.json({ error: 'Criminal analysis disabled' }, { status: 409 });
       }
+      // Needs no AI provider. Erase the queued messages and pacing state for this chat (/forget_chat).
+      if (path === '/forget' && request.method === 'POST') {
+        return this.blockConcurrencyWhile(async () => {
+          const storage = (this.state as any).storage;
+          if (storage?.deleteAlarm) await storage.deleteAlarm();
+          if (storage?.deleteAll) await storage.deleteAll();
+          return Response.json({ ok: true });
+        });
+      }
+
       await this.initialize();
 
       // 🔍 Single message analysis
