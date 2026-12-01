@@ -891,7 +891,8 @@ async function ensureCanResetChatStats(env: Env, msg: any): Promise<boolean> {
     } catch (error) {
       Logger.warn('Chat admin check failed, denying stats reset', {
         chatId,
-        error: error instanceof Error ? error.message : String(error),
+        // Name only: fetch errors may embed the getChatMember URL with the bot token.
+        errorName: error instanceof Error ? error.name : typeof error,
       });
       allowed = false;
     }
