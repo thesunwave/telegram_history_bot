@@ -53,7 +53,7 @@ const HISTORY_EXACT = ['admin_chat'];
 const COUNTERS_PREFIXES = [
   'stats', 'stats_v2', 'word_stats_v2', 'media_stats_v2', 'media_duration_v2', 'activity',
   'activity_hour', 'activity_time_bucket', 'profanity', 'profanity_words', 'profanity_word_users',
-  'criminal', 'criminal_severity',
+  'criminal', 'criminal_severity', 'last_message',
 ];
 const SHADOW_EVAL_PREFIX = 'shadow_eval:v1';
 const SHADOW_EVAL_DAYS = 8;

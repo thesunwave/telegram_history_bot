@@ -40,7 +40,7 @@ const HISTORY_KEYS = (chat: number) => [
 const COUNTERS_KEYS = (chat: number) => [
   'stats', 'stats_v2', 'word_stats_v2', 'media_stats_v2', 'media_duration_v2', 'activity',
   'activity_hour', 'activity_time_bucket', 'profanity', 'profanity_words', 'profanity_word_users',
-  'criminal', 'criminal_severity',
+  'criminal', 'criminal_severity', 'last_message',
 ].map((prefix) => `${prefix}:${chat}:2026-01-01:${SHARED_USER}`);
 
 /** Inserts one row with the given chat id, filling every required column. */
