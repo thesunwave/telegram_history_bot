@@ -58,8 +58,22 @@ describe('Comprehensive E2E Integration Tests', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await bindings.mf.dispose();
   });
+
+  function mockChatMemberStatus(status: string) {
+    const realFetch = global.fetch;
+    return vi.spyOn(global, 'fetch').mockImplementation(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input?.url ?? String(input);
+      if (url.includes('/getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status } }), {
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return realFetch(input, init);
+    });
+  }
 
   function createTestMessage(text: string, userId = testUserId, username = testUsername) {
     return {
@@ -158,6 +172,7 @@ describe('Comprehensive E2E Integration Tests', () => {
       });
 
       it('should handle /profanity_reset command', async () => {
+        mockChatMemberStatus('administrator');
         const message = createTestMessage('/profanity_reset');
 
         await handleUpdate(message, mockEnv);
@@ -196,6 +211,7 @@ describe('Comprehensive E2E Integration Tests', () => {
       });
 
       it('should handle /criminal_reset command', async () => {
+        mockChatMemberStatus('administrator');
         const message = createTestMessage('/criminal_reset');
 
         await handleUpdate(message, mockEnv);
@@ -248,6 +264,7 @@ describe('Comprehensive E2E Integration Tests', () => {
 
     describe('Reset Commands', () => {
       it('should handle /reset command', async () => {
+        mockChatMemberStatus('administrator');
         const message = createTestMessage('/reset');
 
         await handleUpdate(message, mockEnv);
@@ -257,6 +274,78 @@ describe('Comprehensive E2E Integration Tests', () => {
           testChatId,
           'Counters reset'
         );
+      });
+
+      it.each(['/reset', '/profanity_reset', '/criminal_reset'])(
+        'should refuse %s from a regular group member',
+        async (command) => {
+          const fetchSpy = mockChatMemberStatus('member');
+          const message = createTestMessage(command);
+
+          await handleUpdate(message, mockEnv);
+
+          expect(fetchSpy).toHaveBeenCalledWith(
+            expect.stringContaining('/getChatMember'),
+            expect.objectContaining({
+              body: JSON.stringify({ chat_id: testChatId, user_id: testUserId }),
+            }),
+          );
+          expect(mockSendMessage).toHaveBeenCalledTimes(1);
+          expect(mockSendMessage).toHaveBeenCalledWith(
+            mockEnv,
+            testChatId,
+            'Сбросить статистику могут только администраторы чата',
+          );
+        },
+      );
+
+      it('should refuse reset when the admin check fails', async () => {
+        vi.spyOn(global, 'fetch').mockResolvedValue(new Response('boom', { status: 500 }));
+        const message = createTestMessage('/reset');
+
+        await handleUpdate(message, mockEnv);
+
+        expect(mockSendMessage).toHaveBeenCalledTimes(1);
+        expect(mockSendMessage).toHaveBeenCalledWith(
+          mockEnv,
+          testChatId,
+          'Сбросить статистику могут только администраторы чата',
+        );
+      });
+
+      it('should allow reset from the chat creator', async () => {
+        mockChatMemberStatus('creator');
+        await handleUpdate(createTestMessage('/reset'), mockEnv);
+        expect(mockSendMessage).toHaveBeenCalledWith(mockEnv, testChatId, 'Counters reset');
+      });
+
+      it('should allow reset from an anonymous admin posting as the group', async () => {
+        const fetchSpy = mockChatMemberStatus('member');
+        const message = {
+          ...createTestMessage('/reset', 1087968824, 'GroupAnonymousBot'),
+          sender_chat: { id: testChatId, type: 'supergroup' },
+        };
+
+        await handleUpdate(message, mockEnv);
+
+        expect(fetchSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining('/getChatMember'),
+          expect.anything(),
+        );
+        expect(mockSendMessage).toHaveBeenCalledWith(mockEnv, testChatId, 'Counters reset');
+      });
+
+      it('should allow reset in a private chat without an admin lookup', async () => {
+        const fetchSpy = mockChatMemberStatus('member');
+        const message = { ...createTestMessage('/reset'), chat: { id: testUserId, type: 'private' } };
+
+        await handleUpdate(message, mockEnv);
+
+        expect(fetchSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining('/getChatMember'),
+          expect.anything(),
+        );
+        expect(mockSendMessage).toHaveBeenCalledWith(mockEnv, testUserId, 'Counters reset');
       });
     });
 
