@@ -25,7 +25,7 @@ import { Logger } from '../core/logger';
 import { runsSeparateProfanityAnalysis } from '../core/runtime-settings';
 import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
-import { saveAdminChatMeta } from './admin-chats';
+import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
 import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink } from './dashboard-link';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
@@ -720,9 +720,11 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
       ['today', 'week', 'month'].includes(period) ? period : 'week',
     );
   } else if (command.name === '/profanity_reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetProfanityCounters(env, chatId);
     await sendMessage(env, chatId, 'Счетчики матерной лексики сброшены');
   } else if (command.name === '/reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetCounters(env, chatId);
     await sendMessage(env, chatId, 'Counters reset');
   } else if (command.name === '/activity_week') {
@@ -765,6 +767,7 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
   } else if (command.name === '/criminal_backfill') {
     await handleCriminalBackfillCommand(env, msg, command.args);
   } else if (command.name === '/criminal_reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetCriminalCounters(env, chatId);
     await sendMessage(env, chatId, 'Счетчики нарушений УК РФ сброшены');
   } else if (command.name === '/help') {
@@ -858,4 +861,40 @@ function getCriminalBackfillRangeStart(requested: string, now: number): number {
     return now - 30 * DAY;
   }
   return now - DAY;
+}
+
+/**
+ * Reset commands wipe stats for the whole chat, so in groups only chat admins
+ * (or an anonymous admin posting as the group itself) may run them.
+ */
+async function ensureCanResetChatStats(env: Env, msg: any): Promise<boolean> {
+  const chatId = msg.chat.id;
+  if (chatId > 0) {
+    return true;
+  }
+
+  // Anonymous admins post on behalf of the group; only admins can do that.
+  if (msg.sender_chat?.id === chatId) {
+    return true;
+  }
+
+  const userId = msg.from?.id;
+  let allowed = false;
+  if (typeof userId === 'number' && Number.isFinite(userId)) {
+    try {
+      allowed = await isTelegramUserChatAdmin(env, chatId, userId);
+    } catch (error) {
+      Logger.warn('Chat admin check failed, denying stats reset', {
+        chatId,
+        // Name only: fetch errors may embed the getChatMember URL with the bot token.
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      allowed = false;
+    }
+  }
+
+  if (!allowed) {
+    await sendMessage(env, chatId, 'Сбросить статистику могут только администраторы чата');
+  }
+  return allowed;
 }
