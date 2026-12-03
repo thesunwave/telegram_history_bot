@@ -30,7 +30,8 @@ export async function memberProfile(env: Env, chat: number, member: number, view
     getGroup(env.DB, chat), getEnrollment(env.DB, chat, member), listAwards(env.DB, chat, member),
     socialAvailable(env) ? getConversationStatus(env.DB, chat, member) : { groupSince: null, memberSince: null },
   ]);
-  const titles = group ? await memberTitles(env.DB, chat, member, Boolean(group.spicy_titles)) : undefined;
+  // A disabled group crowns nobody, so its old titles are no longer current.
+  const titles = group?.enabled ? await memberTitles(env.DB, chat, member, Boolean(group.spicy_titles)) : undefined;
   const own = viewer === member;
   const conversation = visibleConversationBadges(Boolean(group?.enabled && social.groupSince !== null), awards)
     .filter(badge => own || badge.id !== DUTCH_RUDDER.id);

@@ -33,12 +33,15 @@ const WEEK_STATS_SQL = `SELECT e.user_id,
     GROUP BY user_id) n USING(user_id)
   LEFT JOIN (SELECT user_id, SUM(message_count) AS previous
     FROM stats_daily_user WHERE chat_id=? AND day BETWEEN ? AND ? GROUP BY user_id) p USING(user_id)
-  WHERE e.chat_id=? AND e.enabled=1 AND e.user_id>0`;
+  WHERE e.chat_id=? AND e.enabled=1 AND e.user_id>0 AND e.start_day<=?`;
 
-/** Only members who still take part in the album compete. A paused album opts out of titles too. */
+/**
+ * Only members who still take part in the album compete. A paused album opts out of titles too,
+ * and an album started after the week closed cannot win it retroactively.
+ */
 export async function readWeekStats(db: D1Database, chat: number, week: string): Promise<WeekStat[]> {
   const { results } = await db.prepare(WEEK_STATS_SQL)
-    .bind(chat, week, shiftDay(week, 6), chat, week, shiftDay(week, 6), chat, shiftDay(week, -7), shiftDay(week, -1), chat)
+    .bind(chat, week, shiftDay(week, 6), chat, week, shiftDay(week, 6), chat, shiftDay(week, -7), shiftDay(week, -1), chat, shiftDay(week, 6))
     .all<WeekStat>();
   return results;
 }
@@ -65,11 +68,15 @@ async function dropDeparted(env: Env, chat: number, stats: WeekStat[]): Promise<
   return stats.map(stat => (stat.messages === 0 && !present.has(stat.user_id) ? { ...stat, previous: 0 } : stat));
 }
 
+/** A pause or /forget_chat replaces or removes the generation, so stale runs write nothing. */
+const activeGroup = 'EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?)';
+
 /**
  * Crown a closed week once. The ceremony row is written in the same batch, so a repeated run
  * keeps the first result. Its state is 'ready' when the chat receives announcements.
  */
-export async function assignTitles(env: Env, chat: number, week: string, spicy: boolean, announce: boolean) {
+export async function assignTitles(env: Env, chat: number, week: string, generation: string, spicy: boolean,
+  announce: boolean) {
   const done = await env.DB.prepare('SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?')
     .bind(chat, week).first();
   if (done) return;
@@ -86,11 +93,12 @@ export async function assignTitles(env: Env, chat: number, week: string, spicy: 
     ...holders.map(holder => env.DB.prepare(`INSERT OR IGNORE INTO achievement_titles
       (chat_id,week,title_id,user_id,value,streak) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
         SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?)
-        AND EXISTS (SELECT 1 FROM achievement_enrollments WHERE chat_id=? AND user_id=? AND enabled=1)`)
+        AND EXISTS (SELECT 1 FROM achievement_enrollments WHERE chat_id=? AND user_id=? AND enabled=1)
+        AND ${activeGroup}`)
       .bind(chat, week, holder.title_id, holder.user_id, holder.value, streak(holder), chat, week,
-        chat, holder.user_id)),
-    env.DB.prepare(`INSERT OR IGNORE INTO achievement_title_ceremonies(chat_id,week,state) VALUES (?,?,?)`)
-      .bind(chat, week, state),
+        chat, holder.user_id, chat, generation)),
+    env.DB.prepare(`INSERT OR IGNORE INTO achievement_title_ceremonies(chat_id,week,state)
+      SELECT ?,?,? WHERE ${activeGroup}`).bind(chat, week, state, chat, generation),
   ]);
 }
 
@@ -180,14 +188,15 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=a
 /** Send a ready ceremony once. Returns when to look again, or null when there is nothing to retry. */
 export async function sendCeremony(env: Env, chat: number, week: string, generation: string, spicy: boolean,
   now: number): Promise<number | null> {
-  const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
-    WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
-  if (!claim.meta.changes) return null;
+  // Prepare everything before the claim, so a failed read cannot strand the row in 'sending'.
   const [rows, before] = await Promise.all([listTitles(env.DB, chat, week), listTitles(env.DB, chat, shiftDay(week, -7))]);
   const visible = (row: StoredTitle) => spicy || !TITLES.find(rule => rule.id === row.title_id)?.spicy;
   const ids = [...new Set([...rows, ...before].map(row => row.user_id))];
   const { text, entities } = ceremonyMessage(week, rows.filter(visible), before.filter(visible),
     await displayNames(env.DB, chat, ids), spicy);
+  const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
+    WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
+  if (!claim.meta.changes) return null;
   const result = await sendText(env, chat, text, entities);
   const state = result.status === 'retry' ? 'ready' : result.status;
   await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state=?,telegram_message_id=?
@@ -206,7 +215,7 @@ async function crownGroup(env: Env, group: { chat_id: number; generation: string
     .bind(group.chat_id, week).first();
   if (!verified) return now + HOUR;
   const spicy = Boolean(group.spicy_titles);
-  await assignTitles(env, group.chat_id, week, spicy, Boolean(group.award_cards));
+  await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.award_cards));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
   return retry ?? nextWeek;
 }

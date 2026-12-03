@@ -132,7 +132,7 @@ export const TITLES: TitleRule[] = [
   },
   {
     id: 'columnist', title: 'Колумнист недели', emoji: '✍️', spicy: false,
-    score: s => (s.messages >= 10 && s.words >= 300 ? Math.round(s.words / s.messages) : null),
+    score: s => (s.messages >= 10 && s.words >= 300 ? s.words / s.messages : null),
     value: s => Math.round(s.words / Math.max(1, s.messages)),
     unit: ['слово на сообщение', 'слова на сообщение', 'слов на сообщение'],
     copy: {

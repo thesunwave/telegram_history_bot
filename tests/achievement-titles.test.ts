@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { daysBetween, shiftDay } from '../src/features/achievements/calendar';
-import { setGroupEnabled } from '../src/features/achievements/repository';
-import { ceremonyMessage, ceremonyTime, memberTitles, setSpicyTitles, titleStep }
+import { eraseAlbum, setGroupEnabled } from '../src/features/achievements/repository';
+import { assignTitles, ceremonyMessage, ceremonyTime, memberTitles, setSpicyTitles, titleStep }
   from '../src/features/achievements/title-ceremony';
 import { pickHolder, pickHolders, plural, streakLabel, TITLES, type WeekStat }
   from '../src/features/achievements/titles';
@@ -189,5 +189,25 @@ describe('title holder safety', () => {
     });
     await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
     expect(f.rows(`SELECT COUNT(*) AS n FROM achievement_titles WHERE title_id='missing'`)).toEqual([{ n: 0 }]);
+  });
+});
+
+describe('title erasure', () => {
+  it('deletes only the erased member titles and writes nothing for a stale generation', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    enroll(f);
+    const insert = f.sqlite.prepare(`INSERT INTO achievement_titles(chat_id,week,title_id,user_id,value,streak)
+      VALUES (?,?,?,?,1,1)`);
+    insert.run(chat, week1, 'flooder', masha);
+    insert.run(chat, week1, 'ghost', vasya);
+    expect(await eraseAlbum(f.db, chat, masha)).toBe(true);
+    expect(f.rows('SELECT user_id FROM achievement_titles')).toEqual([{ user_id: vasya }]);
+
+    f.seed(week2, [[vasya, 10, 1], [petya, 3, 0], [ghost, 2, 0]]);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: { message_id: 1 } }));
+    await assignTitles(f.env, chat, week2, 'stale-generation', true, true);
+    expect(f.rows('SELECT COUNT(*) AS n FROM achievement_title_ceremonies')).toEqual([{ n: 0 }]);
+    expect(f.rows('SELECT COUNT(*) AS n FROM achievement_titles WHERE week=?', [week2])).toEqual([{ n: 0 }]);
   });
 });
