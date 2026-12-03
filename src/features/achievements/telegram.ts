@@ -3,6 +3,7 @@ import { isForwardedMessage } from '../../api/update';
 import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
 import { awardLine } from './flavor';
+import { setSpicyTitles } from './title-ceremony';
 import { eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled } from './repository';
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
@@ -22,8 +23,8 @@ interface Message {
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
-const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'profile']);
-const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off']);
+const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off', 'profile']);
+const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off']);
 /** A rendered collection that may replace the shared group message it was opened from. */
 type GroupView = View & { collection?: boolean };
 
@@ -114,6 +115,8 @@ async function groupAction(
     await setGroupEnabled(env.DB, group, action === 'on');
   } else if (action === 'cards-on' || action === 'cards-off') {
     await setAwardCards(env.DB, group, action === 'cards-on');
+  } else if (action === 'spicy-on' || action === 'spicy-off') {
+    await setSpicyTitles(env.DB, group, action === 'spicy-on');
   } else if (action === 'group-social' || action === 'group-unsocial') {
     if (!socialAvailable(env) || !(await getGroup(env.DB, group))?.enabled) {
       return { text: 'Полка «Разговор» сейчас недоступна.' };
