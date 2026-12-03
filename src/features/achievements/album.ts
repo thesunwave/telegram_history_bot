@@ -27,7 +27,7 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
     lines.push((monday < group.start_day ? 'Первая неделя · ' : 'Текущая неделя · ') + start + ' — ' + shiftDay(start, 6)
       + ' UTC. Карточка приходит после закрытия недели и проверки статистики.');
     lines.push(automaticParticipation);
-    lines.push('Переходящие титулы недели вручаются по понедельникам в 10:00 МСК. Свои — в /profile.');
+    if (group.award_cards) lines.push('Переходящие титулы недели вручаются по понедельникам в 10:00 МСК. Свои — в /profile.');
   } else {
     lines.push('Недельные карточки выключены. Включить их может администратор группы.');
   }

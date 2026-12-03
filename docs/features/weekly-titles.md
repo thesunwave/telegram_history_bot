@@ -1,7 +1,8 @@
 # Weekly rotating titles
 
 Every Monday at 07:00 UTC (10:00 Moscow) the bot crowns the closed week (Monday to Sunday, UTC days,
-which equals 03:00–03:00 Moscow) and posts one ceremony message in the group.
+which equals 03:00–03:00 Moscow). When award cards are on and at least one title changes hands or is held,
+it posts one ceremony message in the group.
 
 ## Titles
 
@@ -11,13 +12,17 @@ which equals 03:00–03:00 Moscow) and posts one ceremony message in the group.
 | Особо опасный (spicy) | criminal-code hits | 1 |
 | Флудер | messages | 50 |
 | Подкастер-террорист | voice minutes | 5 |
-| Призрак | fewest messages, 1–3; tie goes to whoever vanished first | — |
+| Призрак | fewest messages, 1–3; a tied holder keeps it, otherwise whoever vanished first (equal times: vacant) | — |
 | Пропал без вести | 0 messages after 20+ the week before; departed members excluded | 20 |
 | Бессонница | distinct nights (22:00–05:00 UTC) with messages | 3 |
 | Полуночник | night messages | 15 |
 | Колумнист недели | average words per message (10+ messages, 300+ words) | — |
 
-- A title needs a single leader. A holder tied for the lead keeps it; otherwise a tie leaves it vacant.
+- A title needs a single leader. A holder tied for the lead keeps it; other ties leave it vacant, except
+  «Призрак», which goes to whoever vanished first.
+- Only the week just closed is crowned. If its statistics are not verified before the next Monday, that
+  week is skipped rather than announced late, and streaks restart.
+- Copy never declines names: the previous holder appears only in the nominative or as an address.
 - Weeks with fewer than three active authors crown nobody.
 - Only members with an active album compete; pausing or deleting the album opts out (deleting erases their titles).
 - Streaks count consecutive weeks with the same holder and drive the harsher copy.

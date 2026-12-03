@@ -72,7 +72,7 @@ function titleLines(titles: MemberProfile['titles']): string {
   const lines = titles.held.map(({ rule, streak, value }) =>
     rule.emoji + ' ' + rule.title + ' · ' + streakLabel(streak) + ' · ' + plural(value, rule.unit));
   if (!lines.length) lines.push('Сейчас без титула. Отобрали.');
-  return ['👑 Титулы недели', ...lines, 'Всего недель в титулах: ' + titles.weeks].join('\n');
+  return ['👑 Титулы недели', ...lines, 'Титулов за всё время: ' + titles.weeks].join('\n');
 }
 
 /** Name a Telegram user from the update itself, without stored profile data. */

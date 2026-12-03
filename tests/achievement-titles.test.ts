@@ -65,7 +65,7 @@ describe('ceremony copy', () => {
       { title_id: 'flooder', user_id: vasya, value: 70, streak: 2 },
       { title_id: 'insomnia', user_id: masha, value: 4, streak: 1 },
     ], names, true);
-    expect(text).toContain('Маша вырывает у Вася титул Сапожника: 12 матерных слов.');
+    expect(text).toContain('Маша вырывает титул Сапожника: 12 матерных слов. Вася, это что');
     expect(text).toContain('Вася третью неделю подряд Флудер: 80 сообщений.');
     expect(text).toContain('Маша сдаёт титул «Бессонница».');
     const first = entities[0];
@@ -132,7 +132,7 @@ describe('Monday title job', () => {
 
     await titleStep(f.env, new Date(ceremonyTime(week2) * 1000));
     expect(sent).toHaveLength(2);
-    expect(sent[1].text).toContain('Маша вырывает у Вася титул Сапожника: 21 матерное слово.');
+    expect(sent[1].text).toContain('Маша вырывает титул Сапожника: 21 матерное слово.');
     // Tied on messages: the defending flooder keeps the title.
     expect(sent[1].text).toContain('Вася вторую неделю подряд Флудер: 70 сообщений. Отберите');
     expect(f.rows(`SELECT title_id,user_id,streak FROM achievement_titles WHERE week=? ORDER BY title_id`, [week2]))
