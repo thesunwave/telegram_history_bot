@@ -22,8 +22,8 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation,award_cards,time_zone FROM achievement_groups WHERE chat_id=?')
-    .bind(chatId).first<GroupState & { award_cards: number }>();
+  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone FROM achievement_groups WHERE chat_id=?')
+    .bind(chatId).first<GroupState & { award_cards: number; spicy_titles: number }>();
 }
 
 /** Clear pending work and consent atomically with the group pause that owns this generation. */
@@ -139,6 +139,9 @@ export async function eraseAlbum(db: D1Database, chatId: number, userId: number,
   const params = [chatId, userId, generation ?? null, generation ?? null];
   const results = await db.batch([
     ...revokeConversationMember(db, chatId, userId, generation),
+    db.prepare(`DELETE FROM achievement_titles WHERE chat_id=? AND user_id=? AND
+      EXISTS (SELECT 1 FROM achievement_enrollments WHERE ${condition})`)
+      .bind(chatId, userId, ...params),
     db.prepare(`DELETE FROM achievement_awards WHERE chat_id=? AND user_id=? AND
       EXISTS (SELECT 1 FROM achievement_enrollments WHERE ${condition})`)
       .bind(chatId, userId, ...params),

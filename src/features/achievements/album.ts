@@ -3,7 +3,8 @@ import { mondayOf, shiftDay } from './calendar';
 import { getEnrollment, getGroup, listAwards } from './repository';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type CollectionProgress } from './progress';
-import { telegramProgress } from './progress-copy';
+import { progressCopy, telegramProgress } from './progress-copy';
+import { awardLine } from './flavor';
 import { button, botUsername, groupTitle, socialAvailable, type Buttons, type View } from './settings';
 import { getConversationStatus } from './social';
 import { dayNote, groupZone, localStamp, zonedBadge, zoneLabel } from './time-zone';
@@ -20,19 +21,32 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
   const progress = await groupProgress(env, chat, group, now);
   const zone = group?.time_zone;
   const lines = ['Коллекция чата · ' + earned.length + ' из ' + GROUP_BADGES.length];
-  for (const badge of GROUP_BADGES.map(entry => zonedBadge(entry, zone))) {
+  const rows: string[] = [];
+  for (const badge of GROUP_BADGES) {
     const win = earned.find(entry => entry.badge_id === badge.id);
-    lines.push(win ? '🏅 ' + badge.title + ' · ' + shiftDay(win.earned_day, -6) + ' — ' + win.earned_day + '\n' + win.result
-      : ['◇ ' + badge.title, badge.description, ...telegramProgress(progress[badge.id])].join('\n'));
+    if (win) {
+      // Live awards land mid-week, so derive the week from the award day instead of assuming Sunday.
+      const monday = mondayOf(win.earned_day);
+      rows.push('🏅 ' + badge.title + ' · ' + monday + ' — ' + shiftDay(monday, 6));
+      continue;
+    }
+    const state = progress[badge.id];
+    const counter = state?.conditions.length === 1 ? progressCopy(state).rows[0].counter : '';
+    rows.push('◇ ' + badge.title + (counter ? ' · ' + counter : '') + (state?.pendingAward ? ' · ждём подтверждения' : ''));
   }
+  lines.push(rows.join('\n'));
   if (group?.enabled) {
     const monday = mondayOf(now.toISOString().slice(0, 10));
     const start = [monday, group.start_day].sort()[1];
-    lines.push((monday < group.start_day ? 'Первая неделя · ' : 'Текущая неделя · ') + start + ' — ' + shiftDay(start, 6)
-      + '. Карточка приходит после закрытия недели и проверки статистики.');
+    const status = Object.values(progress).find(entry => entry.status === 'confirmed' || entry.status === 'provisional');
+    const note = status?.status === 'confirmed' && status.day ? ' · подтверждено по ' + status.day
+      : status?.status === 'provisional' ? ' · предварительно' : '';
+    lines.push((monday < group.start_day ? 'Первая неделя · ' : 'Неделя · ') + start + ' — ' + shiftDay(start, 6)
+      + note + '. Нажмите на бейдж, чтобы увидеть условие.');
     lines.push(automaticParticipation(zone));
+    if (group.award_cards) lines.push('Переходящие титулы недели вручаются по понедельникам в 10:00 МСК. Свои — в /profile.');
   } else {
-    lines.push('Недельные карточки выключены. Включить их может администратор группы.');
+    lines.push('Достижения выключены. Включить их может администратор группы.');
   }
   const username = await botUsername(env);
   const buttons: Buttons = [[{ text: 'Мои бейджи', url: 'https://t.me/' + username + '?start=ach_' + Math.abs(chat) }]];
@@ -47,6 +61,8 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
       group.award_cards ? 'cards-off' : 'cards-on', chat)]);
     if (group?.enabled) buttons.push([button('Часовой пояс · ' + groupZone(zone).label + ' (' + zoneLabel(zone) + ')',
       'zones', chat)]);
+    if (group?.enabled) buttons.push([button(group.spicy_titles ? 'Выключить острые титулы' : 'Включить острые титулы',
+      group.spicy_titles ? 'spicy-off' : 'spicy-on', chat)]);
     if (group?.enabled && socialAvailable(env)) {
       const settings = await getConversationStatus(env.DB, chat, user);
       buttons.push([button(settings.groupSince === null ? 'Включить полку «Разговор»' : 'Выключить полку «Разговор»',
@@ -88,7 +104,7 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
   for (const badge of badges.slice(page * size, (page + 1) * size)) {
     const win = awards.find(entry => entry.badge_id === badge.id);
     if (win) {
-      lines.push('🏅 ' + badge.title + ' · ' + win.earned_day + '\n' + win.result);
+      lines.push('🏅 ' + badge.title + ' · ' + win.earned_day + '\n' + awardLine(badge.id, win.result));
       buttons.push([button('Поделиться · ' + badge.title, 'share', chat, badge.id)]);
     } else {
       lines.push(['◇ ' + badge.title, badge.description, ...telegramProgress(progressById[badge.id])].join('\n'));

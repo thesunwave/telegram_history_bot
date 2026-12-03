@@ -2,6 +2,8 @@ import type { Env } from '../../core/env';
 import { isForwardedMessage } from '../../api/update';
 import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
+import { awardLine } from './flavor';
+import { setSpicyTitles } from './title-ceremony';
 import {
   eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled,
   setGroupTimeZone,
@@ -25,9 +27,9 @@ interface Message {
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
-const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off',
+const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off',
   'profile', 'zones', 'zone']);
-const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'zones']);
+const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off', 'zones']);
 /** A rendered collection that may replace the shared group message it was opened from. */
 type GroupView = View & { collection?: boolean };
 
@@ -133,6 +135,8 @@ async function groupAction(
     await setGroupTimeZone(env.DB, group, zone.id);
   } else if (action === 'cards-on' || action === 'cards-off') {
     await setAwardCards(env.DB, group, action === 'cards-on');
+  } else if (action === 'spicy-on' || action === 'spicy-off') {
+    await setSpicyTitles(env.DB, group, action === 'spicy-on');
   } else if (action === 'group-social' || action === 'group-unsocial') {
     if (!socialAvailable(env) || !(await getGroup(env.DB, group))?.enabled) {
       return { text: 'Полка «Разговор» сейчас недоступна.' };
@@ -167,12 +171,12 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
   const award = (await listAwards(env.DB, group, owner)).find(entry => entry.badge_id === id);
   if (!badge || !award) return { text: 'Сначала нужно открыть этот бейдж.' };
   let png: Uint8Array<ArrayBuffer>;
-  try { png = await personalCard(badge.id, badge.title, award.earned_day, award.result); }
+  try { png = await personalCard(badge.id, badge.title, award.earned_day, awardLine(badge.id, award.result)); }
   catch {
     console.warn('Achievement card rendering failed');
     return { text: 'Не удалось подготовить фотографию. Альбом сохранён.' };
   }
-  const delivery = await sendCard(env, owner, png, [badge.title, award.earned_day, award.result].join('\n'));
+  const delivery = await sendCard(env, owner, png, [badge.title, award.earned_day, awardLine(badge.id, award.result)].join('\n'));
   return delivery.status === 'sent' ? null : { text: 'Доставку фотографии подтвердить не удалось. Альбом сохранён.' };
 }
 
@@ -216,7 +220,7 @@ async function inspect(env: Env, group: number, owner: number, id?: string): Pro
       }
     } else progress = (await personalProgress(env, group, owner, settings, enrollment))[badge.id];
   }
-  const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + ' · ' + award.result
+  const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + '\n' + awardLine(badge.id, award.result)
     : 'Пока закрыто', ...telegramProgress(progress)].join('\n');
   if (groupCard) return { text: caption };
   const counter = progress?.conditions.length === 1 ? progressCopy(progress).rows[0].counter : undefined;
