@@ -80,7 +80,7 @@ describe('live group badge announcements', () => {
     expect(form.get('caption')).toContain('первооткрыватель');
     expect(form.get('caption')).toContain('«До завтра»');
     expect(form.get('caption')).toContain('Два дня подряд в чате. Привычка формируется.');
-    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at IS NOT NULL'))
+    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at>0'))
       .toEqual([{ user_id: person + 1, digest_at: nextDigestAt(now) }]);
     insert.run(chat, person + 2, 'tomorrow');
     await setAwardCards(f.db, chat, false);
@@ -88,7 +88,7 @@ describe('live group badge announcements', () => {
     await setAwardCards(f.db, chat, true);
     await announceBadges(f.env, now + 600);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(f.rows('SELECT count(*) AS total FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ total: 0 }]);
+    expect(f.rows('SELECT count(*) AS total FROM achievement_awards WHERE digest_at>0')).toEqual([{ total: 0 }]);
     expect(f.rows('SELECT count(*) AS total FROM achievement_awards')).toEqual([{ total: 4 }]);
   });
 

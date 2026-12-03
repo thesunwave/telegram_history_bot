@@ -9,6 +9,8 @@ import { CONVERSATION_BADGES } from './social-score';
 /** The digest arrives at 20:00 on the group's own clock. */
 export const DIGEST_HOUR_LOCAL = 20;
 const SHORT_LEASE = 5 * 60;
+/** digest_at of an award already claimed by a digest: never due, never a first finder. */
+export const DIGESTED = 0;
 const CHATS_PER_RUN = 3;
 const NAMES_PER_BADGE = 10;
 // Telegram rejects messages over 4096 characters. Keep room for the closing line.
@@ -47,6 +49,8 @@ function nextDigestSql(now: number): string {
  * (already dispatched or never queued) always counts as earlier, so a late award with a smaller
  * sort key can never win a second first-finder photo. Rows routed by this same statement carry
  * digest_at and are skipped, because SQLite lets an UPDATE see its own earlier row changes.
+ * A holder already listed in a sent digest keeps digest_at=0 (DIGESTED), so it never counts as
+ * an earlier finder and cannot cancel the real first finder's pending photo retry.
  * The announcement claim repeats this check, so an award inserted after routing waits for the next run.
  */
 export const LATER_HOLDER = `EXISTS (
@@ -74,7 +78,7 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
 export async function sendBadgeDigests(env: Env, now: number) {
   const { results } = await env.DB.prepare(`SELECT DISTINCT a.chat_id,g.cards_revision,g.generation
     FROM achievement_awards a JOIN achievement_groups g USING(chat_id)
-    WHERE a.digest_at<=? AND g.enabled=1 AND g.award_cards=1 ORDER BY a.chat_id LIMIT ?`)
+    WHERE a.digest_at>${DIGESTED} AND a.digest_at<=? AND g.enabled=1 AND g.award_cards=1 ORDER BY a.chat_id LIMIT ?`)
     .bind(now, CHATS_PER_RUN).all<DueChat>();
   for (const chat of results) {
     try {
@@ -87,8 +91,8 @@ export async function sendBadgeDigests(env: Env, now: number) {
 
 async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generation }: DueChat, now: number) {
   const revision = [cards_revision, generation];
-  const claimed = await env.DB.prepare(`UPDATE achievement_awards SET digest_at=NULL
-    WHERE chat_id=? AND digest_at<=? AND ${groupGuard} RETURNING user_id,badge_id`)
+  const claimed = await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${DIGESTED}
+    WHERE chat_id=? AND digest_at>${DIGESTED} AND digest_at<=? AND ${groupGuard} RETURNING user_id,badge_id`)
     .bind(chat, now, ...revision).all<Entry>();
   if (!claimed.results.length) return;
   const requeue = async (delay: number) => {
@@ -96,7 +100,7 @@ async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generat
     const next = now + Math.max(SHORT_LEASE, Math.ceil(delay));
     // Never schedule a retry past the window, measured from when the award was queued.
     await env.DB.prepare(`UPDATE achievement_awards SET digest_at=?
-      WHERE chat_id=? AND digest_at IS NULL AND ?<COALESCE(live_at,0)+${RETRY_WINDOW} AND ${groupGuard}
+      WHERE chat_id=? AND digest_at=${DIGESTED} AND ?<COALESCE(live_at,0)+${RETRY_WINDOW} AND ${groupGuard}
         AND EXISTS (SELECT 1 FROM json_each(?) WHERE json_extract(value,'$[0]')=user_id
           AND json_extract(value,'$[1]')=badge_id)`)
       .bind(next, chat, next, ...revision, ids).run();
