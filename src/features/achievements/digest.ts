@@ -3,10 +3,11 @@ import { DAY, TELEGRAM_LIMIT, type Env } from '../../core/env';
 import type { Delivery } from './cards';
 import { readRarity, rarityText } from './rarity';
 import { PERSONAL_BADGES } from './rules';
+import { groupZone, TIME_ZONES } from './time-zone';
 import { CONVERSATION_BADGES } from './social-score';
 
-/** 20:00 in Moscow, the default group time zone. */
-export const DIGEST_HOUR_UTC = 17;
+/** The digest arrives at 20:00 on the group's own clock. */
+export const DIGEST_HOUR_LOCAL = 20;
 const SHORT_LEASE = 5 * 60;
 const CHATS_PER_RUN = 3;
 const NAMES_PER_BADGE = 10;
@@ -15,10 +16,28 @@ const TEXT_BUDGET = TELEGRAM_LIMIT - 196;
 // A digest that Telegram keeps rate limiting is dropped instead of arriving days late.
 const RETRY_WINDOW = 2 * DAY;
 
-/** The first evening slot strictly after `now`. */
-export function nextDigestAt(now: number): number {
-  const today = Math.floor(now / DAY) * DAY + DIGEST_HOUR_UTC * 3600;
+/** UTC hour of the evening slot in a zone. Every offered zone is a whole number of hours. */
+function digestHourUtc(offset: number): number {
+  return (((DIGEST_HOUR_LOCAL - offset) % 24) + 24) % 24;
+}
+
+/** The first evening slot strictly after `now` on the group's clock. */
+export function nextDigestAt(now: number, zone?: string | null): number {
+  const today = Math.floor(now / DAY) * DAY + digestHourUtc(groupZone(zone).offset) * 3600;
   return now < today ? today : today + DAY;
+}
+
+// The same slot in SQL, from the award's group zone. Unknown zones fall back to the default,
+// as groupZone does.
+const ZONE_HOUR = `CASE (SELECT g.time_zone FROM achievement_groups g WHERE g.chat_id=achievement_awards.chat_id)
+  ${TIME_ZONES.map(zone => `WHEN '${zone.id}' THEN ${digestHourUtc(zone.offset)}`).join(' ')}
+  ELSE ${digestHourUtc(groupZone().offset)} END`;
+/** SQL for the next slot. `now` is inlined as an integer literal, never caller text. */
+function nextDigestSql(now: number): string {
+  const at = Math.floor(now);
+  if (!Number.isSafeInteger(at)) throw new RangeError('invalid digest time');
+  const slot = `(${Math.floor(at / DAY) * DAY}+(${ZONE_HOUR})*3600)`;
+  return `CASE WHEN ${at}<${slot} THEN ${slot} ELSE ${slot}+${DAY} END`;
 }
 
 /**
@@ -39,9 +58,9 @@ export const LATER_HOLDER = `EXISTS (
 /** Move every queued card that is not the first finder's to the next evening digest. */
 export function routeToDigest(db: D1Database, now: number, chat?: number) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
-  return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=?
+  return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=${nextDigestSql(now)}
     WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND ${LATER_HOLDER}`)
-    .bind(nextDigestAt(now), ...(chat === undefined ? [] : [chat])).run();
+    .bind(...(chat === undefined ? [] : [chat])).run();
 }
 
 interface DueChat { chat_id: number; cards_revision: number; generation: string }

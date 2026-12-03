@@ -3,7 +3,7 @@ import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { announceBadges } from '../src/features/achievements/announce';
 import { digestMessage, nextDigestAt, sendBadgeDigests } from '../src/features/achievements/digest';
-import { setAwardCards, setEnrolled, setGroupEnabled } from '../src/features/achievements/repository';
+import { setAwardCards, setEnrolled, setGroupEnabled, setGroupTimeZone } from '../src/features/achievements/repository';
 import { memberProfile, profileText } from '../src/features/achievements/profile';
 import { PERSONAL_BADGES } from '../src/features/achievements/rules';
 import { CONVERSATION_BADGES } from '../src/features/achievements/social-score';
@@ -43,6 +43,22 @@ describe('evening badge digest', () => {
     expect(nextDigestAt(slot - 1)).toBe(slot);
     expect(nextDigestAt(slot)).toBe(slot + 86400);
     expect(nextDigestAt(Date.parse('2026-12-03T00:00:00Z') / 1000)).toBe(slot);
+    // 20:00 in Vladivostok (UTC+10) is 10:00 UTC; in Kaliningrad (UTC+2) it is 18:00 UTC.
+    expect(nextDigestAt(slot, 'Asia/Vladivostok')).toBe(slot + 17 * 3600);
+    expect(nextDigestAt(slot, 'Europe/Kaliningrad')).toBe(slot + 3600);
+    expect(nextDigestAt(slot, 'UTC')).toBe(slot + 3 * 3600);
+  });
+
+  it('routes the digest to 20:00 on the group clock', async () => {
+    const f = await fixture();
+    await setGroupTimeZone(f.db, chat, 'Asia/Vladivostok');
+    f.award(first, 'tomorrow', '2026-12-01');
+    f.award(masha, 'tomorrow', '2026-12-02');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok());
+    await announceBadges(f.env, slot - 3600);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha]))
+      .toEqual([{ digest_at: nextDigestAt(slot - 3600, 'Asia/Vladivostok') }]);
+    expect(nextDigestAt(slot - 3600, 'Asia/Vladivostok')).toBe(Date.parse('2026-12-04T10:00:00Z') / 1000);
   });
 
   it('collects everyone after the first finder into one message with rarity', async () => {
