@@ -45,9 +45,9 @@ function nextDigestSql(now: number): string {
 /**
  * Move queued personal cards to the evening digest unless the member is the chat's first finder.
  * The first finder is the earliest holder by day, then queue time, then user id, so exactly one
- * holder per badge and chat keeps the instant photo. A holder whose card is no longer pending
- * (already dispatched or never queued) always counts as earlier, so a late award with a smaller
- * sort key can never win a second first-finder photo. Rows routed by this same statement carry
+ * holder per badge and chat keeps the instant photo. A holder whose photo was already dispatched
+ * or never queued always counts as earlier, so a late award with a smaller sort key can never win
+ * a second first-finder photo. Rows routed by this same statement carry
  * digest_at and are skipped, because SQLite lets an UPDATE see its own earlier row changes.
  * A holder already listed in a sent digest keeps digest_at=0 (DIGESTED), so it never counts as
  * an earlier finder and cannot cancel the real first finder's pending photo retry.
