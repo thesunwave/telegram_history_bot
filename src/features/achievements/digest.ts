@@ -1,0 +1,142 @@
+import type { D1Database } from '@cloudflare/workers-types';
+import { DAY, type Env } from '../../core/env';
+import type { Delivery } from './cards';
+import { readRarity, rarityText } from './rarity';
+import { PERSONAL_BADGES } from './rules';
+import { CONVERSATION_BADGES } from './social-score';
+
+/** 20:00 in Moscow, the default group time zone. */
+export const DIGEST_HOUR_UTC = 17;
+const SHORT_LEASE = 5 * 60;
+const CHATS_PER_RUN = 3;
+const NAMES_PER_BADGE = 10;
+// A digest that Telegram keeps rate limiting is dropped instead of arriving days late.
+const RETRY_WINDOW = 2 * DAY;
+
+/** The first evening slot strictly after `now`. */
+export function nextDigestAt(now: number): number {
+  const today = Math.floor(now / DAY) * DAY + DIGEST_HOUR_UTC * 3600;
+  return now < today ? today : today + DAY;
+}
+
+/**
+ * Move queued personal cards to the evening digest unless the member is the chat's first finder.
+ * The first finder is the earliest holder by day, then queue time, then user id, so exactly one
+ * holder per badge and chat keeps the instant photo. Older and silent awards count as earlier.
+ */
+export function routeToDigest(db: D1Database, now: number, chat?: number) {
+  const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
+  return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=?
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND EXISTS (
+      SELECT 1 FROM achievement_awards o WHERE o.chat_id=achievement_awards.chat_id
+        AND o.badge_id=achievement_awards.badge_id AND o.user_id>0 AND o.user_id<>achievement_awards.user_id
+        AND (o.earned_day,COALESCE(o.live_at,0),o.user_id) < (achievement_awards.earned_day,
+          COALESCE(achievement_awards.live_at,0),achievement_awards.user_id))`)
+    .bind(nextDigestAt(now), ...(chat === undefined ? [] : [chat])).run();
+}
+
+interface DueChat { chat_id: number; cards_revision: number; generation: string }
+interface Entry { user_id: number; badge_id: string }
+interface Entity { type: 'text_link'; offset: number; length: number; url: string }
+
+const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
+  WHERE g.chat_id=achievement_awards.chat_id AND g.enabled=1 AND g.award_cards=1 AND g.cards_revision=? AND g.generation=?)`;
+
+/** Send at most one digest per due chat. Each claimed award is cleared before dispatch and never replayed. */
+export async function sendBadgeDigests(env: Env, now: number) {
+  const { results } = await env.DB.prepare(`SELECT DISTINCT a.chat_id,g.cards_revision,g.generation
+    FROM achievement_awards a JOIN achievement_groups g USING(chat_id)
+    WHERE a.digest_at<=? AND g.enabled=1 AND g.award_cards=1 ORDER BY a.chat_id LIMIT ?`)
+    .bind(now, CHATS_PER_RUN).all<DueChat>();
+  for (const chat of results) {
+    try {
+      await sendChatDigest(env, chat, now);
+    } catch {
+      console.warn('Badge digest deferred');
+    }
+  }
+}
+
+async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generation }: DueChat, now: number) {
+  const revision = [cards_revision, generation];
+  const claimed = await env.DB.prepare(`UPDATE achievement_awards SET digest_at=NULL
+    WHERE chat_id=? AND digest_at<=? AND ${groupGuard} RETURNING user_id,badge_id`)
+    .bind(chat, now, ...revision).all<Entry>();
+  if (!claimed.results.length) return;
+  const requeue = async (delay: number) => {
+    const ids = JSON.stringify(claimed.results.map(entry => [entry.user_id, entry.badge_id]));
+    await env.DB.prepare(`UPDATE achievement_awards SET digest_at=?
+      WHERE chat_id=? AND digest_at IS NULL AND COALESCE(live_at,0)>? AND ${groupGuard}
+        AND EXISTS (SELECT 1 FROM json_each(?) WHERE json_extract(value,'$[0]')=user_id
+          AND json_extract(value,'$[1]')=badge_id)`)
+      .bind(now + Math.max(SHORT_LEASE, Math.ceil(delay)), chat, now - RETRY_WINDOW, ...revision, ids).run();
+  };
+  let message: { text: string; entities: Entity[] };
+  try {
+    const [names, rarity] = await Promise.all([readNames(env.DB, chat, claimed.results), readRarity(env.DB, chat)]);
+    message = digestMessage(claimed.results, names, rarity);
+  } catch {
+    // No Telegram request has started, so the digest can be prepared again.
+    await requeue(SHORT_LEASE);
+    return;
+  }
+  const delivery = await sendDigestMessage(env, chat, message.text, message.entities);
+  if (delivery.status === 'retry') await requeue(delivery.retryAfter);
+  if (delivery.status !== 'sent') console.warn({ event: 'badge_digest', status: delivery.status });
+}
+
+async function readNames(db: D1Database, chat: number, entries: Entry[]) {
+  const ids = JSON.stringify([...new Set(entries.map(entry => entry.user_id))]);
+  const { results } = await db.prepare(`SELECT user_id,COALESCE(NULLIF(username,''),'Участник') AS name
+    FROM stats_chat_user_profile WHERE chat_id=? AND user_id IN (SELECT value FROM json_each(?))`)
+    .bind(chat, ids).all<{ user_id: number; name: string }>();
+  return new Map(results.map(row => [row.user_id, row.name]));
+}
+
+/**
+ * One line per badge in catalog order: «🏅 «До завтра» — Маша, Петя · есть у 5 из 15».
+ * Each name links to its member, so the digest pings people without a reply chain.
+ */
+export function digestMessage(entries: Entry[], names: Map<number, string>, rarity: Parameters<typeof rarityText>[0]) {
+  const entities: Entity[] = [];
+  let text = 'Бейджи за день';
+  for (const badge of [...PERSONAL_BADGES, ...CONVERSATION_BADGES]) {
+    const holders = entries.filter(entry => entry.badge_id === badge.id).map(entry => entry.user_id);
+    if (!holders.length) continue;
+    text += '\n\n🏅 «' + badge.title + '» — ';
+    holders.slice(0, NAMES_PER_BADGE).forEach((user, index) => {
+      if (index) text += ', ';
+      const name = names.get(user) ?? 'Участник';
+      entities.push({ type: 'text_link', offset: text.length, length: name.length, url: 'tg://user?id=' + user });
+      text += name;
+    });
+    if (holders.length > NAMES_PER_BADGE) text += ' и ещё ' + (holders.length - NAMES_PER_BADGE);
+    const rare = rarityText(rarity, badge.id);
+    if (rare) text += '\n' + rare;
+  }
+  return { text, entities };
+}
+
+async function sendDigestMessage(env: Env, chat: number, text: string, entities: Entity[]): Promise<Delivery> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text, entities, link_preview_options: { is_disabled: true } }),
+    });
+    const data = await response.json() as {
+      ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
+    };
+    const id = data?.result?.message_id;
+    if (response.ok && data?.ok === true && typeof id === 'number' && id > 0) return { status: 'sent', messageId: id };
+    if (data?.ok === false && data.error_code === 429) {
+      return { status: 'retry', retryAfter: Math.max(1, Number(data.parameters?.retry_after) || 60) };
+    }
+    if (data?.ok === false && data.error_code && data.error_code >= 400 && data.error_code < 500) {
+      return { status: 'rejected' };
+    }
+    return { status: 'unknown' };
+  } catch {
+    // After dispatch, a lost reply can mean that Telegram already delivered the digest.
+    return { status: 'unknown' };
+  }
+}

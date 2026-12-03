@@ -62,6 +62,7 @@ const ADMIN_EN: Record<string, string> = {
   'Достижения в этой группе сейчас выключены. Открытые бейджи сохранены.':
     'Achievements are off in this group right now. Unlocked badges are saved.',
   'Открыт': 'Unlocked',
+  'Есть у {holders} из {members}': 'Held by {holders} of {members}',
   'Закрыт': 'Locked',
   'Прогресс': 'Progress',
   'Загружаем достижения…': 'Loading achievements…',

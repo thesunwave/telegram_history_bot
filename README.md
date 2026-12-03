@@ -263,8 +263,10 @@ contain group totals only.
 
 Open `/badges` in private or tap **Мои бейджи** in the group to view your personal album.
 Members participate automatically when they post in a group with achievements enabled.
-New personal and conversation awards appear as cards in the group when awarded. Cards
-are on by default. An administrator can toggle **Карточки наград** in the group's
+The first member to open a personal or conversation badge in a group gets an instant
+card in the group as its first finder (**первооткрыватель**). Everyone who opens the same
+badge later is listed in one evening digest message per group at 20:00 Moscow time
+(17:00 UTC), with links to each member. Cards and digests are on by default. An administrator can toggle **Карточки наград** in the group's
 `/achievements` menu. Enabling cards applies to future awards only.
 Daily badges count verified days from the next UTC midnight. Personal badges cover
 participation, time of day, voice and video notes, manual channel reposts and returning to the chat.
@@ -273,7 +275,9 @@ deleting an album removes that person's achievement progress and awards for that
 
 Every participant has a **profile** that other members of the group can see. Send
 `/profile` in the group to show your earned badges, or reply `/profile` to someone's
-message to show theirs. The profile lists earned badges with their dates and results.
+message to show theirs. The profile lists earned badges with their dates, results and rarity, such as
+«Есть у 3 из 15»: how many albums in the group hold the badge. The personal album and
+the dashboard member card show the same rarity.
 Only current members have a public profile. Only the album owner sees progress and the secret
 «Голландский штурвал» badge. This badge stays private when group award cards are enabled.
 The member card on the dashboard's **People** tab follows the same visibility rules.

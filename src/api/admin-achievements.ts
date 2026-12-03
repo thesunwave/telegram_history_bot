@@ -11,6 +11,7 @@ import { getConversationStatus } from '../features/achievements/social';
 import { DUTCH_RUDDER, visibleConversationBadges } from '../features/achievements/social-score';
 import { badgePoster } from '../features/achievements/badge-art-generated';
 import { memberProfile, profileAccess } from '../features/achievements/profile';
+import { rarityOf } from '../features/achievements/rarity';
 import { localizeAchievementBadge, type AdminLanguage } from './admin-i18n';
 
 export interface AdminAchievementBadge extends Badge {
@@ -111,6 +112,7 @@ export async function getAdminMemberAchievements(
         id: badge.id, title: badge.title, description: badge.description,
         earnedDay: award.earned_day, result: award.result,
       }),
+      rarity: rarityOf(profile.rarity, badge.id),
       ...(conversation ? { conversation: true as const } : {}),
       ...(badge.id === DUTCH_RUDDER.id ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),
     })),

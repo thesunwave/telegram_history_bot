@@ -2250,6 +2250,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         date.append(end);
         body.append(date);
         if (badge.result) body.append(el('p', '', badge.result));
+        if (badge.rarity) body.append(el('p', 'muted', fmt(${js('Есть у {holders} из {members}')}, badge.rarity)));
       } else if (badge.progress) {
         const { conditions, display } = badge.progress;
         display.rows.forEach(({ label, counter, remaining }, index) => {

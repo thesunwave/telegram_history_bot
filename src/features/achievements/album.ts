@@ -5,6 +5,7 @@ import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type CollectionProgress } from './progress';
 import { telegramProgress } from './progress-copy';
 import { button, botUsername, groupTitle, socialAvailable, type Buttons, type View } from './settings';
+import { readRarity, rarityText } from './rarity';
 import { getConversationStatus } from './social';
 import { visibleConversationBadges } from './social-score';
 
@@ -55,9 +56,10 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
     getGroup(env.DB, chat), getEnrollment(env.DB, chat, owner), groupTitle(env, chat),
   ]);
   if (!enrollment && !group?.enabled) return { text: 'В этой группе достижения выключены.' };
-  const [awards, social] = await Promise.all([
+  const [awards, social, rarity] = await Promise.all([
     enrollment ? listAwards(env.DB, chat, owner) : [],
     socialAvailable(env) ? getConversationStatus(env.DB, chat, owner) : { groupSince: null, memberSince: null },
+    readRarity(env.DB, chat),
   ]);
   // Retain earned social badges when the group later turns off reply observation.
   const active = group?.enabled && enrollment?.enabled;
@@ -80,7 +82,8 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
   for (const badge of badges.slice(page * size, (page + 1) * size)) {
     const win = awards.find(entry => entry.badge_id === badge.id);
     if (win) {
-      lines.push('🏅 ' + badge.title + ' · ' + win.earned_day + '\n' + win.result);
+      const rare = rarityText(rarity, badge.id);
+      lines.push('🏅 ' + badge.title + ' · ' + win.earned_day + '\n' + win.result + (rare ? '\n' + rare : ''));
       buttons.push([button('Поделиться · ' + badge.title, 'share', chat, badge.id)]);
     } else {
       lines.push(['◇ ' + badge.title, badge.description, ...telegramProgress(progressById[badge.id])].join('\n'));
