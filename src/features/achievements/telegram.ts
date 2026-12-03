@@ -45,7 +45,7 @@ function callbackFeedback(req: Request | null, chat: Message['chat']): { text?: 
       : 'Чтобы открыть коллекцию этой группы, отправьте здесь /achievements.';
     return { text, show_alert: true };
   }
-  if (req?.action === 'group-card' || req?.action === 'preview') return { text: 'Открываю карточку…' };
+  if (req?.action === 'preview') return { text: 'Открываю карточку…' };
   return {};
 }
 
@@ -91,13 +91,19 @@ async function profileView(env: Env, group: number, viewer: number, target?: Act
 }
 
 async function groupAction(
-  env: Env, request: Request, owner: number, fromCommand: boolean, threadId?: number, shared?: Message,
+  env: Env, request: Request, owner: number, fromCommand: boolean, shared?: Message,
 ): Promise<GroupView | null> {
   const { group, action } = request;
   const role = await roleOf(env, group, owner);
   if (role === 'unverified') return { text: 'Telegram пока не подтвердил членство. Попробуйте позднее.' };
   if (role === 'none') return { text: 'Коллекция доступна участникам этой группы.' };
-  if (action === 'group-card') return inspect(env, group, 0, request.extra, threadId);
+  if (action === 'group-card') {
+    // A text message cannot become a photo, so the badge details replace the collection text.
+    // The back button carries the administrator's keyboard so a member's visit does not drop it.
+    const details = await inspect(env, group, 0, request.extra);
+    const back = button('← Коллекция чата', 'group', group, hasAdminKeyboard(shared) ? 'admin' : undefined);
+    return details && { ...details, buttons: [[back]], collection: true };
+  }
   if (action === 'profile') return profileView(env, group, owner, request.target);
   if (action !== 'group' && role !== 'admin') return { text: 'Менять настройки может администратор группы.' };
   if (action === 'on' || action === 'off') {
@@ -115,7 +121,8 @@ async function groupAction(
   }
   // Everyone sees an edited group message. Keep its keyboard stable: a member's refresh keeps
   // the administrator's switches, and an administrator's refresh does not add them.
-  const admin = shared ? hasAdminKeyboard(shared) || (role === 'admin' && action !== 'group') : role === 'admin';
+  const admin = shared ? hasAdminKeyboard(shared) || request.extra === 'admin' || (role === 'admin' && action !== 'group')
+    : role === 'admin';
   const [view, hint] = await Promise.all([groupCollection(env, group, owner, admin),
     fromCommand && role === 'admin' ? callbackSetupHint(env) : '']);
   return { ...view, text: view.text + hint, collection: true };
@@ -149,15 +156,14 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
   return delivery.status === 'sent' ? null : { text: 'Доставку фотографии подтвердить не удалось. Альбом сохранён.' };
 }
 
-async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>, threadId?: number) {
-  const photo = png ? await sendCard(env, chatId, png, caption, { threadId }) : null;
+async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>) {
+  const photo = png ? await sendCard(env, chatId, png, caption) : null;
   if (photo?.status === 'sent') return 'sent';
   // A lost sendPhoto response may follow a successful delivery. Never repeat its content in that case.
   const uncertain = photo?.status === 'unknown';
   try {
     await callTelegram(env, 'sendMessage', {
       chat_id: chatId, text: uncertain ? 'Не удалось подтвердить доставку фотографии.' : caption,
-      ...(threadId !== undefined ? { message_thread_id: threadId } : {}),
     });
   } catch {
     // Avoid replaying a possibly delivered photo or text by retrying the webhook.
@@ -166,7 +172,7 @@ async function deliverInspection(env: Env, chatId: number, caption: string, png?
   return uncertain ? 'unknown' : 'text_fallback';
 }
 
-async function inspect(env: Env, group: number, owner: number, id?: string, threadId?: number): Promise<View | null> {
+async function inspect(env: Env, group: number, owner: number, id?: string): Promise<View | null> {
   const groupCard = owner === 0;
   const [settings, enrollment, awards] = await Promise.all([
     getGroup(env.DB, group), groupCard ? null : getEnrollment(env.DB, group, owner), listAwards(env.DB, group, owner),
@@ -191,14 +197,15 @@ async function inspect(env: Env, group: number, owner: number, id?: string, thre
   }
   const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + ' UTC · ' + award.result
     : 'Пока закрыто', ...telegramProgress(progress)].join('\n');
+  if (groupCard) return { text: caption };
   const counter = progress?.conditions.length === 1 ? progressCopy(progress).rows[0].counter : undefined;
   let png: Uint8Array<ArrayBuffer> | undefined;
   try {
-    png = await collectionCard(badge.id, badge.title, badge.description, groupCard, award, counter);
+    png = await collectionCard(badge.id, badge.title, badge.description, false, award, counter);
   } catch {
     console.warn('Achievement card rendering failed');
   }
-  const status = await deliverInspection(env, groupCard ? group : owner, caption, png, threadId);
+  const status = await deliverInspection(env, owner, caption, png);
   console.info({ event: 'achievement_card_delivery', status });
   return null;
 }
@@ -259,7 +266,7 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
     if (msg?.is_topic_message === true && typeof msg.message_thread_id === 'number'
       && Number.isSafeInteger(msg.message_thread_id) && msg.message_thread_id > 0) threadId = msg.message_thread_id;
     const shared = cb?.message?.message_id && cb.message.text ? cb.message : undefined;
-    view = await groupAction(env, req, caller.id, !cb, threadId, shared);
+    view = await groupAction(env, req, caller.id, !cb, shared);
   } else {
     if (chat.type !== 'private' || chat.id !== caller.id) return true;
     view = await privateAction(env, req, caller.id);
