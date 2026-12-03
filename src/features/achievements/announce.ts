@@ -1,6 +1,6 @@
 import { DAY, type Env } from '../../core/env';
 import { collectionCard, sendCard } from './cards';
-import { routeToDigest } from './digest';
+import { LATER_HOLDER, routeToDigest } from './digest';
 import { unlockLiveWeekly } from './evaluate';
 import { readRarity, rarityText } from './rarity';
 import { CONVERSATION_BADGES } from './social-score';
@@ -55,7 +55,8 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     const key = [award.chat_id, award.user_id, award.badge_id];
     const revision = [award.cards_revision, award.generation];
     const claim = await env.DB.prepare(`UPDATE achievement_awards SET announce_at=NULL
-      WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}`)
+      WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}
+        AND (user_id=0 OR NOT ${LATER_HOLDER})`)
       .bind(...key, award.announce_at, ...revision).run();
     if (!claim.meta.changes) continue;
     const group = award.user_id === 0;

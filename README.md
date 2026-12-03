@@ -263,10 +263,10 @@ contain group totals only.
 
 Open `/badges` in private or tap **Мои бейджи** in the group to view your personal album.
 Members participate automatically when they post in a group with achievements enabled.
-The first member to open a personal or conversation badge in a group gets an instant
-card in the group as its first finder (**первооткрыватель**). Everyone who opens the same
+The earliest holder of a personal or conversation badge in a group gets an instant
+card in the group as its first finder (**первооткрыватель**). Everyone who earns the same
 badge later is listed in one evening digest message per group at 20:00 Moscow time
-(17:00 UTC), with links to each member. Cards and digests are on by default. An administrator can toggle **Карточки наград** in the group's
+(17:00 UTC). The digest links up to ten members per badge and counts the rest. Cards and digests are on by default. An administrator can toggle **Карточки наград** in the group's
 `/achievements` menu. Enabling cards applies to future awards only.
 Daily badges count verified days from the next UTC midnight. Personal badges cover
 participation, time of day, voice and video notes, manual channel reposts and returning to the chat.

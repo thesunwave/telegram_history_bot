@@ -138,6 +138,23 @@ describe('evening badge digest', () => {
     for (const e of entities) expect(text.slice(e.offset, e.offset + e.length)).toBe('x'.repeat(64));
   });
 
+  it('keeps an award inserted after routing out of the instant photos', async () => {
+    const f = await fixture();
+    f.award(first, 'tomorrow', '2026-12-01');
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok());
+    await announceBadges(f.env, slot - 3600);
+    const prepare = f.db.prepare.bind(f.db);
+    const db = { ...f.db, prepare: (sql: string) => {
+      if (sql.startsWith('SELECT chat_id,user_id,badge_id')) f.award(masha, 'tomorrow', '2026-12-02', slot - 1000);
+      return prepare(sql);
+    } } as typeof f.db;
+    await announceBadges({ ...f.env, DB: db }, slot - 900);
+    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    await announceBadges(f.env, slot - 800);
+    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ user_id: masha }]);
+  });
+
   it('shows rarity in the member profile', async () => {
     const f = await fixture();
     f.award(first, 'tomorrow', '2026-12-01');

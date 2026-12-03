@@ -28,15 +28,19 @@ export function nextDigestAt(now: number): number {
  * (already dispatched or never queued) always counts as earlier, so a late award with a smaller
  * sort key can never win a second first-finder photo. Rows routed by this same statement carry
  * digest_at and are skipped, because SQLite lets an UPDATE see its own earlier row changes.
+ * The announcement claim repeats this check, so an award inserted after routing waits for the next run.
  */
+export const LATER_HOLDER = `EXISTS (
+  SELECT 1 FROM achievement_awards o WHERE o.chat_id=achievement_awards.chat_id
+    AND o.badge_id=achievement_awards.badge_id AND o.user_id>0 AND o.user_id<>achievement_awards.user_id
+    AND ((o.announce_at IS NULL AND o.digest_at IS NULL) OR (o.earned_day,COALESCE(o.live_at,0),o.user_id)
+      < (achievement_awards.earned_day,COALESCE(achievement_awards.live_at,0),achievement_awards.user_id)))`;
+
+/** Move every queued card that is not the first finder's to the next evening digest. */
 export function routeToDigest(db: D1Database, now: number, chat?: number) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=?
-    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND EXISTS (
-      SELECT 1 FROM achievement_awards o WHERE o.chat_id=achievement_awards.chat_id
-        AND o.badge_id=achievement_awards.badge_id AND o.user_id>0 AND o.user_id<>achievement_awards.user_id
-        AND ((o.announce_at IS NULL AND o.digest_at IS NULL) OR (o.earned_day,COALESCE(o.live_at,0),o.user_id)
-          < (achievement_awards.earned_day,COALESCE(achievement_awards.live_at,0),achievement_awards.user_id)))`)
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND ${LATER_HOLDER}`)
     .bind(nextDigestAt(now), ...(chat === undefined ? [] : [chat])).run();
 }
 
