@@ -25,13 +25,11 @@ import { Logger } from '../core/logger';
 import { runsSeparateProfanityAnalysis } from '../core/runtime-settings';
 import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
-import { NotificationService } from '../core/services/notification-service';
-import { NotificationRepository } from '../core/repositories/notification-repository';
-import type { NotificationType } from '../core/models/notification-settings';
 import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
 import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink } from './dashboard-link';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
+import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
 
 function isTestEnvironment(env: Env): boolean {
   // Check if we're in a test environment by looking for test-specific values
@@ -93,6 +91,11 @@ export function buildHelpText(env: Env): string {
     `/criminal_top [n] [period] – топ N нарушителей УК РФ${criminalLabel}`,
     `/criminal_backfill [n|today|week|month] – админский replay последних сообщений${criminalLabel}`,
     'period: today | week | month',
+    '',
+    'Данные',
+    '/forget_chat – удалить сообщения, статистику и достижения этого чата ' +
+      '(админ группы или владелец лички; настройки анализов и доступа к дашборду ' +
+      'сохраняются, настройки уведомлений удаляются)',
     '',
     '/help – показать эту справку',
   ].join('\n');
@@ -723,9 +726,11 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
       ['today', 'week', 'month'].includes(period) ? period : 'week',
     );
   } else if (command.name === '/profanity_reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetProfanityCounters(env, chatId);
     await sendMessage(env, chatId, 'Счетчики матерной лексики сброшены');
   } else if (command.name === '/reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetCounters(env, chatId);
     await sendMessage(env, chatId, 'Counters reset');
   } else if (command.name === '/activity_week') {
@@ -768,10 +773,11 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
   } else if (command.name === '/criminal_backfill') {
     await handleCriminalBackfillCommand(env, msg, command.args);
   } else if (command.name === '/criminal_reset') {
+    if (!(await ensureCanResetChatStats(env, msg))) return;
     await resetCriminalCounters(env, chatId);
     await sendMessage(env, chatId, 'Счетчики нарушений УК РФ сброшены');
-  } else if (command.name === '/auto_notifications') {
-    await handleAutoNotificationsCommand(env, msg);
+  } else if (command.name === '/forget_chat') {
+    await handleForgetChatCommand(env, msg, command.args);
   } else if (command.name === '/help') {
     await sendMessage(env, chatId, buildHelpText(env));
   }
@@ -865,344 +871,38 @@ function getCriminalBackfillRangeStart(requested: string, now: number): number {
   return now - DAY;
 }
 
-async function canEditAutoNotifications(env: Env, chatId: number, userId: string): Promise<boolean> {
+/**
+ * Reset commands wipe stats for the whole chat, so in groups only chat admins
+ * (or an anonymous admin posting as the group itself) may run them.
+ */
+async function ensureCanResetChatStats(env: Env, msg: any): Promise<boolean> {
+  const chatId = msg.chat.id;
   if (chatId > 0) {
     return true;
   }
 
-  const numericUserId = Number(userId);
-  if (!Number.isFinite(numericUserId)) {
-    return false;
+  // Anonymous admins post on behalf of the group; only admins can do that.
+  if (msg.sender_chat?.id === chatId) {
+    return true;
   }
 
-  try {
-    return await isTelegramUserChatAdmin(env, chatId, numericUserId);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Обработчик команды управления автоматическими уведомлениями
- */
-async function handleAutoNotificationsCommand(env: Env, msg: any) {
-  const chatId = msg.chat.id;
-  const userId = msg.from?.id?.toString() || '0';
-  const args = msg.text.split(/\s+/).slice(1); // Убираем /auto_notifications
-  const subcommand = args[0] || 'status';
-
-  try {
-    // Создаем экземпляры сервисов
-    const notificationRepository = new NotificationRepository(env);
-    const notificationService = new NotificationService(env, notificationRepository);
-
-    // Проверяем права пользователя
-    const settingsPermission = await notificationService.canUserModifySettings(userId, chatId.toString());
-    const canModify = settingsPermission && await canEditAutoNotifications(env, chatId, userId);
-
-    switch (subcommand.toLowerCase()) {
-      case 'status':
-        await handleNotificationStatus(env, notificationService, chatId);
-        break;
-
-      case 'enable':
-        if (!canModify) {
-          await sendMessage(env, chatId, '❌ У вас нет прав для изменения настроек уведомлений');
-          return;
-        }
-        await handleNotificationEnable(env, notificationService, chatId, userId, args[1]);
-        break;
-
-      case 'disable':
-        if (!canModify) {
-          await sendMessage(env, chatId, '❌ У вас нет прав для изменения настроек уведомлений');
-          return;
-        }
-        await handleNotificationDisable(env, notificationService, chatId, userId, args[1]);
-        break;
-
-      case 'schedule':
-        if (!canModify) {
-          await sendMessage(env, chatId, '❌ У вас нет прав для изменения настроек уведомлений');
-          return;
-        }
-        await handleNotificationSchedule(env, notificationService, chatId, userId, args[1]);
-        break;
-
-      case 'stats':
-        await handleNotificationStats(env, notificationService, chatId, args[1] as NotificationType);
-        break;
-
-      case 'types':
-        await handleNotificationTypes(env, notificationService, chatId);
-        break;
-
-      default:
-        await sendMessage(env, chatId,
-          `❓ Неизвестная подкоманда: ${subcommand}\n\n` +
-          'Доступные команды:\n' +
-          '• /auto_notifications status – показать настройки\n' +
-          '• /auto_notifications enable [type] – включить уведомления\n' +
-          '• /auto_notifications disable [type] – отключить уведомления\n' +
-          '• /auto_notifications schedule [type] – настроить расписание\n' +
-          '• /auto_notifications stats [type] – статистика\n' +
-          '• /auto_notifications types – список типов уведомлений'
-        );
+  const userId = msg.from?.id;
+  let allowed = false;
+  if (typeof userId === 'number' && Number.isFinite(userId)) {
+    try {
+      allowed = await isTelegramUserChatAdmin(env, chatId, userId);
+    } catch (error) {
+      Logger.warn('Chat admin check failed, denying stats reset', {
+        chatId,
+        // Name only: fetch errors may embed the getChatMember URL with the bot token.
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      allowed = false;
     }
-
-  } catch (error: any) {
-    Logger.error('Failed to handle auto_notifications command', {
-      chatId,
-      userId,
-      subcommand,
-      error: error.message || String(error)
-    });
-    await sendMessage(env, chatId, `❌ Ошибка при выполнении команды: ${error.message}`);
-  }
-}
-
-/**
- * Показать статус настроек уведомлений
- */
-async function handleNotificationStatus(env: Env, service: NotificationService, chatId: number) {
-  const settings = await service.getChatSettings(chatId.toString());
-
-  if (!settings) {
-    await sendMessage(env, chatId,
-      '📋 *Автоматические уведомления*\n\n' +
-      '❌ Уведомления не настроены для этого чата\n\n' +
-      'Используйте `/auto_notifications enable` для включения'
-    );
-    return;
   }
 
-  const enabledTypes = Object.entries(settings.notifications)
-    .filter(([_, config]) => config.enabled)
-    .map(([type, config]) => `• ${getNotificationTypeDisplayName(type as NotificationType)}: ${config.frequency}`)
-    .join('\n');
-
-  const disabledTypes = Object.entries(settings.notifications)
-    .filter(([_, config]) => !config.enabled)
-    .map(([type, _]) => `• ${getNotificationTypeDisplayName(type as NotificationType)}`)
-    .join('\n');
-
-  let message = `📋 *Автоматические уведомления*\n\n`;
-  message += `🔧 Общий статус: ${settings.enabled ? '✅ Включены' : '❌ Отключены'}\n`;
-  message += `👤 Последнее изменение: ${settings.updatedBy}\n`;
-  message += `📅 Обновлено: ${settings.updatedAt.toLocaleString('ru-RU')}\n\n`;
-
-  if (enabledTypes) {
-    message += `✅ *Включенные уведомления:*\n${enabledTypes}\n\n`;
+  if (!allowed) {
+    await sendMessage(env, chatId, 'Сбросить статистику могут только администраторы чата');
   }
-
-  if (disabledTypes) {
-    message += `❌ *Отключенные уведомления:*\n${disabledTypes}\n\n`;
-  }
-
-  if (settings.quietHours?.enabled) {
-    message += `🔇 *Тихие часы:* ${settings.quietHours.startTime.hour}:${settings.quietHours.startTime.minute.toString().padStart(2, '0')} - ${settings.quietHours.endTime.hour}:${settings.quietHours.endTime.minute.toString().padStart(2, '0')}\n\n`;
-  }
-
-  message += `🛡️ Только админы: ${settings.adminOnly ? 'Да' : 'Нет'}`;
-
-  await sendMessage(env, chatId, message);
-}
-
-/**
- * Включить уведомления
- */
-async function handleNotificationEnable(env: Env, service: NotificationService, chatId: number, userId: string, type?: string) {
-  if (type) {
-    // Включаем конкретный тип уведомлений
-    const availableTypes = service.getAvailableNotificationTypes();
-    if (!availableTypes.includes(type as NotificationType)) {
-      await sendMessage(env, chatId,
-        `❌ Неизвестный тип уведомлений: ${type}\n\n` +
-        `Доступные типы: ${availableTypes.map(t => getNotificationTypeDisplayName(t)).join(', ')}`
-      );
-      return;
-    }
-
-    await service.enableNotification(chatId.toString(), type as NotificationType, userId);
-    await sendMessage(env, chatId,
-      `✅ Уведомления "${getNotificationTypeDisplayName(type as NotificationType)}" включены`
-    );
-  } else {
-    // Включаем все уведомления
-    await service.updateChatSettings(chatId.toString(), { enabled: true }, userId);
-    await sendMessage(env, chatId, '✅ Автоматические уведомления включены для чата');
-  }
-}
-
-/**
- * Отключить уведомления
- */
-async function handleNotificationDisable(env: Env, service: NotificationService, chatId: number, userId: string, type?: string) {
-  if (type) {
-    // Отключаем конкретный тип уведомлений
-    const availableTypes = service.getAvailableNotificationTypes();
-    if (!availableTypes.includes(type as NotificationType)) {
-      await sendMessage(env, chatId,
-        `❌ Неизвестный тип уведомлений: ${type}\n\n` +
-        `Доступные типы: ${availableTypes.map(t => getNotificationTypeDisplayName(t)).join(', ')}`
-      );
-      return;
-    }
-
-    await service.disableNotification(chatId.toString(), type as NotificationType, userId);
-    await sendMessage(env, chatId,
-      `❌ Уведомления "${getNotificationTypeDisplayName(type as NotificationType)}" отключены`
-    );
-  } else {
-    // Отключаем все уведомления
-    await service.updateChatSettings(chatId.toString(), { enabled: false }, userId);
-    await sendMessage(env, chatId, '❌ Автоматические уведомления отключены для чата');
-  }
-}
-
-/**
- * Настроить расписание уведомлений
- */
-async function handleNotificationSchedule(env: Env, service: NotificationService, chatId: number, userId: string, type?: string) {
-  if (!type) {
-    await sendMessage(env, chatId,
-      '❓ Укажите тип уведомлений для настройки расписания\n\n' +
-      'Пример: `/auto_notifications schedule daily_summary`'
-    );
-    return;
-  }
-
-  const availableTypes = service.getAvailableNotificationTypes();
-  if (!availableTypes.includes(type as NotificationType)) {
-    await sendMessage(env, chatId,
-      `❌ Неизвестный тип уведомлений: ${type}\n\n` +
-      `Доступные типы: ${availableTypes.map(t => getNotificationTypeDisplayName(t)).join(', ')}`
-    );
-    return;
-  }
-
-  // Пока что показываем текущие настройки
-  const settings = await service.getChatSettings(chatId.toString());
-  if (!settings) {
-    await sendMessage(env, chatId, '❌ Сначала включите уведомления командой `/auto_notifications enable`');
-    return;
-  }
-
-  const typeSettings = settings.notifications[type as NotificationType];
-  let message = `⚙️ *Настройки "${getNotificationTypeDisplayName(type as NotificationType)}"*\n\n`;
-  message += `📊 Статус: ${typeSettings.enabled ? '✅ Включено' : '❌ Отключено'}\n`;
-  message += `⏰ Частота: ${getFrequencyDisplayName(typeSettings.frequency)}\n`;
-
-  if (typeSettings.time) {
-    message += `🕐 Время: ${typeSettings.time.hour}:${typeSettings.time.minute.toString().padStart(2, '0')}\n`;
-  }
-
-  if (typeSettings.threshold) {
-    message += `📈 Порог: ${typeSettings.threshold}\n`;
-  }
-
-  message += `📋 Детали: ${typeSettings.includeDetails ? 'Включены' : 'Отключены'}\n`;
-  message += `📊 Макс. элементов: ${typeSettings.maxItemsInReport}\n\n`;
-  message += `💡 Для изменения настроек обратитесь к администратору`;
-
-  await sendMessage(env, chatId, message);
-}
-
-/**
- * Показать статистику уведомлений
- */
-async function handleNotificationStats(env: Env, service: NotificationService, chatId: number, type?: NotificationType) {
-  if (!type) {
-    // Показываем общую статистику по всем типам
-    const availableTypes = service.getAvailableNotificationTypes();
-    let message = '📊 *Статистика уведомлений*\n\n';
-
-    for (const notificationType of availableTypes) {
-      const stats = await service.getNotificationStats(chatId.toString(), notificationType);
-      const successRate = (stats.successRate * 100).toFixed(1);
-
-      message += `📋 *${getNotificationTypeDisplayName(notificationType)}*\n`;
-      message += `• Отправлено: ${stats.totalSent}\n`;
-      message += `• Успешность: ${successRate}%\n`;
-
-      if (stats.lastSentAt) {
-        message += `• Последнее: ${stats.lastSentAt.toLocaleString('ru-RU')}\n`;
-      }
-
-      message += '\n';
-    }
-
-    await sendMessage(env, chatId, message);
-  } else {
-    // Показываем детальную статистику по конкретному типу
-    const stats = await service.getNotificationStats(chatId.toString(), type);
-    const successRate = (stats.successRate * 100).toFixed(1);
-
-    let message = `📊 *Статистика "${getNotificationTypeDisplayName(type)}"*\n\n`;
-    message += `📤 Всего отправлено: ${stats.totalSent}\n`;
-    message += `✅ Успешность: ${successRate}%\n`;
-    message += `❌ Ошибок: ${stats.failureCount}\n`;
-    message += `⏱️ Среднее время отклика: ${stats.averageResponseTime}мс\n`;
-
-    if (stats.lastSentAt) {
-      message += `📅 Последняя отправка: ${stats.lastSentAt.toLocaleString('ru-RU')}\n`;
-    }
-
-    if (stats.lastFailureReason) {
-      message += `⚠️ Последняя ошибка: ${stats.lastFailureReason}\n`;
-    }
-
-    await sendMessage(env, chatId, message);
-  }
-}
-
-/**
- * Показать доступные типы уведомлений
- */
-async function handleNotificationTypes(env: Env, service: NotificationService, chatId: number) {
-  const availableTypes = service.getAvailableNotificationTypes();
-
-  let message = '📋 *Доступные типы уведомлений:*\n\n';
-
-  for (const type of availableTypes) {
-    const template = service.getNotificationTemplate(type);
-    message += `📌 *${getNotificationTypeDisplayName(type)}*\n`;
-    if (template) {
-      message += `   ${template.description}\n`;
-      message += `   Частота по умолчанию: ${getFrequencyDisplayName(template.defaultFrequency)}\n`;
-    }
-    message += '\n';
-  }
-
-  message += '💡 Используйте `/auto_notifications enable <тип>` для включения конкретного типа';
-
-  await sendMessage(env, chatId, message);
-}
-
-/**
- * Получить отображаемое название типа уведомления
- */
-function getNotificationTypeDisplayName(type: NotificationType): string {
-  const names: Record<NotificationType, string> = {
-    'criminal_reports': '🚨 Криминальные репорты',
-    'profanity_reports': '🤬 Отчеты о мате',
-    'activity_summary': '📈 Сводка активности',
-    'daily_summary': '📋 Ежедневная сводка',
-    'weekly_summary': '📊 Еженедельная сводка',
-    'monthly_summary': '📈 Месячная сводка'
-  };
-  return names[type] || type;
-}
-
-/**
- * Получить отображаемое название частоты
- */
-function getFrequencyDisplayName(frequency: string): string {
-  const names: Record<string, string> = {
-    'instant': '⚡ Мгновенно',
-    'daily': '📅 Ежедневно',
-    'weekly': '📊 Еженедельно',
-    'monthly': '📈 Ежемесячно'
-  };
-  return names[frequency] || frequency;
+  return allowed;
 }

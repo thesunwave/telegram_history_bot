@@ -18,10 +18,20 @@ interface Message {
   is_topic_message?: boolean; message_thread_id?: number;
   sender_chat?: unknown; text?: string; date?: number;
   reply_to_message?: { from?: Actor; message_id?: number; forum_topic_created?: unknown };
+  reply_markup?: { inline_keyboard?: Array<Array<{ callback_data?: string }>> };
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
 const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'profile']);
+const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off']);
+/** A rendered collection that may replace the shared group message it was opened from. */
+type GroupView = View & { collection?: boolean };
+
+/** Whether a shared collection message was rendered with the administrator's switches. */
+function hasAdminKeyboard(message?: Message): boolean {
+  return Boolean(message?.reply_markup?.inline_keyboard?.some(row => row.some(item =>
+    ADMIN_ACTIONS.has(/^ach:([a-z-]+):/.exec(item.callback_data || '')?.[1] || ''))));
+}
 
 function parseCallback(input: string): Request | null {
   const match = /^ach:([a-z-]+):(-\d{1,16})(?::([a-z\d-]{1,36}))?$/.exec(input);
@@ -36,7 +46,7 @@ function callbackFeedback(req: Request | null, chat: Message['chat']): { text?: 
       : 'Чтобы открыть коллекцию этой группы, отправьте здесь /achievements.';
     return { text, show_alert: true };
   }
-  if (req?.action === 'group-card' || req?.action === 'preview') return { text: 'Открываю карточку…' };
+  if (req?.action === 'preview') return { text: 'Открываю карточку…' };
   return {};
 }
 
@@ -81,12 +91,20 @@ async function profileView(env: Env, group: number, viewer: number, target?: Act
   }
 }
 
-async function groupAction(env: Env, request: Request, owner: number, fromCommand: boolean, threadId?: number): Promise<View | null> {
+async function groupAction(
+  env: Env, request: Request, owner: number, fromCommand: boolean, shared?: Message,
+): Promise<GroupView | null> {
   const { group, action } = request;
   const role = await roleOf(env, group, owner);
   if (role === 'unverified') return { text: 'Telegram пока не подтвердил членство. Попробуйте позднее.' };
   if (role === 'none') return { text: 'Коллекция доступна участникам этой группы.' };
-  if (action === 'group-card') return inspect(env, group, 0, request.extra, threadId);
+  if (action === 'group-card') {
+    // A text message cannot become a photo, so the badge details replace the collection text.
+    // The back button carries the administrator's keyboard so a member's visit does not drop it.
+    const details = await inspect(env, group, 0, request.extra);
+    const back = button('← Коллекция чата', 'group', group, hasAdminKeyboard(shared) ? 'admin' : undefined);
+    return details && { ...details, buttons: [[back]], collection: true };
+  }
   if (action === 'profile') return profileView(env, group, owner, request.target);
   if (action !== 'group' && role !== 'admin') return { text: 'Менять настройки может администратор группы.' };
   if (action === 'on' || action === 'off') {
@@ -102,9 +120,13 @@ async function groupAction(env: Env, request: Request, owner: number, fromComman
     }
     await setConversationGroup(env.DB, group, action === 'group-social');
   }
-  const [view, hint] = await Promise.all([groupCollection(env, group, owner, role === 'admin'),
+  // Everyone sees an edited group message. Keep its keyboard stable: a member's refresh keeps
+  // the administrator's switches, and an administrator's refresh does not add them.
+  const admin = shared ? hasAdminKeyboard(shared) || request.extra === 'admin' || (role === 'admin' && action !== 'group')
+    : role === 'admin';
+  const [view, hint] = await Promise.all([groupCollection(env, group, owner, admin),
     fromCommand && role === 'admin' ? callbackSetupHint(env) : '']);
-  return { ...view, text: view.text + hint };
+  return { ...view, text: view.text + hint, collection: true };
 }
 
 async function deleteAction(env: Env, req: Request, owner: number): Promise<View> {
@@ -135,15 +157,14 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
   return delivery.status === 'sent' ? null : { text: 'Доставку фотографии подтвердить не удалось. Альбом сохранён.' };
 }
 
-async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>, threadId?: number) {
-  const photo = png ? await sendCard(env, chatId, png, caption, { threadId }) : null;
+async function deliverInspection(env: Env, chatId: number, caption: string, png?: Uint8Array<ArrayBuffer>) {
+  const photo = png ? await sendCard(env, chatId, png, caption) : null;
   if (photo?.status === 'sent') return 'sent';
   // A lost sendPhoto response may follow a successful delivery. Never repeat its content in that case.
   const uncertain = photo?.status === 'unknown';
   try {
     await callTelegram(env, 'sendMessage', {
       chat_id: chatId, text: uncertain ? 'Не удалось подтвердить доставку фотографии.' : caption,
-      ...(threadId !== undefined ? { message_thread_id: threadId } : {}),
     });
   } catch {
     // Avoid replaying a possibly delivered photo or text by retrying the webhook.
@@ -152,7 +173,7 @@ async function deliverInspection(env: Env, chatId: number, caption: string, png?
   return uncertain ? 'unknown' : 'text_fallback';
 }
 
-async function inspect(env: Env, group: number, owner: number, id?: string, threadId?: number): Promise<View | null> {
+async function inspect(env: Env, group: number, owner: number, id?: string): Promise<View | null> {
   const groupCard = owner === 0;
   const [settings, enrollment, awards] = await Promise.all([
     getGroup(env.DB, group), groupCard ? null : getEnrollment(env.DB, group, owner), listAwards(env.DB, group, owner),
@@ -177,14 +198,15 @@ async function inspect(env: Env, group: number, owner: number, id?: string, thre
   }
   const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + ' UTC\n' + awardLine(badge.id, award.result)
     : 'Пока закрыто', ...telegramProgress(progress)].join('\n');
+  if (groupCard) return { text: caption };
   const counter = progress?.conditions.length === 1 ? progressCopy(progress).rows[0].counter : undefined;
   let png: Uint8Array<ArrayBuffer> | undefined;
   try {
-    png = await collectionCard(badge.id, badge.title, badge.description, groupCard, award, counter);
+    png = await collectionCard(badge.id, badge.title, badge.description, false, award, counter);
   } catch {
     console.warn('Achievement card rendering failed');
   }
-  const status = await deliverInspection(env, groupCard ? group : owner, caption, png, threadId);
+  const status = await deliverInspection(env, owner, caption, png);
   console.info({ event: 'achievement_card_delivery', status });
   return null;
 }
@@ -238,28 +260,33 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
   const caller = cb ? cb.from : msg?.from;
   if (!req || !chat?.id || !Number.isSafeInteger(chat.id) || !caller?.id || !Number.isSafeInteger(caller.id)
     || caller.id <= 0 || caller.is_bot || (!cb && msg?.sender_chat)) return true;
-  let view: View | null;
+  let view: GroupView | null;
   let threadId: number | undefined;
   if (GROUP_ACTIONS.has(req.action)) {
     if (chat.id !== req.group || chat.id >= 0 || !['group','supergroup'].includes(chat.type || '')) return true;
     if (msg?.is_topic_message === true && typeof msg.message_thread_id === 'number'
       && Number.isSafeInteger(msg.message_thread_id) && msg.message_thread_id > 0) threadId = msg.message_thread_id;
-    view = await groupAction(env, req, caller.id, !cb, threadId);
+    const shared = cb?.message?.message_id && cb.message.text ? cb.message : undefined;
+    view = await groupAction(env, req, caller.id, !cb, shared);
   } else {
     if (chat.type !== 'private' || chat.id !== caller.id) return true;
     view = await privateAction(env, req, caller.id);
   }
   if (!view) return true;
-  // A shared group message is visible to everyone. Send role-specific menus separately
-  // and never edit the caption of the forwarded weekly photo.
-  const edit = cb?.message?.message_id && cb.message.text && chat.type === 'private'
-    && req.action !== 'preview' && req.action !== 'share';
-  const method = edit ? 'editMessageText' : 'sendMessage';
-  await callTelegram(env, method, {
+  // Refresh the collection in place. In a group, only a rendered collection replaces the shared
+  // message: errors go separately, and the caption of a weekly or award photo is never edited.
+  const edit = Boolean(cb?.message?.message_id && cb.message.text && req.action !== 'preview' && req.action !== 'share'
+    && (chat.type === 'private' || view.collection));
+  const reply_markup = { inline_keyboard: view.buttons || [] };
+  if (edit) {
+    // No fallback to sendMessage: a lost response after an applied edit would duplicate the collection.
+    await callTelegram(env, 'editMessageText', { chat_id: chat.id, message_id: msg!.message_id, text: view.text, reply_markup });
+    return true;
+  }
+  await callTelegram(env, 'sendMessage', {
     chat_id: chat.id, text: view.text,
     ...(threadId !== undefined ? { message_thread_id: threadId } : {}),
-    ...(edit ? { message_id: msg!.message_id } : {}),
-    reply_markup: { inline_keyboard: view.buttons || [] },
+    reply_markup,
   });
   return true;
 }

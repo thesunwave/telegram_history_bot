@@ -106,6 +106,8 @@ export class CriminalCodeAnalyzerDO {
   private env: Env;
   private aiProvider: AIProvider | null = null;
   private initPromise: Promise<void> | null = null;
+  /** Bumped by /forget: a flush that started earlier must not write anything back. */
+  private forgetGeneration = 0;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -151,6 +153,17 @@ export class CriminalCodeAnalyzerDO {
         const enabled = await this.isAnalysisAllowed();
         if (!enabled) return Response.json({ error: 'Criminal analysis disabled' }, { status: 409 });
       }
+      // Needs no AI provider. Erase the queued messages and pacing state for this chat (/forget_chat).
+      if (path === '/forget' && request.method === 'POST') {
+        return this.blockConcurrencyWhile(async () => {
+          this.forgetGeneration += 1;
+          const storage = (this.state as any).storage;
+          if (storage?.deleteAlarm) await storage.deleteAlarm();
+          if (storage?.deleteAll) await storage.deleteAll();
+          return Response.json({ ok: true });
+        });
+      }
+
       await this.initialize();
 
       // 🔍 Single message analysis
@@ -567,6 +580,8 @@ export class CriminalCodeAnalyzerDO {
   }
 
   private async flushQueue(reason: string): Promise<void> {
+    const generation = this.forgetGeneration;
+    const forgotten = () => generation !== this.forgetGeneration;
     const queue = await this.loadQueue();
     if (queue.length === 0) {
       return;
@@ -577,6 +592,7 @@ export class CriminalCodeAnalyzerDO {
     // terminal acks keep counters from stalling.
     if (!(await this.isAnalysisAllowed()) ||
         !(await readChatSettings(this.env, queue[0].chatId, { fresh: true })).criminalEnabled) {
+      if (forgotten()) return;
       await this.saveQueue([]);
       for (const task of queue) {
         await this.ackCriminalOutcome(task, 'skipped');
@@ -588,6 +604,7 @@ export class CriminalCodeAnalyzerDO {
     const batchSize = this.getNumberEnv('CRIMINAL_QUEUE_BATCH_SIZE', 5);
     const batch = queue.slice(0, batchSize);
     const remaining = queue.slice(batch.length);
+    if (forgotten()) return;
     await this.saveQueue(remaining);
 
     const prepared = await Promise.all(batch.map(async (task, index): Promise<CriminalPrefilterBatchItem> => ({
@@ -604,6 +621,7 @@ export class CriminalCodeAnalyzerDO {
     });
 
     for (const item of prepared) {
+      if (forgotten()) return;
       const { task, input: contextInput } = item;
       const semanticPrefilter = semanticPrefilters.get(item.id) || buildNoSignalPrefilter(
         'missing semantic prefilter result'
@@ -677,6 +695,7 @@ export class CriminalCodeAnalyzerDO {
         continue;
       }
 
+      if (forgotten()) return;
       if (result.hasViolations && result.violations.length > 0) {
         let storeError: unknown = null;
         try {

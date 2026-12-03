@@ -304,6 +304,47 @@ describe("CriminalCodeAnalyzerDO", () => {
     expect(pref).not.toHaveBeenCalled();
   });
 
+  it('does not write anything back when /forget runs during an alarm flush', async () => {
+    const queue = [1, 2].map((messageId) => ({
+      text: 'PRIVATE_SENTINEL', chatId: 12345, messageId,
+      userId: 55, day: '2026-10-16', sequence: messageId, ts: 1792100000,
+      enqueuedAt: Date.now(), reasons: ['semantic_prefilter'],
+    }));
+    const storage = new Map<string, any>([['criminal_analysis_queue', queue]]);
+    mockState.storage = {
+      get: vi.fn(async (key: string) => storage.get(key)),
+      put: vi.fn(async (key: string, value: unknown) => { storage.set(key, value); }),
+      setAlarm: vi.fn(async () => {}),
+      deleteAlarm: vi.fn(async () => {}),
+      deleteAll: vi.fn(async () => { storage.clear(); }),
+    };
+    mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = '1';
+    const rows: Record<string, unknown> = {
+      global: { version: 1, storageMode: 'history', criminalEnabled: true },
+      'chat:12345': { version: 1, criminalEnabled: true },
+    };
+    mockEnv.DB.prepare = vi.fn(() => ({
+      bind: vi.fn((scope: string) => ({ first: vi.fn(async () => (
+        rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
+      )) })),
+    }));
+    const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+    vi.spyOn(instance as any, 'buildContextInput').mockResolvedValue({});
+    vi.spyOn(instance as any, 'runSemanticPrefilterBatch').mockImplementation(async () => {
+      const response = await instance.fetch(new Request('https://do/forget', { method: 'POST' }));
+      expect(response.status).toBe(200);
+      return new Map();
+    });
+    const profanity = vi.spyOn(instance as any, 'recordProfanityCountersFromAnalysis');
+    const store = vi.spyOn(instance as any, 'storeViolations');
+
+    await instance.alarm();
+
+    expect(storage.has('criminal_analysis_queue')).toBe(false);
+    expect(profanity).not.toHaveBeenCalled();
+    expect(store).not.toHaveBeenCalled();
+  });
+
   describe("analyze endpoint", () => {
     it("should analyze text for criminal code violations", async () => {
       const requestBody = {
