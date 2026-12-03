@@ -36,8 +36,8 @@ export function pauseGroupDependents(db: D1Database, chatId: number, generation?
     db.prepare(`UPDATE achievement_enrollments SET enabled=0,paused_by_group=1,progress_json='[]',
       last_day=NULL, comeback_last_message_ts=NULL, comeback_replies_since=NULL,
       generation=hex(randomblob(16)) WHERE chat_id=? AND enabled=1` + guard).bind(...params),
-    db.prepare(`UPDATE achievement_awards SET announce_at=NULL
-      WHERE chat_id=? AND announce_at IS NOT NULL` + guard).bind(...params),
+    db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=NULL
+      WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at IS NOT NULL)` + guard).bind(...params),
     db.prepare(`UPDATE achievement_reports SET state='cancelled'
       WHERE chat_id=? AND state IN ('ready','sending')` + guard).bind(...params),
   ];
@@ -129,8 +129,9 @@ export async function setAwardCards(db: D1Database, chat: number, enabled: boole
     WHERE chat_id=? AND award_cards<>?`)
     .bind(Number(enabled), chat, Number(enabled))];
   if (!enabled) statements.push(db.prepare(`UPDATE achievement_awards
-    SET announce_at=NULL,comeback_reply_json=NULL,comeback_reply_at=NULL
-    WHERE chat_id=? AND (announce_at IS NOT NULL OR comeback_reply_at IS NOT NULL)`).bind(chat));
+    SET announce_at=NULL,digest_at=NULL,comeback_reply_json=NULL,comeback_reply_at=NULL
+    WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at IS NOT NULL OR comeback_reply_at IS NOT NULL)`)
+    .bind(chat));
   await db.batch(statements);
 }
 export async function eraseAlbum(db: D1Database, chatId: number, userId: number, generation?: string) {

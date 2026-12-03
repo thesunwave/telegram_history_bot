@@ -3,6 +3,7 @@ import { getEnrollment, getGroup, listAwards, type Award } from './repository';
 import { PERSONAL_BADGES, type Badge } from './rules';
 import { awardLine } from './flavor';
 import { roleOf, socialAvailable } from './settings';
+import { readRarity, rarityText, type Rarity } from './rarity';
 import { getConversationStatus } from './social';
 import { DUTCH_RUDDER, visibleConversationBadges } from './social-score';
 import { memberTitles, type HeldTitle } from './title-ceremony';
@@ -12,6 +13,7 @@ export type ProfileState = 'active' | 'paused' | 'waiting' | 'disabled';
 export interface ProfileBadge { badge: Badge; award: Award; conversation: boolean }
 export interface MemberProfile {
   state: ProfileState; total: number; earned: ProfileBadge[];
+  rarity: Rarity;
   zone?: string;
   titles?: { held: HeldTitle[]; weeks: number };
 }
@@ -28,9 +30,10 @@ export async function profileAccess(env: Env, chat: number, member: number, view
  * Progress stays private to the album owner. The secret badge is shown only to its owner.
  */
 export async function memberProfile(env: Env, chat: number, member: number, viewer: number): Promise<MemberProfile> {
-  const [group, enrollment, awards, social] = await Promise.all([
+  const [group, enrollment, awards, social, rarity] = await Promise.all([
     getGroup(env.DB, chat), getEnrollment(env.DB, chat, member), listAwards(env.DB, chat, member),
     socialAvailable(env) ? getConversationStatus(env.DB, chat, member) : { groupSince: null, memberSince: null },
+    readRarity(env.DB, chat),
   ]);
   // A disabled group crowns nobody, so its old titles are no longer current.
   const titles = group?.enabled ? await memberTitles(env.DB, chat, member, Boolean(group.spicy_titles)) : undefined;
@@ -45,7 +48,7 @@ export async function memberProfile(env: Env, chat: number, member: number, view
   }).sort((a, b) => b.award.earned_day.localeCompare(a.award.earned_day)) : [];
   const state: ProfileState = !group?.enabled ? 'disabled' : !enrollment ? 'waiting'
     : enrollment.enabled ? 'active' : 'paused';
-  return { state, total: catalog.length, earned, titles, zone: group?.time_zone };
+  return { state, total: catalog.length, earned, rarity, titles, zone: group?.time_zone };
 }
 
 const STATE_NOTE: Record<ProfileState, string> = {
@@ -63,7 +66,8 @@ export function profileText(name: string, profile: MemberProfile): string {
   if (titles) lines.push(titles);
   if (!profile.earned.length && profile.state === 'active') lines.push('Пока ни одного бейджа. Всё впереди.');
   for (const { badge, award } of profile.earned) {
-    lines.push('🏅 ' + badge.title + ' · ' + award.earned_day + '\n' + awardLine(badge.id, award.result));
+    const rare = rarityText(profile.rarity, badge.id);
+    lines.push('🏅 ' + badge.title + ' · ' + award.earned_day + '\n' + awardLine(badge.id, award.result) + (rare ? '\n' + rare : ''));
   }
   return lines.join('\n\n');
 }

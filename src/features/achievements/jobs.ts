@@ -4,6 +4,7 @@ import { mondayOf, shiftDay } from './calendar';
 import { sendWeeklyPhoto } from './cards';
 import { announceBadges, liveWeeklyStep } from './announce';
 import { retryComebackReplies } from './comeback';
+import { sendBadgeDigests } from './digest';
 import { evaluatePersonal, evaluateWeek } from './evaluate';
 import { listAwards } from './repository';
 import { titleStep } from './title-ceremony';
@@ -96,6 +97,7 @@ export async function runAchievementJobs(env: Env, time: Date) {
     () => liveWeeklyStep(env, time),
     () => titleStep(env, time),
     () => announceBadges(env, Math.max(now, Math.floor(Date.now() / 1000))),
+    () => sendBadgeDigests(env, now),
   ];
   let failure: unknown;
   for (const step of steps) {

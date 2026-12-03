@@ -1,7 +1,9 @@
 import { DAY, type Env } from '../../core/env';
 import { collectionCard, sendCard } from './cards';
+import { LATER_HOLDER, routeToDigest } from './digest';
 import { awardLine } from './flavor';
 import { unlockLiveWeekly } from './evaluate';
+import { readRarity, rarityText } from './rarity';
 import { CONVERSATION_BADGES } from './social-score';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
 
@@ -43,6 +45,8 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
 
 /** Clear each pending announcement before dispatch so an ambiguous send is never replayed. */
 export async function announceBadges(env: Env, now: number, chat?: number) {
+  // Only a chat's first finder keeps the instant photo. Everyone else waits for the evening digest.
+  await routeToDigest(env.DB, now, chat);
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   const { results } = await env.DB.prepare(`SELECT chat_id,user_id,badge_id,earned_day,result,
     live_at,announce_at,cards_revision,generation FROM achievement_awards JOIN achievement_groups USING(chat_id)
@@ -52,7 +56,8 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     const key = [award.chat_id, award.user_id, award.badge_id];
     const revision = [award.cards_revision, award.generation];
     const claim = await env.DB.prepare(`UPDATE achievement_awards SET announce_at=NULL
-      WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}`)
+      WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}
+        AND (user_id=0 OR NOT ${LATER_HOLDER})`)
       .bind(...key, award.announce_at, ...revision).run();
     if (!claim.meta.changes) continue;
     const group = award.user_id === 0;
@@ -67,6 +72,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     };
     let png: Awaited<ReturnType<typeof collectionCard>>;
     let context: { name: string; total: number | null } | null;
+    let rarity = '';
     try {
       png = await collectionCard(badge.id, badge.title, '', group,
         { result: awardLine(badge.id, award.result), earned_day: award.earned_day });
@@ -78,6 +84,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
         WHERE a.chat_id=? AND a.user_id=? AND a.badge_id=? AND g.enabled=1 AND g.award_cards=1
           AND g.cards_revision=? AND g.generation=?`)
         .bind(...key, ...revision).first<{ name: string; total: number | null }>();
+      if (!group) rarity = rarityText(await readRarity(env.DB, award.chat_id), award.badge_id);
     } catch {
       // No Telegram request has started, so preparation can be retried safely.
       console.warn('Group badge announcement preparation failed');
@@ -86,8 +93,9 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     }
     // The group can be disabled while the card renders. Its pause cannot see a claimed row.
     if (!context) continue;
-    const caption = (group ? 'Чат открыл бейдж «' : context.name + ' получает бейдж «')
-      + badge.title + '»!\n' + awardLine(badge.id, award.result);
+    const caption = group ? 'Чат открыл бейдж «' + badge.title + '»!\n' + awardLine(badge.id, award.result)
+      : context.name + ' — первооткрыватель! Первым в чате открыт бейдж «' + badge.title + '».\n'
+        + awardLine(badge.id, award.result) + (rarity ? '\n' + rarity : '');
     const buttons = group ? [[{
       text: 'Коллекция чата · ' + context.total + ' из ' + GROUP_BADGES.length,
       callback_data: 'ach:group:' + award.chat_id,

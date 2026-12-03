@@ -6,6 +6,7 @@ import { evaluateWeek, unlockLiveWeekly } from '../src/features/achievements/eva
 import { announceBadges, liveWeeklyStep } from '../src/features/achievements/announce';
 import { setAwardCards, setGroupEnabled } from '../src/features/achievements/repository';
 import { CardCanvas } from '../src/features/achievements/cards-raster';
+import { nextDigestAt } from '../src/features/achievements/digest';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 
 const monday = '2026-01-05';
@@ -63,7 +64,7 @@ describe('live group badge announcements', () => {
     expect(report?.badges.map(s => s.id)).toEqual(['podcast', 'seven-days']);
   });
 
-  it('sends new personal cards once per winner and drops awards earned while muted', async () => {
+  it('sends a photo only to the first finder and drops awards earned while muted', async () => {
     const f = fixture();
     await setGroupEnabled(f.db, chat, true);
     const insert = f.sqlite.prepare(`INSERT OR IGNORE INTO achievement_awards
@@ -73,19 +74,21 @@ describe('live group badge announcements', () => {
       Response.json({ ok: true, result: { message_id: 1 } }));
     const now = Math.floor(Date.now() / 1000);
     await Promise.all([announceBadges(f.env, now), announceBadges(f.env, now)]);
-    expect(send).toHaveBeenCalledTimes(2);
-    for (const [, init] of send.mock.calls) {
-      const form = init?.body as FormData;
-      expect(form.get('chat_id')).toBe(String(chat));
-      expect(form.get('caption')).toContain('До завтра');
-      expect(form.get('caption')).toContain('»!\nДва дня подряд в чате. Привычка формируется.');
-    }
+    expect(send).toHaveBeenCalledTimes(1);
+    const form = send.mock.calls[0][1]?.body as FormData;
+    expect(form.get('chat_id')).toBe(String(chat));
+    expect(form.get('caption')).toContain('первооткрыватель');
+    expect(form.get('caption')).toContain('«До завтра»');
+    expect(form.get('caption')).toContain('Два дня подряд в чате. Привычка формируется.');
+    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at IS NOT NULL'))
+      .toEqual([{ user_id: person + 1, digest_at: nextDigestAt(now) }]);
     insert.run(chat, person + 2, 'tomorrow');
     await setAwardCards(f.db, chat, false);
     insert.run(chat, person + 3, 'tomorrow');
     await setAwardCards(f.db, chat, true);
     await announceBadges(f.env, now + 600);
-    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(f.rows('SELECT count(*) AS total FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ total: 0 }]);
     expect(f.rows('SELECT count(*) AS total FROM achievement_awards')).toEqual([{ total: 4 }]);
   });
 

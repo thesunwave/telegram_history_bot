@@ -11,6 +11,7 @@ import { getConversationStatus } from '../features/achievements/social';
 import { DUTCH_RUDDER, visibleConversationBadges } from '../features/achievements/social-score';
 import { badgePoster } from '../features/achievements/badge-art-generated';
 import { memberProfile, profileAccess } from '../features/achievements/profile';
+import { rarityOf, readRarity, type Rarity } from '../features/achievements/rarity';
 import { localizeAchievementBadge, type AdminLanguage } from './admin-i18n';
 import { dayNote, zonedBadge } from '../features/achievements/time-zone';
 
@@ -22,17 +23,18 @@ export interface AdminAchievementBadge extends Badge {
   progress?: AchievementProgress & { display: ReturnType<typeof progressCopy> };
   conversation?: true;
   posterUrl?: string;
+  rarity?: { holders: number; members: number } | null;
 }
 
 function badgeList(
-  language: AdminLanguage, catalog: Badge[], awards: Award[], progress: CollectionProgress, zone?: string,
+  language: AdminLanguage, catalog: Badge[], awards: Award[], progress: CollectionProgress, zone?: string, rarity?: Rarity,
 ): AdminAchievementBadge[] {
   return catalog.map(({ id, title, description }) => zonedBadge(localizeBadge(language, id, title, description,
-    awards, progress), zone, language));
+    awards, progress, rarity), zone, language));
 }
 
 function localizeBadge(language: AdminLanguage, id: string, title: string, description: string, awards: Award[],
-  progress: CollectionProgress): AdminAchievementBadge {
+  progress: CollectionProgress, rarity?: Rarity): AdminAchievementBadge {
   const win = awards.find(award => award.badge_id === id);
   const score = progress[id];
   const conditions = score?.conditions ?? [];
@@ -41,6 +43,7 @@ function localizeBadge(language: AdminLanguage, id: string, title: string, descr
     current: conditions.length ? Math.min(...conditions.map(row => row.current)) : null,
     target: conditions[0]?.target ?? null,
     ...(!win && score ? { progress: { ...score, display: progressCopy(score, language) } } : {}),
+    ...(win && rarity ? { rarity: rarityOf(rarity, id) } : {}),
   });
 }
 
@@ -71,12 +74,13 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
   ]);
   const enabled = Boolean(settings?.enabled);
   const active = enabled && (!enrollment || Boolean(enrollment.enabled));
-  const [awards, weekly, personal, replies, url] = await Promise.all([
+  const [awards, weekly, personal, replies, url, rarity] = await Promise.all([
     enrollment ? listAwards(env.DB, chat, viewer) : [],
     groupProgress(env, chat, settings, now),
     personalProgress(env, chat, viewer, settings, enrollment, now),
     active && social.groupSince !== null && social.memberSince !== null ? conversationProgress(env, chat, viewer) : {},
     enabled || enrollment ? albumLink(env, chat) : null,
+    readRarity(env.DB, chat),
   ]);
   const conversation = visibleConversationBadges(enabled && social.groupSince !== null, awards);
   const monday = mondayOf(now.toISOString().slice(0, 10));
@@ -92,8 +96,8 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
       state: active ? 'available' : enrollment ? 'paused' : 'not-enrolled',
       albumUrl: url,
       badges: [
-        ...badgeList(language, PERSONAL_BADGES, awards, personal, zone),
-        ...badgeList(language, conversation, awards, replies, zone).map(badge => ({
+        ...badgeList(language, PERSONAL_BADGES, awards, personal, zone, rarity),
+        ...badgeList(language, conversation, awards, replies, zone, rarity).map(badge => ({
           ...badge, conversation: true as const,
           ...(badge.id === DUTCH_RUDDER.id
             ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),
@@ -118,6 +122,7 @@ export async function getAdminMemberAchievements(
         id: badge.id, title: badge.title, description: badge.description,
         earnedDay: award.earned_day, result: award.result,
       }), profile.zone, language),
+      rarity: rarityOf(profile.rarity, badge.id),
       ...(conversation ? { conversation: true as const } : {}),
       ...(badge.id === DUTCH_RUDDER.id ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),
     })),
