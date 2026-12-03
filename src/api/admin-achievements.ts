@@ -109,7 +109,7 @@ export async function getAdminMemberAchievements(
 ) {
   const access = await profileAccess(env, chat, member, viewer);
   if (access !== 'ok') return access;
-  const [profile, settings] = await Promise.all([memberProfile(env, chat, member, viewer), getGroup(env.DB, chat)]);
+  const profile = await memberProfile(env, chat, member, viewer);
   return {
     state: profile.state,
     total: profile.total,
@@ -117,7 +117,7 @@ export async function getAdminMemberAchievements(
       ...zonedBadge(localizeAchievementBadge(language, {
         id: badge.id, title: badge.title, description: badge.description,
         earnedDay: award.earned_day, result: award.result,
-      }), settings?.time_zone, language),
+      }), profile.zone, language),
       ...(conversation ? { conversation: true as const } : {}),
       ...(badge.id === DUTCH_RUDDER.id ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),
     })),

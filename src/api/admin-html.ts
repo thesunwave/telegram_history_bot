@@ -2320,6 +2320,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         hint = [hint, ${js('Чтобы управлять альбомом, откройте /badges в личной переписке с ботом и выберите эту группу.')}]
           .filter(Boolean).join(' ');
       }
+      // Earned dates are group days; say where they start unless the group shelf already did.
+      if (!group.enabled && group.dayNote && personal.badges.some(badge => badge.earnedDay)) {
+        hint = [hint, group.dayNote].filter(Boolean).join(' ');
+      }
       const personalShelf = achievementShelf(${js('Мой альбом')}, regular, hint, {
         counted: preview ? [] : personal.badges, albumUrl: group.enabled || !preview ? personal.albumUrl : null,
       });
