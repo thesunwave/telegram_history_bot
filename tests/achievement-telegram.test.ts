@@ -167,7 +167,7 @@ describe('Telegram achievement collections', () => {
       await handleAchievementUpdate(env, forward('ach:group:' + group, group));
       expect(sent.at(-1)?.text).toEqual(expect.stringContaining('Условия выполнены · ждём подтверждения'));
       await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':podcast', group));
-      expect(photos.at(-1)?.get('caption')).toEqual(expect.stringContaining('60:00 / 60:00'));
+      expect(sent.at(-1)?.text).toEqual(expect.stringContaining('60:00 / 60:00'));
 
       await handleAchievementUpdate(env, forward('ach:album:' + group + ':1', owner));
       expect(sent.at(-1)?.text).toEqual(expect.stringContaining('1 / 3 · До цели — 2 дня'));
@@ -196,56 +196,74 @@ describe('Telegram achievement collections', () => {
     expect(JSON.stringify(sent)).not.toContain('Закрытый тестовый чат');
   });
 
-  it('sends group menus and photos to the originating forum topic only for marked topic messages', async () => {
-    const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
+  it('sends group menus to the originating forum topic only for marked topic messages', async () => {
     const topic = { is_topic_message: true, message_thread_id: 312 };
     const menu = command('/achievements', group);
     menu.message.chat.type = 'supergroup';
     await handleAchievementUpdate(env, { message: { ...menu.message, ...topic } });
     expect(sent.at(-1)).toMatchObject({ chat_id: group, message_thread_id: 312 });
-    const card = forward('ach:group-card:' + group + ':podcast', group).callback_query;
-    await handleAchievementUpdate(env, { callback_query: { ...card, message: { ...card.message, ...topic } } });
-    expect(photos[0].get('message_thread_id')).toBe('312');
-    expect(photos[0].get('chat_id')).toBe(String(group));
-    await handleAchievementUpdate(env, { callback_query: { ...card, message: { ...card.message, message_thread_id: 312 } } });
-    expect(photos[1].get('message_thread_id')).toBeNull();
-    expect(delivery.mock.calls).toEqual(Array(2).fill([{ event: 'achievement_card_delivery', status: 'sent' }]));
     await handleAchievementUpdate(env, { message: { ...menu.message, is_topic_message: true, message_thread_id: -1 } });
     expect(sent.at(-1)).not.toHaveProperty('message_thread_id');
   });
 
-  it('acknowledges the click immediately and sends the badge details as text when photos are forbidden', async () => {
-    photoOutcome = 'rejected';
-    const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
+  it('shows group badge details in the collection message with a way back', async () => {
+    await setGroupEnabled(database.db, group, true);
+    const adminKeyboard = { inline_keyboard: [[{ text: 'Выключить достижения', callback_data: 'ach:off:' + group }]] };
     const cb = forward('ach:group-card:' + group + ':podcast', group).callback_query;
     await handleAchievementUpdate(env, { callback_query: { ...cb, message: {
-      ...cb.message, is_topic_message: true, message_thread_id: 42,
+      ...cb.message, is_topic_message: true, message_thread_id: 42, reply_markup: adminKeyboard,
     } } });
-    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
-    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
-      callback_query_id: 'q', text: 'Открываю карточку…',
+    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'editMessageText']);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({ callback_query_id: 'q' });
+    expect(photos).toHaveLength(0);
+    expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 45,
+      text: expect.stringContaining('Подкастерская\n60 минут голосовых за неделю.\nПока закрыто'),
+      reply_markup: { inline_keyboard: [[{ text: '← Коллекция чата', callback_data: 'ach:group:' + group + ':admin' }]] } });
+    expect(sent.at(-1)).not.toHaveProperty('message_thread_id');
+
+    await handleAchievementUpdate(env, forward('ach:group:' + group + ':admin', group));
+    expect(methods.at(-1)).toBe('editMessageText');
+    expect(sent.at(-1)?.text).toContain('Коллекция чата');
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:off:' + group);
+  });
+
+  describe('private badge previews', () => {
+    const preview = () => forward('ach:preview:' + group + ':tomorrow', owner);
+    beforeEach(async () => {
+      await setGroupEnabled(database.db, group, true);
+      await setEnrolled(database.db, group, owner, true);
     });
-    expect(photos).toHaveLength(1);
-    expect(sent).toMatchObject([{ chat_id: group, message_thread_id: 42, text: 'Подкастерская\n60 минут голосовых за неделю.\nПока закрыто' }]);
-    expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback' }]]);
-  });
 
-  it('avoids duplicate badge content when Telegram might already have delivered the photo', async () => {
-    photoOutcome = 'unknown';
-    const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
-    await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':podcast', group));
-    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
-    expect(sent).toEqual([{ chat_id: group, text: 'Не удалось подтвердить доставку фотографии.' }]);
-    expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'unknown' }]]);
-  });
+    it('acknowledges the click and sends the badge details as text when photos are forbidden', async () => {
+      photoOutcome = 'rejected';
+      const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
+      await handleAchievementUpdate(env, preview());
+      expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
+      expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+        callback_query_id: 'q', text: 'Открываю карточку…',
+      });
+      expect(photos).toHaveLength(1);
+      expect(sent).toMatchObject([{ chat_id: owner, text: expect.stringContaining('До завтра\nНаписать в два дня подряд по UTC.\nПока закрыто') }]);
+      expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback' }]]);
+    });
 
-  it('records an unconfirmed text fallback when Telegram also rejects the text reply', async () => {
-    photoOutcome = 'rejected';
-    textConfirmed = false;
-    const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
-    expect(await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':podcast', group))).toBe(true);
-    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
-    expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback_unconfirmed' }]]);
+    it('avoids duplicate badge content when Telegram might already have delivered the photo', async () => {
+      photoOutcome = 'unknown';
+      const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
+      await handleAchievementUpdate(env, preview());
+      expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
+      expect(sent).toEqual([{ chat_id: owner, text: 'Не удалось подтвердить доставку фотографии.' }]);
+      expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'unknown' }]]);
+    });
+
+    it('records an unconfirmed text fallback when Telegram also rejects the text reply', async () => {
+      photoOutcome = 'rejected';
+      textConfirmed = false;
+      const delivery = vi.spyOn(console, 'info').mockImplementation(() => {});
+      expect(await handleAchievementUpdate(env, preview())).toBe(true);
+      expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendPhoto', 'sendMessage']);
+      expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback_unconfirmed' }]]);
+    });
   });
 
   it('sends an earned private badge as text on rendering failure and keeps the album menu', async () => {
