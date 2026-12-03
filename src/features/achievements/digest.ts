@@ -74,11 +74,13 @@ async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generat
   if (!claimed.results.length) return;
   const requeue = async (delay: number) => {
     const ids = JSON.stringify(claimed.results.map(entry => [entry.user_id, entry.badge_id]));
+    const next = now + Math.max(SHORT_LEASE, Math.ceil(delay));
+    // Never schedule a retry past the window, measured from when the award was queued.
     await env.DB.prepare(`UPDATE achievement_awards SET digest_at=?
-      WHERE chat_id=? AND digest_at IS NULL AND COALESCE(live_at,0)>? AND ${groupGuard}
+      WHERE chat_id=? AND digest_at IS NULL AND ?<COALESCE(live_at,0)+${RETRY_WINDOW} AND ${groupGuard}
         AND EXISTS (SELECT 1 FROM json_each(?) WHERE json_extract(value,'$[0]')=user_id
           AND json_extract(value,'$[1]')=badge_id)`)
-      .bind(now + Math.max(SHORT_LEASE, Math.ceil(delay)), chat, now - RETRY_WINDOW, ...revision, ids).run();
+      .bind(next, chat, next, ...revision, ids).run();
   };
   let message: { text: string; entities: Entity[] };
   try {

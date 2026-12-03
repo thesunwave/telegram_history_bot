@@ -155,6 +155,21 @@ describe('evening badge digest', () => {
     expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ user_id: masha }]);
   });
 
+  it('stops retrying a rate-limited digest once the window has passed', async () => {
+    const f = await fixture();
+    f.award(first, 'tomorrow', '2026-12-01');
+    f.award(masha, 'tomorrow', '2026-12-02');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ ok: false, error_code: 429, parameters: { retry_after: 86400 } }, { status: 429 }));
+    await announceBadges(f.env, slot - 3600);
+    await sendBadgeDigests(f.env, slot);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha])).toEqual([{ digest_at: slot + 86400 }]);
+    await sendBadgeDigests(f.env, slot + 86400);
+    expect(messages(send)).toHaveLength(2);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha])).toEqual([{ digest_at: null }]);
+  });
+
   it('shows rarity in the member profile', async () => {
     const f = await fixture();
     f.award(first, 'tomorrow', '2026-12-01');
