@@ -61,12 +61,12 @@ export function progressCopy(progress: AchievementProgress, language: Language =
       : 'Activity recorded this week. Your first full week starts Monday.');
   }
   switch (progress.status) {
-    case 'provisional': notes.push(ru ? 'Предварительно · по UTC' : 'Provisional · UTC'); break;
+    case 'provisional': notes.push(ru ? 'Предварительно' : 'Provisional'); break;
     case 'live': notes.push(ru ? 'По проверенным ответам' : 'Based on verified replies'); break;
     case 'confirmed':
-      if (progress.day) notes.push((ru ? 'Подтверждено по ' : 'Confirmed through ') + progress.day + ' UTC');
+      if (progress.day) notes.push((ru ? 'Подтверждено по ' : 'Confirmed through ') + progress.day);
       break;
-    case 'scheduled': notes.push((ru ? 'Учёт с ' : 'Tracking starts ') + progress.day + ' UTC'); break;
+    case 'scheduled': notes.push((ru ? 'Учёт с ' : 'Tracking starts ') + progress.day); break;
     case 'baseline': notes.push(ru ? 'Ждём данные о рекорде' : 'Waiting for the previous record'); break;
     case 'waiting': notes.push(ru ? 'Ждём данные' : 'Waiting for data'); break;
   }

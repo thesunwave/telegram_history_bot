@@ -9,6 +9,7 @@ import {
 import { PIPELINE_PROOF_VERSION, type CountersDODayProofSnapshot } from '../stats/pipeline-progress';
 import { daysBetween, mondayOf, shiftDay } from './calendar';
 import { getEnrollment, getGroup } from './repository';
+import { weeklyZone } from './time-zone';
 import {
   personalRules, weeklyRules, type Bucket, type ForwardSummary, type GroupDay,
   type Hour, type PersonalDay, type WeeklyReport
@@ -144,7 +145,7 @@ function weeklyEvidenceStatements(env: Env, chat: number, monday: string, end: s
       WHERE chat_id=? AND day BETWEEN ? AND ?`).bind(chat, shiftDay(monday, -28), end)];
 }
 
-async function weeklyPrefix(env: Env, chat: number, startDay: string, today: string) {
+async function weeklyPrefix(env: Env, chat: number, startDay: string, today: string, zone?: string) {
   const monday = mondayOf(today);
   const { verified, data } = await snapshot(env, chat, daysBetween(shiftDay(monday, -28), today), [
     ...weeklyEvidenceStatements(env, chat, monday, today),
@@ -160,7 +161,7 @@ async function weeklyPrefix(env: Env, chat: number, startDay: string, today: str
   const score = (until: string) => weeklyRules(monday,
     typedRows<GroupDay>(data[0]).filter(row => row.day <= until),
     hours.filter(row => row.day >= monday && row.day <= until), 0,
-    typedRows<{ day: string }>(data[2]).filter(row => row.day <= until).length, baseline).badges;
+    typedRows<{ day: string }>(data[2]).filter(row => row.day <= until).length, baseline, weeklyZone(zone)).badges;
   return { monday, throughDay, baseline, score };
 }
 
@@ -178,7 +179,7 @@ export async function unlockLiveWeekly(env: Env, chat: number, now: Date) {
   const today = now.toISOString().slice(0, 10);
   const group = await getGroup(env.DB, chat);
   if (!group?.enabled || mondayOf(today) < group.start_day) return 0;
-  const { monday, throughDay, score } = await weeklyPrefix(env, chat, group.start_day, today);
+  const { monday, throughDay, score } = await weeklyPrefix(env, chat, group.start_day, today, group.time_zone);
   if (!throughDay) return 0;
   const yesterday = shiftDay(today, -1);
   const closedThrough = throughDay < today ? throughDay : yesterday;
@@ -219,7 +220,7 @@ export async function evaluateWeek(env: Env, chat: number, monday: string): Prom
   const hours = typedRows<Hour>(data[1]);
   const baseline = weeklyBaseline(monday, hours, verified);
   const { authors, singers } = typedRows<{ authors: number; singers: number }>(data[2])[0];
-  const report = weeklyRules(monday, typedRows<GroupDay>(data[0]), hours.filter(h => h.day >= monday), authors, singers, baseline);
+  const report = weeklyRules(monday, typedRows<GroupDay>(data[0]), hours.filter(h => h.day >= monday), authors, singers, baseline, weeklyZone(group.time_zone));
   report.badges = report.badges.filter(s => s.earned);
   const guard = 'EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?)';
   const statements = report.badges.map(s => env.DB.prepare(`INSERT OR IGNORE INTO achievement_awards
