@@ -49,17 +49,20 @@ export async function listTitles(db: D1Database, chat: number, week: string): Pr
   return results;
 }
 
-/** People who left the chat stay quiet for a reason. Drop them from «Пропал без вести». */
+/**
+ * People who left the chat stay quiet for a reason. Only the leading candidates are checked,
+ * so «Пропал без вести» goes to a confirmed member or to nobody.
+ */
 async function dropDeparted(env: Env, chat: number, stats: WeekStat[]): Promise<WeekStat[]> {
   const missing = TITLES.find(rule => rule.id === 'missing')!;
   const candidates = stats.filter(stat => missing.score(stat) !== null)
     .sort((a, b) => b.previous - a.previous).slice(0, MISSING_CHECKS);
-  const gone = new Set<number>();
+  const present = new Set<number>();
   for (const stat of candidates) {
     const role = await roleOf(env, chat, stat.user_id);
-    if (role !== 'admin' && role !== 'member') gone.add(stat.user_id);
+    if (role === 'admin' || role === 'member') present.add(stat.user_id);
   }
-  return stats.map(stat => (gone.has(stat.user_id) ? { ...stat, previous: 0 } : stat));
+  return stats.map(stat => (stat.messages === 0 && !present.has(stat.user_id) ? { ...stat, previous: 0 } : stat));
 }
 
 /**
@@ -82,8 +85,10 @@ export async function assignTitles(env: Env, chat: number, week: string, spicy: 
   await env.DB.batch([
     ...holders.map(holder => env.DB.prepare(`INSERT OR IGNORE INTO achievement_titles
       (chat_id,week,title_id,user_id,value,streak) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
-        SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?)`)
-      .bind(chat, week, holder.title_id, holder.user_id, holder.value, streak(holder), chat, week)),
+        SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?)
+        AND EXISTS (SELECT 1 FROM achievement_enrollments WHERE chat_id=? AND user_id=? AND enabled=1)`)
+      .bind(chat, week, holder.title_id, holder.user_id, holder.value, streak(holder), chat, week,
+        chat, holder.user_id)),
     env.DB.prepare(`INSERT OR IGNORE INTO achievement_title_ceremonies(chat_id,week,state) VALUES (?,?,?)`)
       .bind(chat, week, state),
   ]);

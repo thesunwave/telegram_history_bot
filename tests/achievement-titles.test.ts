@@ -169,3 +169,25 @@ describe('Monday title job', () => {
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_titles')).toEqual([{ n: 3 }]);
   });
 });
+
+describe('title holder safety', () => {
+  it('never crowns an unchecked or departed missing person', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    enroll(f);
+    const extra = [55, 66, 77, 88];
+    for (const id of extra) {
+      f.sqlite.prepare(`INSERT INTO achievement_enrollments(chat_id,user_id,enabled,start_day,generation)
+        VALUES (?,?,1,?,'g')`).run(chat, id, week1);
+    }
+    // Week before: four people wrote a lot; the last one wrote least. In week1 all four vanish.
+    f.seed(shiftDay(week1, -7), [[55, 9, 0], [66, 8, 0], [77, 7, 0], [88, 4, 0]]);
+    f.seed(week1, [[masha, 10, 1], [vasya, 3, 0], [petya, 2, 0]]);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (String(url).endsWith('/getChatMember')) return Response.json({ ok: true, result: { status: 'left' } });
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
+    expect(f.rows(`SELECT COUNT(*) AS n FROM achievement_titles WHERE title_id='missing'`)).toEqual([{ n: 0 }]);
+  });
+});
