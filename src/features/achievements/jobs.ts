@@ -6,6 +6,7 @@ import { announceBadges, liveWeeklyStep } from './announce';
 import { retryComebackReplies } from './comeback';
 import { evaluatePersonal, evaluateWeek } from './evaluate';
 import { listAwards } from './repository';
+import { titleStep } from './title-ceremony';
 
 export const ACHIEVEMENT_CRON = '*/5 * * * *';
 const HOUR = 3600;
@@ -93,6 +94,7 @@ export async function runAchievementJobs(env: Env, time: Date) {
     () => personalStep(env, today, now),
     () => retryComebackReplies(env, now),
     () => liveWeeklyStep(env, time),
+    () => titleStep(env, time),
     () => announceBadges(env, Math.max(now, Math.floor(Date.now() / 1000))),
   ];
   let failure: unknown;

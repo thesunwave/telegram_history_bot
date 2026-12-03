@@ -27,6 +27,7 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
     lines.push((monday < group.start_day ? 'Первая неделя · ' : 'Текущая неделя · ') + start + ' — ' + shiftDay(start, 6)
       + ' UTC. Карточка приходит после закрытия недели и проверки статистики.');
     lines.push(automaticParticipation);
+    lines.push('Переходящие титулы недели вручаются по понедельникам в 10:00 МСК. Свои — в /profile.');
   } else {
     lines.push('Недельные карточки выключены. Включить их может администратор группы.');
   }
@@ -41,6 +42,8 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
       group?.enabled ? 'off' : 'on', chat)]);
     if (group?.enabled) buttons.push([button(group.award_cards ? 'Выключить карточки наград' : 'Включить карточки наград',
       group.award_cards ? 'cards-off' : 'cards-on', chat)]);
+    if (group?.enabled) buttons.push([button(group.spicy_titles ? 'Выключить острые титулы' : 'Включить острые титулы',
+      group.spicy_titles ? 'spicy-off' : 'spicy-on', chat)]);
     if (group?.enabled && socialAvailable(env)) {
       const settings = await getConversationStatus(env.DB, chat, user);
       buttons.push([button(settings.groupSince === null ? 'Включить полку «Разговор»' : 'Выключить полку «Разговор»',

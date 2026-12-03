@@ -1,0 +1,33 @@
+# Weekly rotating titles
+
+Every Monday at 07:00 UTC (10:00 Moscow) the bot crowns the closed week (Monday to Sunday, UTC days,
+which equals 03:00–03:00 Moscow) and posts one ceremony message in the group.
+
+## Titles
+
+| Title | Metric | Minimum |
+|---|---|---|
+| Сапожник (spicy) | profanity words | 5 |
+| Особо опасный (spicy) | criminal-code hits | 1 |
+| Флудер | messages | 50 |
+| Подкастер-террорист | voice minutes | 5 |
+| Призрак | fewest messages, 1–3; tie goes to whoever vanished first | — |
+| Пропал без вести | 0 messages after 20+ the week before; departed members excluded | 20 |
+| Бессонница | distinct nights (22:00–05:00 UTC) with messages | 3 |
+| Полуночник | night messages | 15 |
+| Колумнист недели | average words per message (10+ messages, 300+ words) | — |
+
+- A title needs a single leader. A holder tied for the lead keeps it; otherwise a tie leaves it vacant.
+- Weeks with fewer than three active authors crown nobody.
+- Only members with an active album compete; pausing or deleting the album opts out (deleting erases their titles).
+- Streaks count consecutive weeks with the same holder and drive the harsher copy.
+
+## Data and delivery
+
+- `achievement_titles` stores one holder per title per week; `achievement_title_ceremonies` marks a crowned week
+  and its delivery state (`ready`, `sending`, `sent`, `muted`, `empty`, `rejected`, `unknown`).
+- A week is crowned only after the weekly report proved its statistics (`achievement_reports` row).
+- The ceremony obeys the group's award-card switch. Ambiguous sends are never replayed.
+- `achievement_groups.spicy_titles` (default on) hides the spicy titles everywhere. Admins toggle it from
+  the group's `/achievements` keyboard.
+- `/profile` shows current titles with streaks and the all-time number of title-weeks.

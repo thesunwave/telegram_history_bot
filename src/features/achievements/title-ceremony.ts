@@ -1,0 +1,252 @@
+import type { D1Database } from '@cloudflare/workers-types';
+import type { Env } from '../../core/env';
+import { mondayOf, shiftDay } from './calendar';
+import { roleOf } from './settings';
+import { pickHolders, plural, streakPhrase, TITLES, type Holder, type TitleRule, type WeekStat } from './titles';
+
+const HOUR = 3600;
+const SHORT_LEASE = 5 * 60;
+/** Monday 07:00 UTC, 10:00 in Moscow: the week is closed and the chat is awake. */
+const CEREMONY_HOUR = 7;
+/** Departed members cannot go missing. Check only a few leading candidates. */
+const MISSING_CHECKS = 3;
+
+export interface StoredTitle { title_id: string; user_id: number; value: number; streak: number }
+
+const toSeconds = (time: Date) => Math.floor(time.getTime() / 1000);
+
+export function ceremonyTime(week: string): number {
+  return Date.parse(shiftDay(week, 7) + 'T00:00:00Z') / 1000 + CEREMONY_HOUR * HOUR;
+}
+
+const WEEK_STATS_SQL = `SELECT e.user_id,
+    COALESCE(w.messages,0) AS messages, COALESCE(w.words,0) AS words, COALESCE(w.voice_seconds,0) AS voice_seconds,
+    COALESCE(w.profanity,0) AS profanity, COALESCE(w.criminal,0) AS criminal, w.last_ts,
+    COALESCE(n.nights,0) AS nights, COALESCE(n.night_messages,0) AS night_messages, COALESCE(p.previous,0) AS previous
+  FROM achievement_enrollments e
+  LEFT JOIN (SELECT user_id, SUM(message_count) AS messages, SUM(word_count) AS words,
+      SUM(voice_duration_seconds) AS voice_seconds, SUM(profanity_count) AS profanity,
+      SUM(criminal_count) AS criminal, MAX(last_message_ts) AS last_ts
+    FROM stats_daily_user WHERE chat_id=? AND day BETWEEN ? AND ? GROUP BY user_id) w USING(user_id)
+  LEFT JOIN (SELECT user_id, COUNT(DISTINCT day) AS nights, SUM(message_count) AS night_messages
+    FROM stats_daily_bucket_user WHERE chat_id=? AND day BETWEEN ? AND ? AND bucket='night' AND message_count>0
+    GROUP BY user_id) n USING(user_id)
+  LEFT JOIN (SELECT user_id, SUM(message_count) AS previous
+    FROM stats_daily_user WHERE chat_id=? AND day BETWEEN ? AND ? GROUP BY user_id) p USING(user_id)
+  WHERE e.chat_id=? AND e.enabled=1 AND e.user_id>0`;
+
+/** Only members who still take part in the album compete. A paused album opts out of titles too. */
+export async function readWeekStats(db: D1Database, chat: number, week: string): Promise<WeekStat[]> {
+  const { results } = await db.prepare(WEEK_STATS_SQL)
+    .bind(chat, week, shiftDay(week, 6), chat, week, shiftDay(week, 6), chat, shiftDay(week, -7), shiftDay(week, -1), chat)
+    .all<WeekStat>();
+  return results;
+}
+
+export async function listTitles(db: D1Database, chat: number, week: string): Promise<StoredTitle[]> {
+  const { results } = await db.prepare(`SELECT title_id,user_id,value,streak FROM achievement_titles
+    WHERE chat_id=? AND week=?`).bind(chat, week).all<StoredTitle>();
+  return results;
+}
+
+/** People who left the chat stay quiet for a reason. Drop them from «Пропал без вести». */
+async function dropDeparted(env: Env, chat: number, stats: WeekStat[]): Promise<WeekStat[]> {
+  const missing = TITLES.find(rule => rule.id === 'missing')!;
+  const candidates = stats.filter(stat => missing.score(stat) !== null)
+    .sort((a, b) => b.previous - a.previous).slice(0, MISSING_CHECKS);
+  const gone = new Set<number>();
+  for (const stat of candidates) {
+    const role = await roleOf(env, chat, stat.user_id);
+    if (role !== 'admin' && role !== 'member') gone.add(stat.user_id);
+  }
+  return stats.map(stat => (gone.has(stat.user_id) ? { ...stat, previous: 0 } : stat));
+}
+
+/**
+ * Crown a closed week once. The ceremony row is written in the same batch, so a repeated run
+ * keeps the first result. Its state is 'ready' when the chat receives announcements.
+ */
+export async function assignTitles(env: Env, chat: number, week: string, spicy: boolean, announce: boolean) {
+  const done = await env.DB.prepare('SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?')
+    .bind(chat, week).first();
+  if (done) return;
+  const before = await listTitles(env.DB, chat, shiftDay(week, -7));
+  const previous = new Map(before.map(row => [row.title_id, row.user_id]));
+  const stats = await dropDeparted(env, chat, await readWeekStats(env.DB, chat, week));
+  const holders = pickHolders(stats, previous, spicy);
+  const streak = (holder: Holder) => {
+    const last = before.find(row => row.title_id === holder.title_id && row.user_id === holder.user_id);
+    return last ? last.streak + 1 : 1;
+  };
+  const state = !holders.length ? 'empty' : announce ? 'ready' : 'muted';
+  await env.DB.batch([
+    ...holders.map(holder => env.DB.prepare(`INSERT OR IGNORE INTO achievement_titles
+      (chat_id,week,title_id,user_id,value,streak) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
+        SELECT 1 FROM achievement_title_ceremonies WHERE chat_id=? AND week=?)`)
+      .bind(chat, week, holder.title_id, holder.user_id, holder.value, streak(holder), chat, week)),
+    env.DB.prepare(`INSERT OR IGNORE INTO achievement_title_ceremonies(chat_id,week,state) VALUES (?,?,?)`)
+      .bind(chat, week, state),
+  ]);
+}
+
+interface Segment { text: string; user?: number }
+
+function fill(template: string, values: Record<string, Segment>): Segment[] {
+  return template.split(/(\{[nokv]\})/).filter(Boolean).map(part => values[part] ?? { text: part });
+}
+
+function ceremonyLine(rule: TitleRule, row: StoredTitle, previousHolder: number | undefined,
+  name: (id: number) => Segment): Segment[] {
+  const template = row.streak >= 3 ? rule.copy.veteran : row.streak === 2 ? rule.copy.keep
+    : previousHolder !== undefined && previousHolder !== row.user_id ? rule.copy.take : rule.copy.fresh;
+  return [{ text: rule.emoji + ' ' }, ...fill(template, {
+    '{n}': name(row.user_id),
+    '{o}': previousHolder === undefined ? { text: '' } : name(previousHolder),
+    '{v}': { text: plural(row.value, rule.unit) },
+    '{k}': { text: streakPhrase(row.streak) },
+  })];
+}
+
+const dateLabel = (day: string) => day.slice(8, 10) + '.' + day.slice(5, 7);
+
+/** Plain text plus text_link entities so every named person is a tap away. */
+export function ceremonyMessage(week: string, rows: StoredTitle[], before: StoredTitle[], names: Map<number, string>,
+  spicy: boolean) {
+  const name = (id: number): Segment => ({ text: names.get(id) || 'Участник', user: id });
+  const segments: Segment[] = [
+    { text: '🏆 Переходящие титулы · ' + dateLabel(week) + '–' + dateLabel(shiftDay(week, 6)) + '\n' },
+  ];
+  for (const rule of TITLES.filter(entry => spicy || !entry.spicy)) {
+    const row = rows.find(entry => entry.title_id === rule.id);
+    const previous = before.find(entry => entry.title_id === rule.id)?.user_id;
+    if (row) segments.push({ text: '\n' }, ...ceremonyLine(rule, row, previous, name));
+    else if (previous !== undefined) {
+      segments.push({ text: '\n' + rule.emoji + ' ' }, name(previous),
+        { text: ' сдаёт титул «' + rule.title + '». Желающих занять место не нашлось.' });
+    }
+  }
+  segments.push({ text: '\n\nТитулы переходят каждый понедельник. Свои — в /profile.' });
+  let text = '';
+  const entities: Array<{ type: 'text_link'; offset: number; length: number; url: string }> = [];
+  for (const segment of segments) {
+    if (segment.user !== undefined && segment.text) {
+      entities.push({ type: 'text_link', offset: text.length, length: segment.text.length, url: 'tg://user?id=' + segment.user });
+    }
+    text += segment.text;
+  }
+  return { text, entities };
+}
+
+async function displayNames(db: D1Database, chat: number, ids: number[]): Promise<Map<number, string>> {
+  if (!ids.length) return new Map();
+  const { results } = await db.prepare(`SELECT user_id,username FROM stats_chat_user_profile
+    WHERE chat_id=? AND user_id IN (${ids.map(() => '?').join(',')})`).bind(chat, ...ids)
+    .all<{ user_id: number; username: string }>();
+  return new Map(results.filter(row => row.username).map(row => [row.user_id, row.username.slice(0, 64)]));
+}
+
+type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
+
+async function sendText(env: Env, chat: number, text: string, entities: unknown[]): Promise<Sent> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text, entities }),
+    });
+    const data = await response.json() as {
+      ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
+    };
+    const id = data?.result?.message_id;
+    if (response.ok && data?.ok === true && typeof id === 'number') return { status: 'sent', messageId: id };
+    if (data?.ok === false && data.error_code === 429) {
+      return { status: 'retry', retryAfter: Math.max(1, Number(data.parameters?.retry_after) || 60) };
+    }
+    if (data?.ok === false && data.error_code && data.error_code < 500) return { status: 'rejected' };
+    return { status: 'unknown' };
+  } catch {
+    // A lost reply can follow a delivered message. Never replay it.
+    return { status: 'unknown' };
+  }
+}
+
+const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
+  AND g.enabled=1 AND g.award_cards=1 AND g.generation=?)`;
+
+/** Send a ready ceremony once. Returns when to look again, or null when there is nothing to retry. */
+export async function sendCeremony(env: Env, chat: number, week: string, generation: string, spicy: boolean,
+  now: number): Promise<number | null> {
+  const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
+    WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
+  if (!claim.meta.changes) return null;
+  const [rows, before] = await Promise.all([listTitles(env.DB, chat, week), listTitles(env.DB, chat, shiftDay(week, -7))]);
+  const visible = (row: StoredTitle) => spicy || !TITLES.find(rule => rule.id === row.title_id)?.spicy;
+  const ids = [...new Set([...rows, ...before].map(row => row.user_id))];
+  const { text, entities } = ceremonyMessage(week, rows.filter(visible), before.filter(visible),
+    await displayNames(env.DB, chat, ids), spicy);
+  const result = await sendText(env, chat, text, entities);
+  const state = result.status === 'retry' ? 'ready' : result.status;
+  await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state=?,telegram_message_id=?
+    WHERE chat_id=? AND week=? AND state='sending'`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week).run();
+  if (result.status !== 'sent') console.warn({ event: 'title_ceremony', status: result.status });
+  return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
+}
+
+/** Decide one group's week: wait for verified stats, crown holders, then hold the ceremony. */
+async function crownGroup(env: Env, group: { chat_id: number; generation: string; spicy_titles: number; award_cards: number },
+  week: string, now: number): Promise<number> {
+  const nextWeek = ceremonyTime(shiftDay(week, 7));
+  // The weekly report exists only once every day of the week is verified.
+  const verified = await env.DB.prepare('SELECT 1 FROM achievement_reports WHERE chat_id=? AND week=?')
+    .bind(group.chat_id, week).first();
+  if (!verified) return now + HOUR;
+  const spicy = Boolean(group.spicy_titles);
+  await assignTitles(env, group.chat_id, week, spicy, Boolean(group.award_cards));
+  const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
+  return retry ?? nextWeek;
+}
+
+/** Process one due group per run. Each group's lease keeps concurrent runs apart. */
+export async function titleStep(env: Env, time: Date) {
+  const now = toSeconds(time);
+  const week = shiftDay(mondayOf(time.toISOString().slice(0, 10)), -7);
+  if (now < ceremonyTime(week)) return;
+  const group = await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=? WHERE chat_id=(
+    SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_title_check<=? AND start_day<=?
+    ORDER BY next_title_check,chat_id LIMIT 1) RETURNING chat_id,generation,spicy_titles,award_cards`)
+    .bind(now + SHORT_LEASE, now, week)
+    .first<{ chat_id: number; generation: string; spicy_titles: number; award_cards: number }>();
+  if (!group) return;
+  let next = now + HOUR;
+  try {
+    next = await crownGroup(env, group, week, now);
+  } catch {
+    console.warn('Weekly titles deferred');
+  }
+  await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=?
+    WHERE chat_id=? AND generation=? AND next_title_check=?`)
+    .bind(next, group.chat_id, group.generation, now + SHORT_LEASE).run();
+}
+
+export interface HeldTitle { rule: TitleRule; streak: number; value: number }
+
+/** Titles a member holds after the latest ceremony, plus how many title-weeks they have collected. */
+export async function memberTitles(db: D1Database, chat: number, member: number, spicy: boolean) {
+  const [current, total] = await Promise.all([
+    db.prepare(`SELECT title_id,user_id,value,streak FROM achievement_titles WHERE chat_id=? AND user_id=?
+      AND week=(SELECT MAX(week) FROM achievement_title_ceremonies WHERE chat_id=?)`)
+      .bind(chat, member, chat).all<StoredTitle>(),
+    db.prepare('SELECT title_id FROM achievement_titles WHERE chat_id=? AND user_id=?')
+      .bind(chat, member).all<{ title_id: string }>(),
+  ]);
+  const allowed = (id: string) => TITLES.some(rule => rule.id === id && (spicy || !rule.spicy));
+  const held: HeldTitle[] = current.results.filter(row => allowed(row.title_id)).map(row => ({
+    rule: TITLES.find(rule => rule.id === row.title_id)!, streak: row.streak, value: row.value,
+  }));
+  return { held, weeks: total.results.filter(row => allowed(row.title_id)).length };
+}
+
+/** Admins can hide «Сапожник» and «Особо опасный» everywhere, including weeks already crowned. */
+export async function setSpicyTitles(db: D1Database, chat: number, enabled: boolean) {
+  await db.prepare('UPDATE achievement_groups SET spicy_titles=? WHERE chat_id=?').bind(Number(enabled), chat).run();
+}

@@ -4,10 +4,15 @@ import { PERSONAL_BADGES, type Badge } from './rules';
 import { roleOf, socialAvailable } from './settings';
 import { getConversationStatus } from './social';
 import { DUTCH_RUDDER, visibleConversationBadges } from './social-score';
+import { memberTitles, type HeldTitle } from './title-ceremony';
+import { plural, streakLabel } from './titles';
 
 export type ProfileState = 'active' | 'paused' | 'waiting' | 'disabled';
 export interface ProfileBadge { badge: Badge; award: Award; conversation: boolean }
-export interface MemberProfile { state: ProfileState; total: number; earned: ProfileBadge[] }
+export interface MemberProfile {
+  state: ProfileState; total: number; earned: ProfileBadge[];
+  titles?: { held: HeldTitle[]; weeks: number };
+}
 
 /** Only current members have a public profile. The owner can always see their own. */
 export async function profileAccess(env: Env, chat: number, member: number, viewer: number) {
@@ -25,6 +30,7 @@ export async function memberProfile(env: Env, chat: number, member: number, view
     getGroup(env.DB, chat), getEnrollment(env.DB, chat, member), listAwards(env.DB, chat, member),
     socialAvailable(env) ? getConversationStatus(env.DB, chat, member) : { groupSince: null, memberSince: null },
   ]);
+  const titles = group ? await memberTitles(env.DB, chat, member, Boolean(group.spicy_titles)) : undefined;
   const own = viewer === member;
   const conversation = visibleConversationBadges(Boolean(group?.enabled && social.groupSince !== null), awards)
     .filter(badge => own || badge.id !== DUTCH_RUDDER.id);
@@ -36,7 +42,7 @@ export async function memberProfile(env: Env, chat: number, member: number, view
   }).sort((a, b) => b.award.earned_day.localeCompare(a.award.earned_day)) : [];
   const state: ProfileState = !group?.enabled ? 'disabled' : !enrollment ? 'waiting'
     : enrollment.enabled ? 'active' : 'paused';
-  return { state, total: catalog.length, earned };
+  return { state, total: catalog.length, earned, titles };
 }
 
 const STATE_NOTE: Record<ProfileState, string> = {
@@ -50,11 +56,22 @@ const STATE_NOTE: Record<ProfileState, string> = {
 export function profileText(name: string, profile: MemberProfile): string {
   const lines = ['Профиль · ' + name, 'Бейджи: ' + profile.earned.length + ' из ' + profile.total];
   if (STATE_NOTE[profile.state]) lines.push(STATE_NOTE[profile.state]);
+  const titles = titleLines(profile.titles);
+  if (titles) lines.push(titles);
   if (!profile.earned.length && profile.state === 'active') lines.push('Пока ни одного бейджа. Всё впереди.');
   for (const { badge, award } of profile.earned) {
     lines.push('🏅 ' + badge.title + ' · ' + award.earned_day + '\n' + award.result);
   }
   return lines.join('\n\n');
+}
+
+/** Current weekly titles with streaks, then the all-time count. Empty when nothing was ever held. */
+function titleLines(titles: MemberProfile['titles']): string {
+  if (!titles?.weeks) return '';
+  const lines = titles.held.map(({ rule, streak, value }) =>
+    rule.emoji + ' ' + rule.title + ' · ' + streakLabel(streak) + ' · ' + plural(value, rule.unit));
+  if (!lines.length) lines.push('Сейчас без титула. Отобрали.');
+  return ['👑 Титулы недели', ...lines, 'Всего недель в титулах: ' + titles.weeks].join('\n');
 }
 
 /** Name a Telegram user from the update itself, without stored profile data. */
