@@ -289,8 +289,9 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     expect(await send(update)).toBe(200);
     expect(store.rows('SELECT enabled FROM achievement_groups WHERE chat_id=?', [group])).toEqual([{ enabled: 1 }]);
     expect(calls.filter(c => c.method === 'answerCallbackQuery')).toHaveLength(1);
-    expect(calls.filter(c => c.method === 'sendMessage')).toHaveLength(1);
-    expect(calls.find(c => c.method === 'sendMessage')?.payload.message_thread_id).toBe(312);
+    expect(calls.filter(c => c.method === 'sendMessage')).toHaveLength(0);
+    expect(calls.filter(c => c.method === 'editMessageText')).toHaveLength(1);
+    expect(calls.find(c => c.method === 'editMessageText')?.payload).toMatchObject({ chat_id: group, message_id: 3 });
     expect(historyPut).not.toHaveBeenCalled();
   });
 

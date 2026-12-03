@@ -91,6 +91,43 @@ describe('Telegram achievement collections', () => {
     expect(photos[0]?.get('caption')).toBe(DUTCH_RUDDER.title + '\n2026-11-23 UTC\n' + DUTCH_RUDDER_RESULT);
   });
 
+  it('refreshes the shared group collection in place and keeps its keyboard stable', async () => {
+    await setGroupEnabled(database.db, group, true);
+    const adminKeyboard = { inline_keyboard: [[{ text: 'Обновить', callback_data: 'ach:group:' + group }],
+      [{ text: 'Выключить достижения', callback_data: 'ach:off:' + group }]] };
+    const press = (data: string, keyboard?: object) => {
+      const update = forward(data, group);
+      return { callback_query: { ...update.callback_query,
+        message: { ...update.callback_query.message, ...(keyboard ? { reply_markup: keyboard } : {}) } } };
+    };
+    await handleAchievementUpdate(env, press('ach:group:' + group, adminKeyboard));
+    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'editMessageText']);
+    expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 45 });
+    expect(sent.at(-1)?.text).toContain('Коллекция чата');
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:off:' + group);
+
+    role = 'administrator';
+    await handleAchievementUpdate(env, press('ach:group:' + group));
+    expect(methods.at(-1)).toBe('editMessageText');
+    expect(JSON.stringify(sent.at(-1))).not.toContain('ach:off:' + group);
+
+    role = 'member';
+    await handleAchievementUpdate(env, press('ach:off:' + group, adminKeyboard));
+    expect(methods.at(-1)).toBe('sendMessage');
+    expect(sent.at(-1)?.text).toBe('Менять настройки может администратор группы.');
+
+    const photo = press('ach:group:' + group);
+    delete (photo.callback_query.message as { text?: string }).text;
+    await handleAchievementUpdate(env, photo);
+    expect(methods.at(-1)).toBe('sendMessage');
+
+    textConfirmed = false;
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(handleAchievementUpdate(env, press('ach:group:' + group))).rejects.toThrow();
+    expect(methods.slice(-2)).toEqual(['editMessageText', 'sendMessage']);
+    expect(warning).toHaveBeenCalledWith('Achievement message edit unavailable');
+  });
+
   it('checks admin privileges on every group switch and offers the scoped private link', async () => {
     await handleAchievementUpdate(env, forward('ach:on:' + group, group));
     expect(database.rows('SELECT * FROM achievement_groups')).toEqual([]);
