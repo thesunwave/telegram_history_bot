@@ -2,6 +2,7 @@ import type { Env } from '../../core/env';
 import { CardCanvas, color } from './cards-raster';
 import { GROUP_BADGES, type WeeklyReport } from './rules';
 import { badgeArt } from './badge-art-generated';
+import { awardLine, badgeFlavor } from './flavor';
 
 export type Delivery =
   | { status: 'sent'; messageId: number }
@@ -88,8 +89,8 @@ export async function weeklyCard(report: WeeklyReport) {
   const title = GROUP_BADGES.find(badge => badge.id === featured?.id)?.title;
   let fact: string;
   if (featured && title) {
-    await medal(canvas, featured.id, title, featured.result);
-    fact = 'Открыт бейдж «' + title + '». ' + featured.result;
+    await medal(canvas, featured.id, title, badgeFlavor(featured.id) ?? featured.result);
+    fact = 'Открыт бейдж «' + title + '». ' + awardLine(featured.id, featured.result).replace('\n', ' ');
   } else {
     peakGraph(canvas, report);
     fact = 'Пик переписки — ' + report.peak.day + ' в ' + String(report.peak.hour).padStart(2, '0')

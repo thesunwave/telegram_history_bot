@@ -1,5 +1,6 @@
 import { DAY, type Env } from '../../core/env';
 import { collectionCard, sendCard } from './cards';
+import { awardLine, badgeFlavor } from './flavor';
 import { unlockLiveWeekly } from './evaluate';
 import { CONVERSATION_BADGES } from './social-score';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
@@ -67,7 +68,8 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     let png: Awaited<ReturnType<typeof collectionCard>>;
     let context: { name: string; total: number | null } | null;
     try {
-      png = await collectionCard(badge.id, badge.title, '', group, award);
+      png = await collectionCard(badge.id, badge.title, '', group,
+        { result: badgeFlavor(badge.id) ?? award.result, earned_day: award.earned_day });
       context = await env.DB.prepare(`SELECT COALESCE(NULLIF(p.username,''),'Участник') AS name,
         CASE WHEN a.user_id=0 THEN (SELECT count(*) FROM achievement_awards
           WHERE chat_id=a.chat_id AND user_id=0) END AS total
@@ -85,7 +87,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     // The group can be disabled while the card renders. Its pause cannot see a claimed row.
     if (!context) continue;
     const caption = (group ? 'Чат открыл бейдж «' : context.name + ' получает бейдж «')
-      + badge.title + '»!\n' + award.result;
+      + badge.title + '»!\n' + awardLine(badge.id, award.result);
     const buttons = group ? [[{
       text: 'Коллекция чата · ' + context.total + ' из ' + GROUP_BADGES.length,
       callback_data: 'ach:group:' + award.chat_id,
