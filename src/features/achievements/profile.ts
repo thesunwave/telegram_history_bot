@@ -1,6 +1,7 @@
 import type { Env } from '../../core/env';
 import { getEnrollment, getGroup, listAwards, type Award } from './repository';
 import { PERSONAL_BADGES, type Badge } from './rules';
+import { awardLine } from './flavor';
 import { roleOf, socialAvailable } from './settings';
 import { getConversationStatus } from './social';
 import { DUTCH_RUDDER, visibleConversationBadges } from './social-score';
@@ -52,7 +53,7 @@ export function profileText(name: string, profile: MemberProfile): string {
   if (STATE_NOTE[profile.state]) lines.push(STATE_NOTE[profile.state]);
   if (!profile.earned.length && profile.state === 'active') lines.push('Пока ни одного бейджа. Всё впереди.');
   for (const { badge, award } of profile.earned) {
-    lines.push('🏅 ' + badge.title + ' · ' + award.earned_day + '\n' + award.result);
+    lines.push('🏅 ' + badge.title + ' · ' + award.earned_day + '\n' + awardLine(badge.id, award.result));
   }
   return lines.join('\n\n');
 }
