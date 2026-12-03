@@ -2,6 +2,7 @@ import type { Env } from '../../core/env';
 import { CardCanvas, color } from './cards-raster';
 import { GROUP_BADGES, type WeeklyReport } from './rules';
 import { badgeArt } from './badge-art-generated';
+import { awardLine, badgeFlavor } from './flavor';
 
 export type Delivery =
   | { status: 'sent'; messageId: number }
@@ -12,17 +13,21 @@ export interface InlineButton { text: string; callback_data?: string; url?: stri
 
 function drawLines(canvas: CardCanvas, text: string, x: number, y: number, scale: number, width: number) {
   const maxChars = Math.floor(width / (scale * 6));
-  let line = '';
-  for (const word of text.split(/\s+/)) {
-    if (line && line.length + word.length + 1 > maxChars) {
-      canvas.text(line, x, y, scale);
-      y += scale * 9;
-      line = '';
+  // Each explicit line break starts a new paragraph, e.g. evidence under a badge's human line.
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      if (line && line.length + word.length + 1 > maxChars) {
+        canvas.text(line, x, y, scale);
+        y += scale * 9;
+        line = '';
+      }
+      line += (line ? ' ' : '') + word;
     }
-    line += (line ? ' ' : '') + word;
+    canvas.text(line, x, y, scale);
+    y += scale * 9;
   }
-  canvas.text(line, x, y, scale);
-  return y + scale * 9;
+  return y;
 }
 
 function header(label: string): CardCanvas {
@@ -88,8 +93,8 @@ export async function weeklyCard(report: WeeklyReport) {
   const title = GROUP_BADGES.find(badge => badge.id === featured?.id)?.title;
   let fact: string;
   if (featured && title) {
-    await medal(canvas, featured.id, title, featured.result);
-    fact = 'Открыт бейдж «' + title + '». ' + featured.result;
+    await medal(canvas, featured.id, title, badgeFlavor(featured.id) ?? featured.result);
+    fact = 'Открыт бейдж «' + title + '». ' + awardLine(featured.id, featured.result).replace('\n', ' ');
   } else {
     peakGraph(canvas, report);
     fact = 'Пик переписки — ' + report.peak.day + ' в ' + String(report.peak.hour).padStart(2, '0')
