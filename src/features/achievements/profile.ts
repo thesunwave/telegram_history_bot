@@ -12,6 +12,7 @@ export type ProfileState = 'active' | 'paused' | 'waiting' | 'disabled';
 export interface ProfileBadge { badge: Badge; award: Award; conversation: boolean }
 export interface MemberProfile {
   state: ProfileState; total: number; earned: ProfileBadge[];
+  zone?: string;
   titles?: { held: HeldTitle[]; weeks: number };
 }
 
@@ -44,7 +45,7 @@ export async function memberProfile(env: Env, chat: number, member: number, view
   }).sort((a, b) => b.award.earned_day.localeCompare(a.award.earned_day)) : [];
   const state: ProfileState = !group?.enabled ? 'disabled' : !enrollment ? 'waiting'
     : enrollment.enabled ? 'active' : 'paused';
-  return { state, total: catalog.length, earned, titles };
+  return { state, total: catalog.length, earned, titles, zone: group?.time_zone };
 }
 
 const STATE_NOTE: Record<ProfileState, string> = {

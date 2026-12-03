@@ -4,7 +4,7 @@ import { revokeConversationGroup, revokeConversationMember } from './social';
 import { eligibleDay, mondayOf, shiftDay } from './calendar';
 import { COMEBACK, type BadgeProgress } from './rules';
 
-export interface GroupState { enabled: number; start_day: string; generation: string }
+export interface GroupState { enabled: number; start_day: string; generation: string; time_zone?: string }
 export interface Enrollment extends GroupState {
   last_day: string | null;
   progress_json: string;
@@ -22,7 +22,7 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles FROM achievement_groups WHERE chat_id=?')
+  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone FROM achievement_groups WHERE chat_id=?')
     .bind(chatId).first<GroupState & { award_cards: number; spicy_titles: number }>();
 }
 
@@ -116,6 +116,11 @@ export async function setEnrolled(db: D1Database, chatId: number, userId: number
     ]);
   }
   return getEnrollment(db, chatId, userId);
+}
+
+/** Store the group's zone. Only zones from TIME_ZONES are accepted by the caller. */
+export async function setGroupTimeZone(db: D1Database, chat: number, zone: string) {
+  await db.prepare('UPDATE achievement_groups SET time_zone=? WHERE chat_id=?').bind(zone, chat).run();
 }
 
 /** Apply the chat-wide switch and discard pending cards when it is turned off. */

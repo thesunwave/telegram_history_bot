@@ -4,7 +4,10 @@ import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
 import { awardLine } from './flavor';
 import { setSpicyTitles } from './title-ceremony';
-import { eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled } from './repository';
+import {
+  eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled,
+  setGroupTimeZone,
+} from './repository';
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
 import { progressCopy, telegramProgress } from './progress-copy';
@@ -12,6 +15,7 @@ import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, role
 import { CONVERSATION_BADGES, getConversationStatus, setConversationConsent, setConversationGroup } from './social';
 import { DUTCH_RUDDER } from './social-score';
 import { displayName, memberProfile, profileAccess, profileText } from './profile';
+import { groupZone, TIME_ZONES, zoneByKey, zonedBadge, zoneLabel } from './time-zone';
 
 interface Actor { id?: number; is_bot?: boolean; first_name?: string; last_name?: string; username?: string }
 interface Message {
@@ -23,8 +27,9 @@ interface Message {
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
-const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off', 'profile']);
-const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off']);
+const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off',
+  'profile', 'zones', 'zone']);
+const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off', 'zones']);
 /** A rendered collection that may replace the shared group message it was opened from. */
 type GroupView = View & { collection?: boolean };
 
@@ -113,6 +118,21 @@ async function groupAction(
       return { text: 'Для достижений владелец бота должен включить сбор статистики.' };
     }
     await setGroupEnabled(env.DB, group, action === 'on');
+  } else if (action === 'zones') {
+    const current = groupZone((await getGroup(env.DB, group))?.time_zone);
+    const choices = TIME_ZONES.map(zone => button((zone.id === current.id ? '✓ ' : '') + zone.label + ' · '
+      + zoneLabel(zone.id), 'zone', group, zone.key));
+    const rows = [];
+    for (let i = 0; i < choices.length; i += 2) rows.push(choices.slice(i, i + 2));
+    rows.push([button('← Коллекция чата', 'group', group, 'admin')]);
+    return { text: 'Часовой пояс группы · сейчас ' + current.label + ' (' + zoneLabel(current.id) + ').\n\n'
+      + 'По нему показываются часы, смены и граница суток в достижениях. Статистика копится по часам UTC, '
+      + 'поэтому сутки начинаются в час, когда в UTC полночь: для Москвы в 03:00.', buttons: rows, collection: true };
+  } else if (action === 'zone') {
+    const zone = zoneByKey(request.extra);
+    if (!zone) return { text: 'Эта кнопка устарела. Откройте /achievements.' };
+    if (!(await getGroup(env.DB, group))?.enabled) return { text: 'Сначала включите достижения.' };
+    await setGroupTimeZone(env.DB, group, zone.id);
   } else if (action === 'cards-on' || action === 'cards-off') {
     await setAwardCards(env.DB, group, action === 'cards-on');
   } else if (action === 'spicy-on' || action === 'spicy-off') {
@@ -156,7 +176,7 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
     console.warn('Achievement card rendering failed');
     return { text: 'Не удалось подготовить фотографию. Альбом сохранён.' };
   }
-  const delivery = await sendCard(env, owner, png, [badge.title, award.earned_day + ' UTC', awardLine(badge.id, award.result)].join('\n'));
+  const delivery = await sendCard(env, owner, png, [badge.title, award.earned_day, awardLine(badge.id, award.result)].join('\n'));
   return delivery.status === 'sent' ? null : { text: 'Доставку фотографии подтвердить не удалось. Альбом сохранён.' };
 }
 
@@ -185,8 +205,9 @@ async function inspect(env: Env, group: number, owner: number, id?: string): Pro
   const award = awards.find(a => a.badge_id === id);
   const choices = groupCard ? GROUP_BADGES : [...PERSONAL_BADGES, ...CONVERSATION_BADGES,
     ...(award?.badge_id === DUTCH_RUDDER.id ? [DUTCH_RUDDER] : [])];
-  const badge = choices.find(b => b.id === id);
-  if (!badge) return { text: 'Откройте коллекцию, чтобы выбрать бейдж.' };
+  const found = choices.find(b => b.id === id);
+  if (!found) return { text: 'Откройте коллекцию, чтобы выбрать бейдж.' };
+  const badge = zonedBadge(found, settings?.time_zone);
   let progress: AchievementProgress | undefined;
   if (!award) {
     if (groupCard) progress = (await groupProgress(env, group, settings))[badge.id];
@@ -199,7 +220,7 @@ async function inspect(env: Env, group: number, owner: number, id?: string): Pro
       }
     } else progress = (await personalProgress(env, group, owner, settings, enrollment))[badge.id];
   }
-  const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + ' UTC\n' + awardLine(badge.id, award.result)
+  const caption = [badge.title, badge.description, award ? 'Открыто · ' + award.earned_day + '\n' + awardLine(badge.id, award.result)
     : 'Пока закрыто', ...telegramProgress(progress)].join('\n');
   if (groupCard) return { text: caption };
   const counter = progress?.conditions.length === 1 ? progressCopy(progress).rows[0].counter : undefined;

@@ -106,7 +106,10 @@ describe('dashboard achievements access', () => {
     const text = await response.text();
     const data = JSON.parse(text);
     expect(data.group.enabled).toBe(true);
+    expect(data.group.dayNote).toBe('Сутки начинаются в 03:00 МСК.');
     expect(data.group.badges).toHaveLength(6);
+    expect(data.personal.badges.find((b: AdminAchievementBadge) => b.id === 'night-shift')?.description)
+      .toBe('Написать в 01:00–07:59 МСК в три даты за 28 дней.');
     expect(data.group.badges.filter((b: AdminAchievementBadge) => b.earnedDay)).toMatchObject([
       { id: 'podcast', earnedDay: day, result: '61 мин 1 с, записей: 7' },
     ]);

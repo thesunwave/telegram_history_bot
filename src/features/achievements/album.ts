@@ -7,15 +7,19 @@ import { progressCopy, telegramProgress } from './progress-copy';
 import { awardLine } from './flavor';
 import { button, botUsername, groupTitle, socialAvailable, type Buttons, type View } from './settings';
 import { getConversationStatus } from './social';
+import { dayNote, groupZone, localStamp, zonedBadge, zoneLabel } from './time-zone';
 import { visibleConversationBadges } from './social-score';
 
-const automaticParticipation = 'Личные бейджи считаются автоматически. Для дневных бейджей учёт начинается '
-  + 'с первого полного дня по UTC после сообщения в группе.';
+function automaticParticipation(zone?: string) {
+  return 'Личные бейджи считаются автоматически. Для дневных бейджей учёт начинается '
+    + 'с первых полных суток после сообщения в группе. ' + dayNote(zone);
+}
 
 export async function groupCollection(env: Env, chat: number, user: number, admin: boolean): Promise<View> {
   const [group, earned] = await Promise.all([getGroup(env.DB, chat), listAwards(env.DB, chat)]);
   const now = new Date();
   const progress = await groupProgress(env, chat, group, now);
+  const zone = group?.time_zone;
   const lines = ['Коллекция чата · ' + earned.length + ' из ' + GROUP_BADGES.length];
   const rows: string[] = [];
   for (const badge of GROUP_BADGES) {
@@ -23,7 +27,7 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
     if (win) {
       // Live awards land mid-week, so derive the week from the award day instead of assuming Sunday.
       const monday = mondayOf(win.earned_day);
-      rows.push('🏅 ' + badge.title + ' · ' + monday + ' — ' + shiftDay(monday, 6) + ' UTC');
+      rows.push('🏅 ' + badge.title + ' · ' + monday + ' — ' + shiftDay(monday, 6));
       continue;
     }
     const state = progress[badge.id];
@@ -38,8 +42,8 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
     const note = status?.status === 'confirmed' && status.day ? ' · подтверждено по ' + status.day
       : status?.status === 'provisional' ? ' · предварительно' : '';
     lines.push((monday < group.start_day ? 'Первая неделя · ' : 'Неделя · ') + start + ' — ' + shiftDay(start, 6)
-      + ' UTC' + note + '. Нажмите на бейдж, чтобы увидеть условие.');
-    lines.push('Личные бейджи считаются сами — откройте «Мои бейджи».');
+      + note + '. Нажмите на бейдж, чтобы увидеть условие.');
+    lines.push(automaticParticipation(zone));
     if (group.award_cards) lines.push('Переходящие титулы недели вручаются по понедельникам в 10:00 МСК. Свои — в /profile.');
   } else {
     lines.push('Достижения выключены. Включить их может администратор группы.');
@@ -55,6 +59,8 @@ export async function groupCollection(env: Env, chat: number, user: number, admi
       group?.enabled ? 'off' : 'on', chat)]);
     if (group?.enabled) buttons.push([button(group.award_cards ? 'Выключить карточки наград' : 'Включить карточки наград',
       group.award_cards ? 'cards-off' : 'cards-on', chat)]);
+    if (group?.enabled) buttons.push([button('Часовой пояс · ' + groupZone(zone).label + ' (' + zoneLabel(zone) + ')',
+      'zones', chat)]);
     if (group?.enabled) buttons.push([button(group.spicy_titles ? 'Выключить острые титулы' : 'Включить острые титулы',
       group.spicy_titles ? 'spicy-off' : 'spicy-on', chat)]);
     if (group?.enabled && socialAvailable(env)) {
@@ -78,7 +84,8 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
   // Retain earned social badges when the group later turns off reply observation.
   const active = group?.enabled && enrollment?.enabled;
   const extra = visibleConversationBadges(Boolean(group?.enabled && social.groupSince !== null), awards);
-  const badges = [...PERSONAL_BADGES, ...extra];
+  const zone = group?.time_zone;
+  const badges = [...PERSONAL_BADGES, ...extra].map(badge => zonedBadge(badge, zone));
   const [progress, replies] = await Promise.all([
     personalProgress(env, chat, owner, group, enrollment),
     active && social.groupSince !== null && social.memberSince !== null ? conversationProgress(env, chat, owner) : {},
@@ -87,11 +94,12 @@ export async function personalAlbum(env: Env, chat: number, owner: number, page 
   page = Math.min(page, Math.floor((badges.length - 1) / size));
   const lines = ['Мой альбом · ' + title, 'Открыто ' + awards.length + ' из ' + badges.length];
   const buttons: Buttons = [];
-  if (!enrollment || (group?.enabled && enrollment.group_pause)) lines.push(automaticParticipation);
+  if (!enrollment || (group?.enabled && enrollment.group_pause)) lines.push(automaticParticipation(zone));
   else if (!active) lines.push('Сбор на паузе. Открытые бейджи сохранены.');
-  else lines.push('Учёт с ' + enrollment.start_day + ' UTC. Дневные бейджи выдаются после проверки статистики.');
+  else lines.push('Учёт с ' + enrollment.start_day + '. Дневные бейджи выдаются после проверки статистики. '
+    + dayNote(zone));
   if (active && social.memberSince !== null) lines.push('Ответы учитываются с '
-    + new Date(social.memberSince * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC.');
+    + localStamp(social.memberSince, zone) + ' ' + zoneLabel(zone) + '.');
   const progressById: CollectionProgress = { ...progress, ...replies };
   for (const badge of badges.slice(page * size, (page + 1) * size)) {
     const win = awards.find(entry => entry.badge_id === badge.id);
