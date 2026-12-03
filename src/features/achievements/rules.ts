@@ -35,12 +35,12 @@ export const GROUP_BADGES = [
   badge('choir', 'Хор', 'Четыре разных участника прислали голосовые за неделю.'),
 ];
 export const DAILY_PERSONAL_BADGES = [
-  badge('tomorrow', 'До завтра', 'Написать в два дня подряд по UTC.'),
+  badge('tomorrow', 'До завтра', 'Написать в два дня подряд. Сутки начинаются в {dayStart} {zone}.'),
   badge('regular', 'Завсегдатай', 'Писать хотя бы раз в каждую из четырёх полных недель подряд.'),
   badge('calendar', 'Весь календарь', 'Застать все семь дней недели за 42 дня.'),
   badge('columnist', 'Колумнист', 'Написать по 100 слов в три разных дня за 28 дней.'),
-  badge('night-shift', 'Ночная смена', 'Написать в 22:00–04:59 UTC в три даты за 28 дней.'),
-  badge('three-shifts', 'Три смены', 'Три разных дня и три разных периода UTC за 28 дней: 05–11, 12–16, 17–21 и 22–04.'),
+  badge('night-shift', 'Ночная смена', 'Написать в {night} {zone} в три даты за 28 дней.'),
+  badge('three-shifts', 'Три смены', 'Три разных дня и три разных периода за 28 дней: {morning}, {noon}, {evening} и {nightSlot} {zone}.'),
   badge('radio-diary', 'Радиодневник', 'Прислать голосовые в три разных дня за 28 дней.'),
   badge('film', 'Кинохроника', 'Отправить кружочки в три разных дня за семь дней.'),
   badge('dual-air', 'Двойной эфир', 'Отправить и голосовое, и кружочек в каждый из двух дней за 28 дней.'),
@@ -65,6 +65,8 @@ export interface Hour { day: string; hour: number; count: number }
 export interface WeeklyReport {
   start: string; end: string; messages: number; authors: number; peak: Hour;
   hours: number[]; badges: BadgeProgress[];
+  /** Group zone at evaluation. Reports saved before it existed are rendered in UTC. */
+  zone?: string;
 }
 
 // Each date contributes at most one distinct bucket. Four possible buckets keep
@@ -116,7 +118,7 @@ export function personalRules(rows: PersonalDay[], bucketRows: Bucket[], forward
     score('regular', weeks, 4, 'Недель подряд: ' + weeks),
     score('calendar', dates, 7, 'Разных дней недели: ' + dates),
     score('columnist', words, 3, 'Дней со 100 словами: ' + words),
-    score('night-shift', nights, 3, 'Ночных дат UTC: ' + nights),
+    score('night-shift', nights, 3, 'Ночных дат: ' + nights),
     score('three-shifts', shifts, 3, 'Разных смен: ' + shifts),
     score('radio-diary', radio, 3, 'Дней с голосовыми: ' + radio),
     score('film', film, 3, 'Дней с кружочками: ' + film),
@@ -128,7 +130,8 @@ export function personalRules(rows: PersonalDay[], bucketRows: Bucket[], forward
 
 /** Computes group results for exactly one verified week and an optional verified baseline. */
 export function weeklyRules(start: string, rows: GroupDay[], hours: Hour[], authors: number,
-  voiceAuthors: number, previousPeak: number | null): WeeklyReport {
+  voiceAuthors: number, previousPeak: number | null, zone?: { id: string; clock: (day: string, hour: number) => string },
+): WeeklyReport {
   const total = rows.reduce((sum, row) => sum + row.messages, 0);
   const peak = [...hours].sort((a, b) => b.count - a.count || a.day.localeCompare(b.day) || a.hour - b.hour)[0]
     ?? { day: start, hour: 0, count: 0 };
@@ -139,11 +142,13 @@ export function weeklyRules(start: string, rows: GroupDay[], hours: Hour[], auth
   const seconds = rows.reduce((sum, r) => sum + r.voice_seconds, 0);
   const voices = rows.reduce((sum, r) => sum + r.voices, 0);
   const full = rows.filter(r => r.authors >= 3).length;
+  // Rules import nothing so the calibration script runs them directly. Callers supply the zone.
+  const clock = zone?.clock ?? ((day: string, hour: number) => day + ' ' + String(hour).padStart(2, '0') + ':00 UTC');
   return {
-    start, end: shiftDay(start, 6), messages: total, authors, peak, hours: chart,
+    start, end: shiftDay(start, 6), messages: total, authors, peak, hours: chart, ...(zone ? { zone: zone.id } : {}),
     badges: [
       score('rush-hour', previousPeak === null ? 0 : peak.count, Math.max(30, (previousPeak ?? 0) + 1),
-        peak.day + ' ' + String(peak.hour).padStart(2, '0') + ':00 UTC · ' + peak.count + ' сообщений, прежний рекорд: ' + (previousPeak ?? '—')),
+        clock(peak.day, peak.hour) + ' · ' + peak.count + ' сообщений, прежний рекорд: ' + (previousPeak ?? '—')),
       score('relay-cup', leaders, 3, 'Разных лидеров: ' + leaders),
       score('round-table', tables, 3, 'Дней за круглым столом: ' + tables),
       score('podcast', seconds, 3600, Math.floor(seconds / 60) + ' мин ' + (seconds % 60) + ' с, записей: ' + voices),

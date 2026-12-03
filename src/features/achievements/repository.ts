@@ -4,7 +4,7 @@ import { revokeConversationGroup, revokeConversationMember } from './social';
 import { eligibleDay, mondayOf, shiftDay } from './calendar';
 import { COMEBACK, type BadgeProgress } from './rules';
 
-export interface GroupState { enabled: number; start_day: string; generation: string }
+export interface GroupState { enabled: number; start_day: string; generation: string; time_zone?: string }
 export interface Enrollment extends GroupState {
   last_day: string | null;
   progress_json: string;
@@ -22,8 +22,8 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation,award_cards FROM achievement_groups WHERE chat_id=?')
-    .bind(chatId).first<GroupState & { award_cards: number }>();
+  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone FROM achievement_groups WHERE chat_id=?')
+    .bind(chatId).first<GroupState & { award_cards: number; spicy_titles: number }>();
 }
 
 /** Clear pending work and consent atomically with the group pause that owns this generation. */
@@ -118,6 +118,11 @@ export async function setEnrolled(db: D1Database, chatId: number, userId: number
   return getEnrollment(db, chatId, userId);
 }
 
+/** Store the group's zone. Only zones from TIME_ZONES are accepted by the caller. */
+export async function setGroupTimeZone(db: D1Database, chat: number, zone: string) {
+  await db.prepare('UPDATE achievement_groups SET time_zone=? WHERE chat_id=?').bind(zone, chat).run();
+}
+
 /** Apply the chat-wide switch and discard pending cards when it is turned off. */
 export async function setAwardCards(db: D1Database, chat: number, enabled: boolean) {
   const statements = [db.prepare(`UPDATE achievement_groups SET award_cards=?, cards_revision=cards_revision+1
@@ -135,6 +140,9 @@ export async function eraseAlbum(db: D1Database, chatId: number, userId: number,
   const params = [chatId, userId, generation ?? null, generation ?? null];
   const results = await db.batch([
     ...revokeConversationMember(db, chatId, userId, generation),
+    db.prepare(`DELETE FROM achievement_titles WHERE chat_id=? AND user_id=? AND
+      EXISTS (SELECT 1 FROM achievement_enrollments WHERE ${condition})`)
+      .bind(chatId, userId, ...params),
     db.prepare(`DELETE FROM achievement_awards WHERE chat_id=? AND user_id=? AND
       EXISTS (SELECT 1 FROM achievement_enrollments WHERE ${condition})`)
       .bind(chatId, userId, ...params),

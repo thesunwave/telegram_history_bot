@@ -56,7 +56,7 @@ describe('live group badge announcements', () => {
     await announceBadges(f.env, now + 600);
     expect(send).toHaveBeenCalledTimes(4);
     const captions = send.mock.calls.map(([, init]) => ((init as RequestInit).body as FormData).get('caption'));
-    expect(captions).toContain('Чат открыл бейдж «Хор»!\nРазных голосов: 4');
+    expect(captions).toContain('Чат открыл бейдж «Хор»!\nЧетыре голоса за неделю. Почти хор.\nРазных голосов: 4');
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_awards WHERE announce_at IS NOT NULL')).toEqual([{ n: 0 }]);
 
     vi.setSystemTime(new Date('2026-01-12T00:05:00Z'));
@@ -79,6 +79,7 @@ describe('live group badge announcements', () => {
     expect(form.get('chat_id')).toBe(String(chat));
     expect(form.get('caption')).toContain('первооткрыватель');
     expect(form.get('caption')).toContain('«До завтра»');
+    expect(form.get('caption')).toContain('Два дня подряд в чате. Привычка формируется.');
     expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at IS NOT NULL'))
       .toEqual([{ user_id: person + 1, digest_at: nextDigestAt(now) }]);
     insert.run(chat, person + 2, 'tomorrow');

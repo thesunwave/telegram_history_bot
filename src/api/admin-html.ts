@@ -2245,7 +2245,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           start.dateTime = startDay;
           date.append(start, el('span', '', ' — '));
         }
-        const end = el('time', '', badge.earnedDay + ' UTC');
+        const end = el('time', '', badge.earnedDay);
         end.dateTime = badge.earnedDay;
         date.append(end);
         body.append(date);
@@ -2301,7 +2301,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function renderAchievements({ group, personal }, chatId = state.chatId) {
       const groupHint = group.enabled
-        ? group.weekStart ? fmt(${js('Неделя с {date} по UTC')}, { date: group.weekStart }) : ''
+        ? [group.weekStart ? fmt(${js('Неделя с {date}')}, { date: group.weekStart }) + '.' : '', group.dayNote].filter(Boolean).join(' ')
         : ${js('Недельные карточки выключены. Администратор группы может включить их в Telegram командой /achievements.')};
       const groupShelf = achievementShelf(${js('Коллекция чата')}, group.badges, groupHint, { groupAward: true });
       if (!group.enabled && ${Boolean(options.canAccessInstallations)}) {
@@ -2320,6 +2320,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (!preview && !personal.albumUrl) {
         hint = [hint, ${js('Чтобы управлять альбомом, откройте /badges в личной переписке с ботом и выберите эту группу.')}]
           .filter(Boolean).join(' ');
+      }
+      // Earned dates are group days; say where they start unless the group shelf already did.
+      if (!group.enabled && group.dayNote && personal.badges.some(badge => badge.earnedDay)) {
+        hint = [hint, group.dayNote].filter(Boolean).join(' ');
       }
       const personalShelf = achievementShelf(${js('Мой альбом')}, regular, hint, {
         counted: preview ? [] : personal.badges, albumUrl: group.enabled || !preview ? personal.albumUrl : null,

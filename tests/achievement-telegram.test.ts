@@ -5,6 +5,7 @@ import { createRealD1 } from './helpers/real-d1';
 import { handleAchievementUpdate } from '../src/features/achievements/telegram';
 import { setEnrolled, setGroupEnabled } from '../src/features/achievements/repository';
 import { weeklyRules } from '../src/features/achievements/rules';
+import { weeklyZone } from '../src/features/achievements/time-zone';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 import { DUTCH_RUDDER, DUTCH_RUDDER_RESULT } from '../src/features/achievements/social-score';
 import { setConversationGroup } from '../src/features/achievements/social';
@@ -88,7 +89,7 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, forward(lastPage, owner));
     expect(sent.at(-1)?.text).toEqual(expect.stringContaining(DUTCH_RUDDER_RESULT));
     await handleAchievementUpdate(env, forward('ach:share:' + group + ':' + DUTCH_RUDDER.id, owner));
-    expect(photos[0]?.get('caption')).toBe(DUTCH_RUDDER.title + '\n2026-11-23 UTC\n' + DUTCH_RUDDER_RESULT);
+    expect(photos[0]?.get('caption')).toBe(DUTCH_RUDDER.title + '\n2026-11-23\n' + DUTCH_RUDDER_RESULT);
   });
 
   it('refreshes the shared group collection in place and keeps its keyboard stable', async () => {
@@ -161,11 +162,11 @@ describe('Telegram achievement collections', () => {
         .run(group, day, owner);
 
       await handleAchievementUpdate(env, command('/achievements', group));
-      expect(sent.at(-1)?.text).toEqual(expect.stringContaining('42:00 / 60:00 · До цели — 18 мин'));
+      expect(sent.at(-1)?.text).toEqual(expect.stringContaining('◇ Подкастерская · 42:00 / 60:00\n'));
       expect(JSON.stringify(sent.at(-1))).toContain('Обновить');
       database.sqlite.prepare('UPDATE stats_daily_user SET voice_duration_seconds=3600').run();
       await handleAchievementUpdate(env, forward('ach:group:' + group, group));
-      expect(sent.at(-1)?.text).toEqual(expect.stringContaining('Условия выполнены · ждём подтверждения'));
+      expect(sent.at(-1)?.text).toEqual(expect.stringContaining('◇ Подкастерская · 60:00 / 60:00 · ждём подтверждения'));
       await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':podcast', group));
       expect(sent.at(-1)?.text).toEqual(expect.stringContaining('60:00 / 60:00'));
 
@@ -243,7 +244,7 @@ describe('Telegram achievement collections', () => {
         callback_query_id: 'q', text: 'Открываю карточку…',
       });
       expect(photos).toHaveLength(1);
-      expect(sent).toMatchObject([{ chat_id: owner, text: expect.stringContaining('До завтра\nНаписать в два дня подряд по UTC.\nПока закрыто') }]);
+      expect(sent).toMatchObject([{ chat_id: owner, text: expect.stringContaining('До завтра\nНаписать в два дня подряд. Сутки начинаются в 03:00 МСК.\nПока закрыто') }]);
       expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback' }]]);
     });
 
@@ -276,7 +277,7 @@ describe('Telegram achievement collections', () => {
       VALUES(?,?,'tomorrow','2026-11-23','Два дня подряд')`).run(group, owner);
     await handleAchievementUpdate(env, forward('ach:preview:' + group + ':tomorrow', owner));
     expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendMessage']);
-    expect(sent).toMatchObject([{ chat_id: owner, text: 'До завтра\nНаписать в два дня подряд по UTC.\nОткрыто · 2026-11-23 UTC · Два дня подряд' }]);
+    expect(sent).toMatchObject([{ chat_id: owner, text: 'До завтра\nНаписать в два дня подряд. Сутки начинаются в 03:00 МСК.\nОткрыто · 2026-11-23\nДва дня подряд в чате. Привычка формируется.\nДва дня подряд' }]);
     expect(sent[0]).not.toHaveProperty('message_thread_id');
     expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback' }]]);
     expect(warning.mock.calls).toEqual([['Achievement card rendering failed']]);
@@ -325,7 +326,16 @@ describe('Telegram achievement collections', () => {
     database.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
       VALUES(?,0,'rush-hour','2026-11-22','35 сообщений')`).run(group);
     await handleAchievementUpdate(env, command('/badges', group));
-    expect(sent.at(-1)?.text).toContain('Час пик · 2026-11-16 — 2026-11-22 UTC\n35 сообщений');
+    expect(sent.at(-1)?.text).toContain('🏅 Час пик · 2026-11-16 — 2026-11-22\n◇ Переходящий кубок');
+  });
+
+  it('dates a mid-week live award by the week it was earned in', async () => {
+    await setGroupEnabled(database.db, group, true);
+    database.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result,live_at)
+      VALUES(?,0,'round-table','2026-12-02','Дней за круглым столом: 3',1)`).run(group);
+    await handleAchievementUpdate(env, command('/badges', group));
+    expect(sent.at(-1)?.text).toContain('🏅 Круглый стол · 2026-11-30 — 2026-12-06');
+    expect(sent.at(-1)?.text).not.toContain('2026-11-26');
   });
 
   it('shows admins an actionable hint when a pre-existing webhook discards callbacks', async () => {
@@ -343,7 +353,7 @@ describe('Telegram achievement collections', () => {
     await setGroupEnabled(database.db, group, true);
     await handleAchievementUpdate(env, command('/start ach_223', owner));
     expect(sent.at(-1)?.text).toContain('Открыто 0 из 11');
-    expect(sent.at(-1)?.text).toContain('с первого полного дня по UTC после сообщения в группе');
+    expect(sent.at(-1)?.text).toContain('с первых полных суток после сообщения в группе. Сутки начинаются в 03:00 МСК.');
     await handleAchievementUpdate(env, forward('ach:preview:' + group + ':tomorrow', owner));
     expect(photos.at(-1)?.get('caption')).toContain('Пока закрыто');
     expect(database.rows('SELECT * FROM achievement_enrollments')).toEqual([]);
@@ -390,7 +400,7 @@ describe('Telegram achievement collections', () => {
     database.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
       VALUES(?,?,'tomorrow','2026-11-23','Два дня подряд')`).run(group, owner);
     await handleAchievementUpdate(env, forward('ach:share:' + group + ':tomorrow', owner));
-    expect(photos[1].get('caption')).toBe('До завтра\n2026-11-23 UTC\nДва дня подряд');
+    expect(photos[1].get('caption')).toBe('До завтра\n2026-11-23\nДва дня подряд в чате. Привычка формируется.\nДва дня подряд');
     expect(photos[1].get('reply_markup')).toBeNull();
     expect(photos[1].get('photo')).toBeInstanceOf(Blob);
   });
@@ -405,6 +415,37 @@ describe('Telegram achievement collections', () => {
     expect(inflateSync(bytes.subarray(idat + 4, idat + 4 + bytes.readUInt32BE(idat - 4))).length).toBe(705 * 400);
     expect(caption).toContain('2026-11-04 в 22:00 UTC');
     expect(png.length).toBeLessThan(100_000);
+  });
+
+  it('shows the weekly peak in the group zone, including a date that rolls over locally', async () => {
+    const report = weeklyRules('2026-11-02', [], [{ day:'2026-11-04', hour:22, count:73 }], 5, 0, null,
+      weeklyZone('Europe/Moscow'));
+    expect(report.zone).toBe('Europe/Moscow');
+    expect(report.badges.find(b => b.id === 'rush-hour')?.result).toContain('2026-11-05 01:00 МСК · 73');
+    report.badges = [];
+    const { caption } = await weeklyCard(report);
+    expect(caption).toContain('2026-11-05 в 01:00 МСК');
+    expect(caption).not.toContain('UTC');
+  });
+
+  it('lets an administrator pick the group zone and rewrites hours in badge rules', async () => {
+    await setGroupEnabled(database.db, group, true);
+    role = 'administrator';
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:zones:' + group);
+    await handleAchievementUpdate(env, forward('ach:zones:' + group, group));
+    expect(sent.at(-1)?.text).toContain('сейчас Москва (МСК)');
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:zone:' + group + ':ekb');
+    await handleAchievementUpdate(env, forward('ach:zone:' + group + ':ekb', group));
+    expect(database.sqlite.prepare('SELECT time_zone FROM achievement_groups WHERE chat_id=?').get(group))
+      .toEqual({ time_zone: 'Asia/Yekaterinburg' });
+    expect(JSON.stringify(sent.at(-1))).toContain('Часовой пояс · Екатеринбург (МСК+2)');
+    await handleAchievementUpdate(env, forward('ach:album:' + group, owner));
+    expect(sent.at(-1)?.text).toContain('Написать в 03:00–09:59 МСК+2 в три даты');
+    expect(sent.at(-1)?.text).toContain('Сутки начинаются в 05:00 МСК+2.');
+    role = 'member';
+    await handleAchievementUpdate(env, forward('ach:zone:' + group + ':msk', group));
+    expect(sent.at(-1)?.text).toBe('Менять настройки может администратор группы.');
   });
 
   it('distinguishes a known Telegram rate limit from a lost response', async () => {

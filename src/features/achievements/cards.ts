@@ -2,6 +2,8 @@ import type { Env } from '../../core/env';
 import { CardCanvas, color } from './cards-raster';
 import { GROUP_BADGES, type WeeklyReport } from './rules';
 import { badgeArt } from './badge-art-generated';
+import { localHour, localTime, zoneLabel } from './time-zone';
+import { awardLine, badgeFlavor } from './flavor';
 
 export type Delivery =
   | { status: 'sent'; messageId: number }
@@ -12,17 +14,21 @@ export interface InlineButton { text: string; callback_data?: string; url?: stri
 
 function drawLines(canvas: CardCanvas, text: string, x: number, y: number, scale: number, width: number) {
   const maxChars = Math.floor(width / (scale * 6));
-  let line = '';
-  for (const word of text.split(/\s+/)) {
-    if (line && line.length + word.length + 1 > maxChars) {
-      canvas.text(line, x, y, scale);
-      y += scale * 9;
-      line = '';
+  // Each explicit line break starts a new paragraph, e.g. evidence under a badge's human line.
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      if (line && line.length + word.length + 1 > maxChars) {
+        canvas.text(line, x, y, scale);
+        y += scale * 9;
+        line = '';
+      }
+      line += (line ? ' ' : '') + word;
     }
-    line += (line ? ' ' : '') + word;
+    canvas.text(line, x, y, scale);
+    y += scale * 9;
   }
-  canvas.text(line, x, y, scale);
-  return y + scale * 9;
+  return y;
 }
 
 function header(label: string): CardCanvas {
@@ -59,17 +65,25 @@ export async function collectionCard(
 ) {
   const canvas = header(group ? 'КОЛЛЕКЦИЯ ЧАТА' : 'ЛИЧНАЯ КОЛЛЕКЦИЯ');
   await medal(canvas, id, title, award?.result ?? rule, !award);
-  if (award) footer(canvas, 'ДОСТИЖЕНИЕ ОТКРЫТО', award.earned_day + ' UTC');
+  if (award) footer(canvas, 'ДОСТИЖЕНИЕ ОТКРЫТО', award.earned_day);
   else footer(canvas, 'ПОКА ЗАКРЫТО', counter
     ? 'ПРОГРЕСС: ' + counter
-    : group ? 'ЗА ПОЛНУЮ НЕДЕЛЮ ПО UTC' : '');
+    : group ? 'ЗА ПОЛНУЮ НЕДЕЛЮ' : '');
   return canvas.png();
 }
 
+/** Local date and clock hour of the weekly peak. Reports without a zone predate it and stay in UTC. */
+function peakTime(report: WeeklyReport) {
+  const zone = report.zone ?? 'UTC';
+  const { day, hour } = localTime(report.peak.day, report.peak.hour, zone);
+  return { day, clock: String(hour).padStart(2, '0') + ':00 ' + zoneLabel(zone) };
+}
+
 function peakGraph(canvas: CardCanvas, report: WeeklyReport) {
-  const { day, hour, count } = report.peak;
+  const { hour, count } = report.peak;
+  const { day, clock } = peakTime(report);
   canvas.text('САМЫЙ БУРНЫЙ ЧАС', 28, 84, 4);
-  canvas.text(day + ' / ' + String(hour).padStart(2, '0') + ':00 UTC', 30, 133, 2, color.teal);
+  canvas.text(day + ' / ' + clock, 30, 133, 2, color.teal);
   canvas.text(String(count), 28, 180, 6);
   canvas.text('СООБЩЕНИЙ ЗА ЧАС', 30, 242, 2, color.teal);
   const max = Math.max(1, ...report.hours);
@@ -77,8 +91,10 @@ function peakGraph(canvas: CardCanvas, report: WeeklyReport) {
     const bar = Math.max(2, Math.round(125 * (report.hours[i] || 0) / max));
     canvas.rect(337 + i * 14, 240 - bar, 10, bar, i === hour ? color.peach : color.teal);
   }
-  canvas.text('00', 337, 250, 2);
-  canvas.text('23', 648, 250, 2);
+  // Bars follow the group day, so the axis starts at its first local hour.
+  const zone = report.zone ?? 'UTC';
+  canvas.text(String(localHour(0, zone)).padStart(2, '0'), 337, 250, 2);
+  canvas.text(String(localHour(23, zone)).padStart(2, '0'), 648, 250, 2);
 }
 
 /** Build the group photo and accessible caption from the same verified snapshot. */
@@ -88,15 +104,15 @@ export async function weeklyCard(report: WeeklyReport) {
   const title = GROUP_BADGES.find(badge => badge.id === featured?.id)?.title;
   let fact: string;
   if (featured && title) {
-    await medal(canvas, featured.id, title, featured.result);
-    fact = 'Открыт бейдж «' + title + '». ' + featured.result;
+    await medal(canvas, featured.id, title, badgeFlavor(featured.id) ?? featured.result);
+    fact = 'Открыт бейдж «' + title + '». ' + awardLine(featured.id, featured.result).replace('\n', ' ');
   } else {
     peakGraph(canvas, report);
-    fact = 'Пик переписки — ' + report.peak.day + ' в ' + String(report.peak.hour).padStart(2, '0')
-      + ':00 UTC. Сообщений за час: ' + report.peak.count + '.';
+    const { day, clock } = peakTime(report);
+    fact = 'Пик переписки — ' + day + ' в ' + clock + '. Сообщений за час: ' + report.peak.count + '.';
   }
   const totals = 'Сообщений: ' + report.messages + ' · Участников: ' + report.authors;
-  const dates = report.start + ' — ' + report.end + ' UTC';
+  const dates = report.start + ' — ' + report.end;
   footer(canvas, totals, dates);
   return { png: await canvas.png(), caption: [dates, fact, totals].join('\n') };
 }

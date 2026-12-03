@@ -13,6 +13,7 @@ import { badgePoster } from '../features/achievements/badge-art-generated';
 import { memberProfile, profileAccess } from '../features/achievements/profile';
 import { rarityOf, readRarity, type Rarity } from '../features/achievements/rarity';
 import { localizeAchievementBadge, type AdminLanguage } from './admin-i18n';
+import { dayNote, zonedBadge } from '../features/achievements/time-zone';
 
 export interface AdminAchievementBadge extends Badge {
   earnedDay: string | null;
@@ -26,19 +27,23 @@ export interface AdminAchievementBadge extends Badge {
 }
 
 function badgeList(
-  language: AdminLanguage, catalog: Badge[], awards: Award[], progress: CollectionProgress, rarity?: Rarity,
+  language: AdminLanguage, catalog: Badge[], awards: Award[], progress: CollectionProgress, zone?: string, rarity?: Rarity,
 ): AdminAchievementBadge[] {
-  return catalog.map(({ id, title, description }) => {
-    const win = awards.find(award => award.badge_id === id);
-    const score = progress[id];
-    const conditions = score?.conditions ?? [];
-    return localizeAchievementBadge(language, {
-      id, title, description, earnedDay: win?.earned_day ?? null, result: win?.result ?? null,
-      current: conditions.length ? Math.min(...conditions.map(row => row.current)) : null,
-      target: conditions[0]?.target ?? null,
-      ...(!win && score ? { progress: { ...score, display: progressCopy(score, language) } } : {}),
-      ...(win && rarity ? { rarity: rarityOf(rarity, id) } : {}),
-    });
+  return catalog.map(({ id, title, description }) => zonedBadge(localizeBadge(language, id, title, description,
+    awards, progress, rarity), zone, language));
+}
+
+function localizeBadge(language: AdminLanguage, id: string, title: string, description: string, awards: Award[],
+  progress: CollectionProgress, rarity?: Rarity): AdminAchievementBadge {
+  const win = awards.find(award => award.badge_id === id);
+  const score = progress[id];
+  const conditions = score?.conditions ?? [];
+  return localizeAchievementBadge(language, {
+    id, title, description, earnedDay: win?.earned_day ?? null, result: win?.result ?? null,
+    current: conditions.length ? Math.min(...conditions.map(row => row.current)) : null,
+    target: conditions[0]?.target ?? null,
+    ...(!win && score ? { progress: { ...score, display: progressCopy(score, language) } } : {}),
+    ...(win && rarity ? { rarity: rarityOf(rarity, id) } : {}),
   });
 }
 
@@ -79,18 +84,20 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
   ]);
   const conversation = visibleConversationBadges(enabled && social.groupSince !== null, awards);
   const monday = mondayOf(now.toISOString().slice(0, 10));
+  const zone = settings?.time_zone;
   return {
     group: {
       enabled,
       weekStart: settings?.enabled && monday >= settings.start_day ? monday : null,
-      badges: badgeList(language, GROUP_BADGES, groupAwards, weekly),
+      dayNote: dayNote(zone, language),
+      badges: badgeList(language, GROUP_BADGES, groupAwards, weekly, zone),
     },
     personal: {
       state: active ? 'available' : enrollment ? 'paused' : 'not-enrolled',
       albumUrl: url,
       badges: [
-        ...badgeList(language, PERSONAL_BADGES, awards, personal, rarity),
-        ...badgeList(language, conversation, awards, replies, rarity).map(badge => ({
+        ...badgeList(language, PERSONAL_BADGES, awards, personal, zone, rarity),
+        ...badgeList(language, conversation, awards, replies, zone, rarity).map(badge => ({
           ...badge, conversation: true as const,
           ...(badge.id === DUTCH_RUDDER.id
             ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),
@@ -111,10 +118,10 @@ export async function getAdminMemberAchievements(
     state: profile.state,
     total: profile.total,
     badges: profile.earned.map(({ badge, award, conversation }) => ({
-      ...localizeAchievementBadge(language, {
+      ...zonedBadge(localizeAchievementBadge(language, {
         id: badge.id, title: badge.title, description: badge.description,
         earnedDay: award.earned_day, result: award.result,
-      }),
+      }), profile.zone, language),
       rarity: rarityOf(profile.rarity, badge.id),
       ...(conversation ? { conversation: true as const } : {}),
       ...(badge.id === DUTCH_RUDDER.id ? { posterUrl: '/admin/api/achievements/secret-poster?chatId=' + chat } : {}),

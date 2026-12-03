@@ -90,7 +90,7 @@ describe('dashboard achievement collections', () => {
     let all = node('achievementAlbum').all();
     expect(all.filter(e => e.tag === 'time')).toMatchObject([
       { dateTime: '2026-11-16', textContent: '2026-11-16' },
-      { dateTime: '2026-11-22', textContent: '2026-11-22 UTC' },
+      { dateTime: '2026-11-22', textContent: '2026-11-22' },
     ]);
     expect(all.map(e => e.textContent)).toEqual(expect.arrayContaining(['42 messages', '1 / 2', '1 of 1 unlocked']));
     expect(all.find(e => e.tag === 'progress')).toMatchObject({ value: 1, max: 2 });
@@ -130,7 +130,7 @@ describe('dashboard achievement collections', () => {
     });
     const all = node('achievementAlbum').all();
     expect(all.map(el => el.textContent)).toEqual(expect.arrayContaining([
-      'Channels · 3 / 3', 'Complete', 'Dates · 2 / 3', 'Left — 1 day', 'Provisional · UTC', 'Week of 2026-11-23 (UTC)',
+      'Channels · 3 / 3', 'Complete', 'Dates · 2 / 3', 'Left — 1 day', 'Provisional', 'Week of 2026-11-23.',
     ]));
     expect(all.filter(el => el.tag === 'progress')).toMatchObject([{ value: 3, max: 3 }, { value: 2, max: 3 }]);
     expect(html).toContain('window.setInterval(refreshVisibleAchievements, 60_000)');
