@@ -1,6 +1,6 @@
 import { DAY, type Env } from '../../core/env';
 import { collectionCard, sendCard } from './cards';
-import { awardLine, badgeFlavor } from './flavor';
+import { awardLine } from './flavor';
 import { unlockLiveWeekly } from './evaluate';
 import { CONVERSATION_BADGES } from './social-score';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
@@ -69,7 +69,7 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     let context: { name: string; total: number | null } | null;
     try {
       png = await collectionCard(badge.id, badge.title, '', group,
-        { result: badgeFlavor(badge.id) ?? award.result, earned_day: award.earned_day });
+        { result: awardLine(badge.id, award.result), earned_day: award.earned_day });
       context = await env.DB.prepare(`SELECT COALESCE(NULLIF(p.username,''),'Участник') AS name,
         CASE WHEN a.user_id=0 THEN (SELECT count(*) FROM achievement_awards
           WHERE chat_id=a.chat_id AND user_id=0) END AS total

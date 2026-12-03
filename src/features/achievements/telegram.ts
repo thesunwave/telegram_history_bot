@@ -2,7 +2,7 @@ import type { Env } from '../../core/env';
 import { isForwardedMessage } from '../../api/update';
 import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
-import { awardLine, badgeFlavor } from './flavor';
+import { awardLine } from './flavor';
 import { eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled } from './repository';
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
@@ -126,7 +126,7 @@ async function share(env: Env, group: number, owner: number, id?: string): Promi
   const award = (await listAwards(env.DB, group, owner)).find(entry => entry.badge_id === id);
   if (!badge || !award) return { text: 'Сначала нужно открыть этот бейдж.' };
   let png: Uint8Array<ArrayBuffer>;
-  try { png = await personalCard(badge.id, badge.title, award.earned_day, badgeFlavor(badge.id) ?? award.result); }
+  try { png = await personalCard(badge.id, badge.title, award.earned_day, awardLine(badge.id, award.result)); }
   catch {
     console.warn('Achievement card rendering failed');
     return { text: 'Не удалось подготовить фотографию. Альбом сохранён.' };

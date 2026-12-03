@@ -272,7 +272,7 @@ describe('Telegram achievement collections', () => {
     database.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
       VALUES(?,0,'rush-hour','2026-11-22','35 сообщений')`).run(group);
     await handleAchievementUpdate(env, command('/badges', group));
-    expect(sent.at(-1)?.text).toContain('🏅 Час пик · 2026-11-16 — 2026-11-22 UTC\n');
+    expect(sent.at(-1)?.text).toContain('🏅 Час пик · 2026-11-16 — 2026-11-22 UTC\n◇ Переходящий кубок');
   });
 
   it('dates a mid-week live award by the week it was earned in', async () => {
