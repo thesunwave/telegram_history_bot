@@ -271,13 +271,9 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
     && (chat.type === 'private' || view.collection));
   const reply_markup = { inline_keyboard: view.buttons || [] };
   if (edit) {
-    try {
-      await callTelegram(env, 'editMessageText', { chat_id: chat.id, message_id: msg!.message_id, text: view.text, reply_markup });
-      return true;
-    } catch {
-      // The message may have been deleted. Show the fresh view as a new message instead.
-      console.warn('Achievement message edit unavailable');
-    }
+    // No fallback to sendMessage: a lost response after an applied edit would duplicate the collection.
+    await callTelegram(env, 'editMessageText', { chat_id: chat.id, message_id: msg!.message_id, text: view.text, reply_markup });
+    return true;
   }
   await callTelegram(env, 'sendMessage', {
     chat_id: chat.id, text: view.text,

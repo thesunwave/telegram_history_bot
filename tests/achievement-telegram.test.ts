@@ -122,10 +122,8 @@ describe('Telegram achievement collections', () => {
     expect(methods.at(-1)).toBe('sendMessage');
 
     textConfirmed = false;
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(handleAchievementUpdate(env, press('ach:group:' + group))).rejects.toThrow();
-    expect(methods.slice(-2)).toEqual(['editMessageText', 'sendMessage']);
-    expect(warning).toHaveBeenCalledWith('Achievement message edit unavailable');
+    expect(methods.at(-1)).toBe('editMessageText');
   });
 
   it('checks admin privileges on every group switch and offers the scoped private link', async () => {
