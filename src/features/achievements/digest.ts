@@ -1,5 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import { DAY, type Env } from '../../core/env';
+import { DAY, TELEGRAM_LIMIT, type Env } from '../../core/env';
 import type { Delivery } from './cards';
 import { readRarity, rarityText } from './rarity';
 import { PERSONAL_BADGES } from './rules';
@@ -10,6 +10,8 @@ export const DIGEST_HOUR_UTC = 17;
 const SHORT_LEASE = 5 * 60;
 const CHATS_PER_RUN = 3;
 const NAMES_PER_BADGE = 10;
+// Telegram rejects messages over 4096 characters. Keep room for the closing line.
+const TEXT_BUDGET = TELEGRAM_LIMIT - 196;
 // A digest that Telegram keeps rate limiting is dropped instead of arriving days late.
 const RETRY_WINDOW = 2 * DAY;
 
@@ -22,7 +24,10 @@ export function nextDigestAt(now: number): number {
 /**
  * Move queued personal cards to the evening digest unless the member is the chat's first finder.
  * The first finder is the earliest holder by day, then queue time, then user id, so exactly one
- * holder per badge and chat keeps the instant photo. Older and silent awards count as earlier.
+ * holder per badge and chat keeps the instant photo. A holder whose card is no longer pending
+ * (already dispatched or never queued) always counts as earlier, so a late award with a smaller
+ * sort key can never win a second first-finder photo. Rows routed by this same statement carry
+ * digest_at and are skipped, because SQLite lets an UPDATE see its own earlier row changes.
  */
 export function routeToDigest(db: D1Database, now: number, chat?: number) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
@@ -30,8 +35,8 @@ export function routeToDigest(db: D1Database, now: number, chat?: number) {
     WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND EXISTS (
       SELECT 1 FROM achievement_awards o WHERE o.chat_id=achievement_awards.chat_id
         AND o.badge_id=achievement_awards.badge_id AND o.user_id>0 AND o.user_id<>achievement_awards.user_id
-        AND (o.earned_day,COALESCE(o.live_at,0),o.user_id) < (achievement_awards.earned_day,
-          COALESCE(achievement_awards.live_at,0),achievement_awards.user_id))`)
+        AND ((o.announce_at IS NULL AND o.digest_at IS NULL) OR (o.earned_day,COALESCE(o.live_at,0),o.user_id)
+          < (achievement_awards.earned_day,COALESCE(achievement_awards.live_at,0),achievement_awards.user_id)))`)
     .bind(nextDigestAt(now), ...(chat === undefined ? [] : [chat])).run();
 }
 
@@ -80,6 +85,10 @@ async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generat
     await requeue(SHORT_LEASE);
     return;
   }
+  // Cards can be turned off while the digest is prepared. The claim already hid it from that cleanup.
+  const live = await env.DB.prepare(`SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1
+    AND award_cards=1 AND cards_revision=? AND generation=?`).bind(chat, ...revision).first();
+  if (!live) return;
   const delivery = await sendDigestMessage(env, chat, message.text, message.entities);
   if (delivery.status === 'retry') await requeue(delivery.retryAfter);
   if (delivery.status !== 'sent') console.warn({ event: 'badge_digest', status: delivery.status });
@@ -100,20 +109,30 @@ async function readNames(db: D1Database, chat: number, entries: Entry[]) {
 export function digestMessage(entries: Entry[], names: Map<number, string>, rarity: Parameters<typeof rarityText>[0]) {
   const entities: Entity[] = [];
   let text = 'Бейджи за день';
+  let omitted = 0;
   for (const badge of [...PERSONAL_BADGES, ...CONVERSATION_BADGES]) {
     const holders = entries.filter(entry => entry.badge_id === badge.id).map(entry => entry.user_id);
+    const heading = '\n\n🏅 «' + badge.title + '» — ';
     if (!holders.length) continue;
-    text += '\n\n🏅 «' + badge.title + '» — ';
-    holders.slice(0, NAMES_PER_BADGE).forEach((user, index) => {
-      if (index) text += ', ';
-      const name = names.get(user) ?? 'Участник';
+    if (text.length + heading.length + 64 > TEXT_BUDGET) {
+      omitted += holders.length;
+      continue;
+    }
+    text += heading;
+    let shown = 0;
+    for (const user of holders.slice(0, NAMES_PER_BADGE)) {
+      const name = Array.from(names.get(user) ?? 'Участник').slice(0, 64).join('');
+      if (shown && text.length + name.length + 2 > TEXT_BUDGET) break;
+      if (shown) text += ', ';
       entities.push({ type: 'text_link', offset: text.length, length: name.length, url: 'tg://user?id=' + user });
       text += name;
-    });
-    if (holders.length > NAMES_PER_BADGE) text += ' и ещё ' + (holders.length - NAMES_PER_BADGE);
+      shown++;
+    }
+    if (holders.length > shown) text += ' и ещё ' + (holders.length - shown);
     const rare = rarityText(rarity, badge.id);
     if (rare) text += '\n' + rare;
   }
+  if (omitted) text += '\n\nИ ещё наград: ' + omitted + '. Все бейджи видны в /profile.';
   return { text, entities };
 }
 

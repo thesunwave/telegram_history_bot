@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { announceBadges } from '../src/features/achievements/announce';
-import { nextDigestAt, sendBadgeDigests } from '../src/features/achievements/digest';
+import { digestMessage, nextDigestAt, sendBadgeDigests } from '../src/features/achievements/digest';
 import { setAwardCards, setEnrolled, setGroupEnabled } from '../src/features/achievements/repository';
 import { memberProfile, profileText } from '../src/features/achievements/profile';
+import { PERSONAL_BADGES } from '../src/features/achievements/rules';
+import { CONVERSATION_BADGES } from '../src/features/achievements/social-score';
 
 const chat = -321;
 const first = 101, masha = 102, petya = 103, kolya = 104, quiet = 105;
@@ -96,6 +98,44 @@ describe('evening badge digest', () => {
     await setAwardCards(f.db, chat, true);
     await sendBadgeDigests(f.env, slot + 86400);
     expect(messages(send)).toHaveLength(2);
+  });
+
+  it('never sends a second first-finder photo once one is out', async () => {
+    const f = await fixture();
+    f.award(masha, 'tomorrow', '2026-12-02', slot - 100);
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok());
+    await announceBadges(f.env, slot - 50);
+    // Same day and second as Маша, but a smaller user id: it would sort first.
+    f.award(first, 'tomorrow', '2026-12-02', slot - 100);
+    await announceBadges(f.env, slot - 40);
+    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ user_id: first }]);
+  });
+
+  it('does not send a digest when cards are turned off during preparation', async () => {
+    const f = await fixture();
+    f.award(first, 'tomorrow', '2026-12-01');
+    f.award(masha, 'tomorrow', '2026-12-02');
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok());
+    await announceBadges(f.env, slot - 3600);
+    const prepare = f.db.prepare.bind(f.db);
+    const db = { ...f.db, prepare: (sql: string) => {
+      if (sql.includes('stats_chat_user_profile')) f.sqlite.prepare('UPDATE achievement_groups SET award_cards=0').run();
+      return prepare(sql);
+    } } as typeof f.db;
+    await sendBadgeDigests({ ...f.env, DB: db }, slot);
+    expect(messages(send)).toHaveLength(0);
+  });
+
+  it('keeps a crowded digest within the Telegram limit', () => {
+    const badges = [...PERSONAL_BADGES, ...CONVERSATION_BADGES];
+    const entries = badges.flatMap((badge, b) =>
+      Array.from({ length: 12 }, (_, i) => ({ user_id: 1000 + b * 100 + i, badge_id: badge.id })));
+    const names = new Map(entries.map(entry => [entry.user_id, 'x'.repeat(64)]));
+    const { text, entities } = digestMessage(entries, names, { members: 200, holders: {} });
+    expect(text.length).toBeLessThanOrEqual(4096);
+    expect(text).toContain('Все бейджи видны в /profile.');
+    for (const e of entities) expect(text.slice(e.offset, e.offset + e.length)).toBe('x'.repeat(64));
   });
 
   it('shows rarity in the member profile', async () => {
