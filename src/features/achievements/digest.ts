@@ -3,11 +3,14 @@ import { DAY, TELEGRAM_LIMIT, type Env } from '../../core/env';
 import type { Delivery } from './cards';
 import { readRarity, rarityText } from './rarity';
 import { PERSONAL_BADGES } from './rules';
+import { groupZone, TIME_ZONES } from './time-zone';
 import { CONVERSATION_BADGES } from './social-score';
 
-/** 20:00 in Moscow, the default group time zone. */
-export const DIGEST_HOUR_UTC = 17;
+/** The digest arrives at 20:00 on the group's own clock. */
+export const DIGEST_HOUR_LOCAL = 20;
 const SHORT_LEASE = 5 * 60;
+/** digest_at of an award already claimed by a digest: never due, never a first finder. */
+export const DIGESTED = 0;
 const CHATS_PER_RUN = 3;
 const NAMES_PER_BADGE = 10;
 // Telegram rejects messages over 4096 characters. Keep room for the closing line.
@@ -15,19 +18,39 @@ const TEXT_BUDGET = TELEGRAM_LIMIT - 196;
 // A digest that Telegram keeps rate limiting is dropped instead of arriving days late.
 const RETRY_WINDOW = 2 * DAY;
 
-/** The first evening slot strictly after `now`. */
-export function nextDigestAt(now: number): number {
-  const today = Math.floor(now / DAY) * DAY + DIGEST_HOUR_UTC * 3600;
+/** UTC hour of the evening slot in a zone. Every offered zone is a whole number of hours. */
+function digestHourUtc(offset: number): number {
+  return (((DIGEST_HOUR_LOCAL - offset) % 24) + 24) % 24;
+}
+
+/** The first evening slot strictly after `now` on the group's clock. */
+export function nextDigestAt(now: number, zone?: string | null): number {
+  const today = Math.floor(now / DAY) * DAY + digestHourUtc(groupZone(zone).offset) * 3600;
   return now < today ? today : today + DAY;
+}
+
+// The same slot in SQL, from the award's group zone. Unknown zones fall back to the default,
+// as groupZone does.
+const ZONE_HOUR = `CASE (SELECT g.time_zone FROM achievement_groups g WHERE g.chat_id=achievement_awards.chat_id)
+  ${TIME_ZONES.map(zone => `WHEN '${zone.id}' THEN ${digestHourUtc(zone.offset)}`).join(' ')}
+  ELSE ${digestHourUtc(groupZone().offset)} END`;
+/** SQL for the next slot. `now` is inlined as an integer literal, never caller text. */
+function nextDigestSql(now: number): string {
+  const at = Math.floor(now);
+  if (!Number.isSafeInteger(at)) throw new RangeError('invalid digest time');
+  const slot = `(${Math.floor(at / DAY) * DAY}+(${ZONE_HOUR})*3600)`;
+  return `CASE WHEN ${at}<${slot} THEN ${slot} ELSE ${slot}+${DAY} END`;
 }
 
 /**
  * Move queued personal cards to the evening digest unless the member is the chat's first finder.
  * The first finder is the earliest holder by day, then queue time, then user id, so exactly one
- * holder per badge and chat keeps the instant photo. A holder whose card is no longer pending
- * (already dispatched or never queued) always counts as earlier, so a late award with a smaller
- * sort key can never win a second first-finder photo. Rows routed by this same statement carry
+ * holder per badge and chat keeps the instant photo. A holder whose photo was already dispatched
+ * or never queued always counts as earlier, so a late award with a smaller sort key can never win
+ * a second first-finder photo. Rows routed by this same statement carry
  * digest_at and are skipped, because SQLite lets an UPDATE see its own earlier row changes.
+ * A holder already listed in a sent digest keeps digest_at=0 (DIGESTED), so it never counts as
+ * an earlier finder and cannot cancel the real first finder's pending photo retry.
  * The announcement claim repeats this check, so an award inserted after routing waits for the next run.
  */
 export const LATER_HOLDER = `EXISTS (
@@ -39,9 +62,9 @@ export const LATER_HOLDER = `EXISTS (
 /** Move every queued card that is not the first finder's to the next evening digest. */
 export function routeToDigest(db: D1Database, now: number, chat?: number) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
-  return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=?
+  return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=${nextDigestSql(now)}
     WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND ${LATER_HOLDER}`)
-    .bind(nextDigestAt(now), ...(chat === undefined ? [] : [chat])).run();
+    .bind(...(chat === undefined ? [] : [chat])).run();
 }
 
 interface DueChat { chat_id: number; cards_revision: number; generation: string }
@@ -55,7 +78,7 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
 export async function sendBadgeDigests(env: Env, now: number) {
   const { results } = await env.DB.prepare(`SELECT DISTINCT a.chat_id,g.cards_revision,g.generation
     FROM achievement_awards a JOIN achievement_groups g USING(chat_id)
-    WHERE a.digest_at<=? AND g.enabled=1 AND g.award_cards=1 ORDER BY a.chat_id LIMIT ?`)
+    WHERE a.digest_at>${DIGESTED} AND a.digest_at<=? AND g.enabled=1 AND g.award_cards=1 ORDER BY a.chat_id LIMIT ?`)
     .bind(now, CHATS_PER_RUN).all<DueChat>();
   for (const chat of results) {
     try {
@@ -68,8 +91,8 @@ export async function sendBadgeDigests(env: Env, now: number) {
 
 async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generation }: DueChat, now: number) {
   const revision = [cards_revision, generation];
-  const claimed = await env.DB.prepare(`UPDATE achievement_awards SET digest_at=NULL
-    WHERE chat_id=? AND digest_at<=? AND ${groupGuard} RETURNING user_id,badge_id`)
+  const claimed = await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${DIGESTED}
+    WHERE chat_id=? AND digest_at>${DIGESTED} AND digest_at<=? AND ${groupGuard} RETURNING user_id,badge_id`)
     .bind(chat, now, ...revision).all<Entry>();
   if (!claimed.results.length) return;
   const requeue = async (delay: number) => {
@@ -77,7 +100,7 @@ async function sendChatDigest(env: Env, { chat_id: chat, cards_revision, generat
     const next = now + Math.max(SHORT_LEASE, Math.ceil(delay));
     // Never schedule a retry past the window, measured from when the award was queued.
     await env.DB.prepare(`UPDATE achievement_awards SET digest_at=?
-      WHERE chat_id=? AND digest_at IS NULL AND ?<COALESCE(live_at,0)+${RETRY_WINDOW} AND ${groupGuard}
+      WHERE chat_id=? AND digest_at=${DIGESTED} AND ?<COALESCE(live_at,0)+${RETRY_WINDOW} AND ${groupGuard}
         AND EXISTS (SELECT 1 FROM json_each(?) WHERE json_extract(value,'$[0]')=user_id
           AND json_extract(value,'$[1]')=badge_id)`)
       .bind(next, chat, next, ...revision, ids).run();

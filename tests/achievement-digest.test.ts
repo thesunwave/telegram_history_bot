@@ -3,7 +3,7 @@ import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { announceBadges } from '../src/features/achievements/announce';
 import { digestMessage, nextDigestAt, sendBadgeDigests } from '../src/features/achievements/digest';
-import { setAwardCards, setEnrolled, setGroupEnabled } from '../src/features/achievements/repository';
+import { setAwardCards, setEnrolled, setGroupEnabled, setGroupTimeZone } from '../src/features/achievements/repository';
 import { memberProfile, profileText } from '../src/features/achievements/profile';
 import { PERSONAL_BADGES } from '../src/features/achievements/rules';
 import { CONVERSATION_BADGES } from '../src/features/achievements/social-score';
@@ -43,6 +43,22 @@ describe('evening badge digest', () => {
     expect(nextDigestAt(slot - 1)).toBe(slot);
     expect(nextDigestAt(slot)).toBe(slot + 86400);
     expect(nextDigestAt(Date.parse('2026-12-03T00:00:00Z') / 1000)).toBe(slot);
+    // 20:00 in Vladivostok (UTC+10) is 10:00 UTC; in Kaliningrad (UTC+2) it is 18:00 UTC.
+    expect(nextDigestAt(slot, 'Asia/Vladivostok')).toBe(slot + 17 * 3600);
+    expect(nextDigestAt(slot, 'Europe/Kaliningrad')).toBe(slot + 3600);
+    expect(nextDigestAt(slot, 'UTC')).toBe(slot + 3 * 3600);
+  });
+
+  it('routes the digest to 20:00 on the group clock', async () => {
+    const f = await fixture();
+    await setGroupTimeZone(f.db, chat, 'Asia/Vladivostok');
+    f.award(first, 'tomorrow', '2026-12-01');
+    f.award(masha, 'tomorrow', '2026-12-02');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok());
+    await announceBadges(f.env, slot - 3600);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha]))
+      .toEqual([{ digest_at: nextDigestAt(slot - 3600, 'Asia/Vladivostok') }]);
+    expect(nextDigestAt(slot - 3600, 'Asia/Vladivostok')).toBe(Date.parse('2026-12-04T10:00:00Z') / 1000);
   });
 
   it('collects everyone after the first finder into one message with rarity', async () => {
@@ -57,7 +73,7 @@ describe('evening badge digest', () => {
     // The earliest holder of each badge keeps the instant photo: Первый and Коля.
     const photos = send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'));
     expect(photos).toHaveLength(2);
-    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at IS NOT NULL ORDER BY user_id'))
+    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at>0 ORDER BY user_id'))
       .toEqual([{ user_id: masha, digest_at: slot }, { user_id: petya, digest_at: slot }]);
 
     await sendBadgeDigests(f.env, slot - 1);
@@ -73,7 +89,7 @@ describe('evening badge digest', () => {
       [digest.text.slice(e.offset, e.offset + e.length), e.url])).toEqual([
       ['Маша', 'tg://user?id=' + masha], ['Петя', 'tg://user?id=' + petya], ['Участник', 'tg://user?id=' + quiet],
     ]);
-    expect(f.rows('SELECT count(*) AS n FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ n: 0 }]);
+    expect(f.rows('SELECT count(*) AS n FROM achievement_awards WHERE digest_at>0')).toEqual([{ n: 0 }]);
   });
 
   it('retries a rate-limited digest and drops pending ones when cards are turned off', async () => {
@@ -109,7 +125,7 @@ describe('evening badge digest', () => {
     f.award(first, 'tomorrow', '2026-12-02', slot - 100);
     await announceBadges(f.env, slot - 40);
     expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
-    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ user_id: first }]);
+    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at>0')).toEqual([{ user_id: first }]);
   });
 
   it('does not send a digest when cards are turned off during preparation', async () => {
@@ -152,7 +168,7 @@ describe('evening badge digest', () => {
     expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
     await announceBadges(f.env, slot - 800);
     expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
-    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at IS NOT NULL')).toEqual([{ user_id: masha }]);
+    expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at>0')).toEqual([{ user_id: masha }]);
   });
 
   it('stops retrying a rate-limited digest once the window has passed', async () => {
@@ -167,7 +183,29 @@ describe('evening badge digest', () => {
     expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha])).toEqual([{ digest_at: slot + 86400 }]);
     await sendBadgeDigests(f.env, slot + 86400);
     expect(messages(send)).toHaveLength(2);
-    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha])).toEqual([{ digest_at: null }]);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [masha])).toEqual([{ digest_at: 0 }]);
+  });
+
+  it('keeps a first finder retry pending after later holders were listed in a digest', async () => {
+    const f = await fixture();
+    f.award(first, 'tomorrow', '2026-12-01');
+    f.award(masha, 'tomorrow', '2026-12-02');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url).endsWith('/sendPhoto')
+        ? Response.json({ ok: false, error_code: 429, parameters: { retry_after: 7200 } }, { status: 429 })
+        : ok());
+    await announceBadges(f.env, slot - 600);
+    // The retry is scheduled from the real clock, so read it back instead of predicting it.
+    const [{ announce_at: retry }] = f.rows('SELECT announce_at FROM achievement_awards WHERE user_id=?', [first]);
+    expect(retry).toBeGreaterThan(slot);
+    await sendBadgeDigests(f.env, slot);
+    expect(messages(send)).toHaveLength(1);
+    send.mockImplementation(async () => ok());
+    await announceBadges(f.env, retry);
+    const photos = send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'));
+    expect(photos).toHaveLength(2);
+    expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [first])).toEqual([{ digest_at: null }]);
   });
 
   it('shows rarity in the member profile', async () => {
