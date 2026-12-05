@@ -213,6 +213,6 @@ describe('evening badge digest', () => {
     f.award(first, 'tomorrow', '2026-12-01');
     f.award(masha, 'tomorrow', '2026-12-02');
     const text = profileText('Маша', await memberProfile(f.env, chat, masha, masha));
-    expect(text).toContain('🏅 До завтра · 2026-12-02\nДва дня подряд в чате. Привычка формируется.\nитог\nЕсть у 2 из 5');
+    expect(text).toContain('🏅 До завтра · 2026-12-02\nДва дня подряд в чате. Привычка формируется.\nЕсть у 2 из 5');
   });
 });

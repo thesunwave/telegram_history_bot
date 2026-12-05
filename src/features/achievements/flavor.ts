@@ -28,16 +28,20 @@ const FLAVOR: Record<string, string> = {
   choir: 'Четыре голоса за неделю. Почти хор.',
 };
 
-/** Results that only repeat the award dates add nothing next to the human line. */
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}( — \d{4}-\d{2}-\d{2})?$/;
+/**
+ * Only these results say something the human line does not: the peak hour and the old
+ * record, or the real voice minutes. Every other result is a counter that restates the
+ * threshold («Разных лидеров: 3» under «Три разных лидера дня за неделю»), so it stays out.
+ */
+const EVIDENCE = new Set(['rush-hour', 'podcast']);
 
 export function badgeFlavor(id: string): string | undefined {
   return FLAVOR[id];
 }
 
-/** The human line, followed by the stored evidence when it carries more than dates. */
+/** The human line, followed by the stored evidence only where it adds facts. */
 export function awardLine(id: string, result: string): string {
   const flavor = FLAVOR[id];
   if (!flavor) return result;
-  return DATE_ONLY.test(result.trim()) || !result.trim() ? flavor : flavor + '\n' + result;
+  return EVIDENCE.has(id) && result.trim() ? flavor + '\n' + result : flavor;
 }

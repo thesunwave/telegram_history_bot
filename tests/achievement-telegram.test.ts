@@ -277,7 +277,7 @@ describe('Telegram achievement collections', () => {
       VALUES(?,?,'tomorrow','2026-11-23','Два дня подряд')`).run(group, owner);
     await handleAchievementUpdate(env, forward('ach:preview:' + group + ':tomorrow', owner));
     expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'sendMessage']);
-    expect(sent).toMatchObject([{ chat_id: owner, text: 'До завтра\nНаписать в два дня подряд. Сутки начинаются в 03:00 МСК.\nОткрыто · 2026-11-23\nДва дня подряд в чате. Привычка формируется.\nДва дня подряд' }]);
+    expect(sent).toMatchObject([{ chat_id: owner, text: 'До завтра\nНаписать в два дня подряд. Сутки начинаются в 03:00 МСК.\nОткрыто · 2026-11-23\nДва дня подряд в чате. Привычка формируется.' }]);
     expect(sent[0]).not.toHaveProperty('message_thread_id');
     expect(delivery.mock.calls).toEqual([[{ event: 'achievement_card_delivery', status: 'text_fallback' }]]);
     expect(warning.mock.calls).toEqual([['Achievement card rendering failed']]);
@@ -400,7 +400,7 @@ describe('Telegram achievement collections', () => {
     database.sqlite.prepare(`INSERT INTO achievement_awards(chat_id,user_id,badge_id,earned_day,result)
       VALUES(?,?,'tomorrow','2026-11-23','Два дня подряд')`).run(group, owner);
     await handleAchievementUpdate(env, forward('ach:share:' + group + ':tomorrow', owner));
-    expect(photos[1].get('caption')).toBe('До завтра\n2026-11-23\nДва дня подряд в чате. Привычка формируется.\nДва дня подряд');
+    expect(photos[1].get('caption')).toBe('До завтра\n2026-11-23\nДва дня подряд в чате. Привычка формируется.');
     expect(photos[1].get('reply_markup')).toBeNull();
     expect(photos[1].get('photo')).toBeInstanceOf(Blob);
   });
