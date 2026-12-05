@@ -36,7 +36,7 @@ const messages = (send: { mock: { calls: unknown[][] } }) => send.mock.calls
   .filter(([url]) => String(url).endsWith('/sendMessage'))
   .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('evening badge digest', () => {
   it('schedules the digest for the next 20:00 Moscow slot', () => {
@@ -195,8 +195,11 @@ describe('evening badge digest', () => {
       String(url).endsWith('/sendPhoto')
         ? Response.json({ ok: false, error_code: 429, parameters: { retry_after: 7200 } }, { status: 429 })
         : ok());
+    // The retry is scheduled from the real clock and only within a day of live_at. Pin the clock
+    // to the run time, or the test stops requeueing once the calendar passes the fixture dates.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime((slot - 600) * 1000);
     await announceBadges(f.env, slot - 600);
-    // The retry is scheduled from the real clock, so read it back instead of predicting it.
     const [{ announce_at: retry }] = f.rows('SELECT announce_at FROM achievement_awards WHERE user_id=?', [first]);
     expect(retry).toBeGreaterThan(slot);
     await sendBadgeDigests(f.env, slot);
