@@ -45,7 +45,7 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
 
 /** Clear each pending announcement before dispatch so an ambiguous send is never replayed. */
 export async function announceBadges(env: Env, now: number, chat?: number) {
-  // Only a chat's first finder keeps the instant photo. Everyone else waits for the evening digest.
+  // Only a chat's first finder gets the instant one-line announcement. Everyone else waits for the evening digest.
   await routeToDigest(env.DB, now, chat);
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   const { results } = await env.DB.prepare(`SELECT chat_id,user_id,badge_id,earned_day,result,
@@ -88,9 +88,9 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
       await requeue(SHORT_LEASE);
       continue;
     }
-    // The group can be disabled while the card renders. Its pause cannot see a claimed row.
+    // The group can be disabled while the announcement is prepared. Its pause cannot see a claimed row.
     if (!context) continue;
-    // One compact line instead of a photo, so the chat feed stays readable.
+    // One compact, silent text line with the badge emoji, so the chat feed stays readable.
     const emoji = badgeEmoji(badge.id);
     const entities: unknown[] = [];
     let text: string;

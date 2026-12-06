@@ -152,6 +152,28 @@ describe('live group badge announcements', () => {
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
   });
 
+  it('requeues an announcement whose preparation failed before dispatch', async () => {
+    const f = await pending();
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ ok: true, result: { message_id: 9 } }));
+    const prepare = f.env.DB.prepare.bind(f.env.DB);
+    let failed = false;
+    vi.spyOn(f.env.DB, 'prepare').mockImplementation((sql: string) => {
+      if (!failed && sql.includes('NULLIF(p.username')) {
+        failed = true;
+        throw new Error('unavailable');
+      }
+      return prepare(sql);
+    });
+    await announceBadges(f.env, f.now);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards WHERE announce_at IS NOT NULL'))
+      .toEqual([{ announce_at: f.now + 300 }]);
+    await announceBadges(f.env, f.now + 300);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls.every(([url]) => String(url).endsWith('/sendMessage'))).toBe(true);
+  });
+
   it('drops pending announcements when the group is disabled', async () => {
     const f = await pending();
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => rateLimited());

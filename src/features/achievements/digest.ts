@@ -133,7 +133,7 @@ async function readNames(db: D1Database, chat: number, entries: Entry[]) {
 }
 
 /**
- * One line per badge in catalog order: «🏅 «До завтра» — Маша, Петя · есть у 5 из 15».
+ * One line per badge in catalog order: «🔁 «До завтра» — Маша, Петя · есть у 5 из 15», with each badge's own emoji.
  * Each name links to its member, so the digest pings people without a reply chain.
  */
 export function digestMessage(entries: Entry[], names: Map<number, string>, rarity: Parameters<typeof rarityText>[0]) {

@@ -85,6 +85,7 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT badge_id,result FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', result: '30 дн. тишины' }]);
     expect(calls.filter(isAnnouncement)).toHaveLength(1);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
   });
 
   it('uses existing stats and replies once in the same topic by default', async () => {
@@ -109,6 +110,7 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT badge_id,user_id FROM achievement_awards')).toEqual([{ badge_id: 'comeback', user_id: actor.id }]);
     const photos = calls.filter(isAnnouncement);
     expect(photos).toHaveLength(1);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
     expect(photos[0].payload).toMatchObject({
       chat_id: group, message_thread_id: 300, text: '🧟 «Восстание из ридонли». Месяц тишины. И тут — тыдыщ.',
       reply_parameters: { message_id: 54, allow_sending_without_reply: false }, disable_notification: true,
@@ -141,6 +143,7 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
     expect(calls.filter(isAnnouncement)).toEqual([]);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
   });
 
   it('uses historical group activity after an album pause and keeps a muted announcement off', async () => {
@@ -156,6 +159,7 @@ describe('comeback badge', () => {
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
     expect(store.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
     expect(calls.filter(isAnnouncement)).toEqual([]);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
   });
 
   it('automatically awards a return using historical stats before any album has been opened', async () => {
@@ -166,6 +170,7 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT user_id,badge_id,result FROM achievement_awards'))
       .toEqual([{ user_id: actor.id, badge_id: 'comeback', result: '36 дн. тишины' }]);
     expect(calls.filter(isAnnouncement)).toHaveLength(1);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
   });
 
   it('starts daily scoring at the next UTC midnight when an earlier message is delivered late', async () => {
@@ -277,6 +282,7 @@ describe('comeback badge', () => {
     await send(callback('cards-on'));
     await retryComebackReplies(env, due);
     expect(calls.filter(isAnnouncement)).toEqual([]);
+    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
   });
