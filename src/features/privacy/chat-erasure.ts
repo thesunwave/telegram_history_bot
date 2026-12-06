@@ -42,6 +42,7 @@ export const CHAT_SCOPED_TABLES = [
   'achievement_reports',
   'achievement_titles',
   'achievement_title_ceremonies',
+  'achievement_quests',
   'conversation_dirty',
   'conversation_groups',
   'conversation_members',

@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { mondayOf, shiftDay } from './calendar';
+import { closeQuest, startQuest } from './quest-job';
 import { roleOf } from './settings';
 import { pickHolders, plural, streakPhrase, TITLES, type Holder, type TitleRule, type WeekStat } from './titles';
 
@@ -158,13 +159,14 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
   return new Map(results.filter(row => row.username).map(row => [row.user_id, row.username.slice(0, 64)]));
 }
 
-type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
+export type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
 
-async function sendText(env: Env, chat: number, text: string, entities: unknown[]): Promise<Sent> {
+export async function sendText(env: Env, chat: number, text: string, entities: unknown[],
+  extra: Record<string, unknown> = {}): Promise<Sent> {
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities }),
+      body: JSON.stringify({ chat_id: chat, text, entities, ...extra }),
     });
     const data = await response.json() as {
       ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
@@ -217,7 +219,12 @@ async function crownGroup(env: Env, group: { chat_id: number; generation: string
   const spicy = Boolean(group.spicy_titles);
   await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.award_cards));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
-  return retry ?? nextWeek;
+  // The quest shares the verified week: close last week's, then open the new one right after the titles.
+  const announce = Boolean(group.award_cards);
+  await closeQuest(env, group.chat_id, week, group.generation, announce);
+  const questRetry = await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now);
+  const retries = [retry, questRetry].filter((time): time is number => time !== null);
+  return retries.length ? Math.min(...retries) : nextWeek;
 }
 
 /** Process one due group per run. Each group's lease keeps concurrent runs apart. */

@@ -7,6 +7,7 @@ import { retryComebackReplies } from './comeback';
 import { sendBadgeDigests } from './digest';
 import { evaluatePersonal, evaluateWeek } from './evaluate';
 import { listAwards } from './repository';
+import { questStep } from './quest-job';
 import { titleStep } from './title-ceremony';
 
 export const ACHIEVEMENT_CRON = '*/5 * * * *';
@@ -96,6 +97,7 @@ export async function runAchievementJobs(env: Env, time: Date) {
     () => retryComebackReplies(env, now),
     () => liveWeeklyStep(env, time),
     () => titleStep(env, time),
+    () => questStep(env, now),
     () => announceBadges(env, Math.max(now, Math.floor(Date.now() / 1000))),
     () => sendBadgeDigests(env, now),
   ];
