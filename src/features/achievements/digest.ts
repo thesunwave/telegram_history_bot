@@ -1,3 +1,4 @@
+import { badgeEmoji } from './emoji';
 import type { D1Database } from '@cloudflare/workers-types';
 import { DAY, TELEGRAM_LIMIT, type Env } from '../../core/env';
 import type { Delivery } from './cards';
@@ -141,7 +142,7 @@ export function digestMessage(entries: Entry[], names: Map<number, string>, rari
   let omitted = 0;
   for (const badge of [...PERSONAL_BADGES, ...CONVERSATION_BADGES]) {
     const holders = entries.filter(entry => entry.badge_id === badge.id).map(entry => entry.user_id);
-    const heading = '\n\n🏅 «' + badge.title + '» — ';
+    const heading = '\n\n' + badgeEmoji(badge.id) + ' «' + badge.title + '» — ';
     if (!holders.length) continue;
     if (text.length + heading.length + 64 > TEXT_BUDGET) {
       omitted += holders.length;

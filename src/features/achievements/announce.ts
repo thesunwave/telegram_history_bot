@@ -1,11 +1,11 @@
 import { DAY, type Env } from '../../core/env';
-import { collectionCard, sendCard } from './cards';
 import { LATER_HOLDER, routeToDigest } from './digest';
-import { awardLine } from './flavor';
+import { badgeEmoji } from './emoji';
 import { unlockLiveWeekly } from './evaluate';
 import { readRarity, rarityText } from './rarity';
 import { CONVERSATION_BADGES } from './social-score';
 import { GROUP_BADGES, PERSONAL_BADGES } from './rules';
+import { sendText } from './settings';
 
 const SHORT_LEASE = 5 * 60;
 const GROUPS_PER_RUN = 3;
@@ -70,12 +70,9 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
         WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at IS NULL AND ${groupGuard}`)
         .bind(next, ...key, ...revision).run();
     };
-    let png: Awaited<ReturnType<typeof collectionCard>>;
     let context: { name: string; total: number | null } | null;
     let rarity = '';
     try {
-      png = await collectionCard(badge.id, badge.title, '', group,
-        { result: awardLine(badge.id, award.result), earned_day: award.earned_day });
       context = await env.DB.prepare(`SELECT COALESCE(NULLIF(p.username,''),'Участник') AS name,
         CASE WHEN a.user_id=0 THEN (SELECT count(*) FROM achievement_awards
           WHERE chat_id=a.chat_id AND user_id=0) END AS total
@@ -93,15 +90,23 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     }
     // The group can be disabled while the card renders. Its pause cannot see a claimed row.
     if (!context) continue;
-    const caption = group ? 'Чат открыл бейдж «' + badge.title + '»!\n' + awardLine(badge.id, award.result)
-      : context.name + ' — первооткрыватель! Первым в чате открыт бейдж «' + badge.title + '».\n'
-        + awardLine(badge.id, award.result) + (rarity ? '\n' + rarity : '');
-    const buttons = group ? [[{
+    // One compact line instead of a photo, so the chat feed stays readable.
+    const emoji = badgeEmoji(badge.id);
+    const entities: unknown[] = [];
+    let text: string;
+    if (group) {
+      text = emoji + ' Чат открыл бейдж «' + badge.title + '»';
+    } else {
+      const name = Array.from(context.name).slice(0, 64).join('');
+      text = emoji + ' «' + badge.title + '» первым в чате открыл(а) ';
+      entities.push({ type: 'text_link', offset: text.length, length: name.length, url: 'tg://user?id=' + award.user_id });
+      text += name + (rarity ? ' · ' + rarity.replace(/^Есть/, 'есть') : '');
+    }
+    const extra = group ? { reply_markup: { inline_keyboard: [[{
       text: 'Коллекция чата · ' + context.total + ' из ' + GROUP_BADGES.length,
       callback_data: 'ach:group:' + award.chat_id,
-    }]] : undefined;
-    const winner = group ? undefined : { id: award.user_id, name: context.name };
-    const delivery = await sendCard(env, award.chat_id, png, caption, { buttons, winner });
+    }]] } } : {};
+    const delivery = await sendText(env, award.chat_id, text, entities, extra);
     if (delivery.status === 'retry') await requeue(delivery.retryAfter);
     if (delivery.status !== 'sent') console.warn({ event: 'badge_announcement', status: delivery.status });
   }

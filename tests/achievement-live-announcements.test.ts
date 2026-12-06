@@ -5,7 +5,6 @@ import { daysBetween, shiftDay } from '../src/features/achievements/rules';
 import { evaluateWeek, unlockLiveWeekly } from '../src/features/achievements/evaluate';
 import { announceBadges, liveWeeklyStep } from '../src/features/achievements/announce';
 import { setAwardCards, setGroupEnabled } from '../src/features/achievements/repository';
-import { CardCanvas } from '../src/features/achievements/cards-raster';
 import { nextDigestAt } from '../src/features/achievements/digest';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 
@@ -55,8 +54,9 @@ describe('live group badge announcements', () => {
     await Promise.all([announceBadges(f.env, now), announceBadges(f.env, now)]);
     await announceBadges(f.env, now + 600);
     expect(send).toHaveBeenCalledTimes(4);
-    const captions = send.mock.calls.map(([, init]) => ((init as RequestInit).body as FormData).get('caption'));
-    expect(captions).toContain('Чат открыл бейдж «Хор»!\nЧетыре голоса за неделю. Почти хор.');
+    const bodies = send.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(bodies.map(body => body.text)).toContain('🎶 Чат открыл бейдж «Хор»');
+    expect(bodies.every(body => body.disable_notification === true)).toBe(true);
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_awards WHERE announce_at IS NOT NULL')).toEqual([{ n: 0 }]);
 
     vi.setSystemTime(new Date('2026-01-12T00:05:00Z'));
@@ -75,11 +75,11 @@ describe('live group badge announcements', () => {
     const now = Math.floor(Date.now() / 1000);
     await Promise.all([announceBadges(f.env, now), announceBadges(f.env, now)]);
     expect(send).toHaveBeenCalledTimes(1);
-    const form = send.mock.calls[0][1]?.body as FormData;
-    expect(form.get('chat_id')).toBe(String(chat));
-    expect(form.get('caption')).toContain('первооткрыватель');
-    expect(form.get('caption')).toContain('«До завтра»');
-    expect(form.get('caption')).toContain('Два дня подряд в чате. Привычка формируется.');
+    expect(String(send.mock.calls[0][0])).toMatch(/\/sendMessage$/);
+    const body = JSON.parse(String(send.mock.calls[0][1]?.body));
+    expect(body.chat_id).toBe(chat);
+    expect(body.text).toMatch(/^🔁 «До завтра» первым в чате открыл\(а\) /);
+    expect(body.entities).toEqual([expect.objectContaining({ type: 'text_link', url: 'tg://user?id=' + person })]);
     expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at>0'))
       .toEqual([{ user_id: person + 1, digest_at: nextDigestAt(now) }]);
     insert.run(chat, person + 2, 'tomorrow');
@@ -152,19 +152,15 @@ describe('live group badge announcements', () => {
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
   });
 
-  it('requeues a card that failed before dispatch and drops pending ones when the group is disabled', async () => {
+  it('drops pending announcements when the group is disabled', async () => {
     const f = await pending();
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => rateLimited());
-    vi.spyOn(CardCanvas.prototype, 'png').mockRejectedValueOnce(new Error('render failed'));
     await announceBadges(f.env, f.now);
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(4);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: f.now + 300 }]);
-    vi.spyOn(CardCanvas.prototype, 'png').mockImplementationOnce(async () => {
-      await setGroupEnabled(f.db, chat, false);
-      return new Uint8Array(0);
-    });
+    await setGroupEnabled(f.db, chat, false);
     await announceBadges(f.env, f.now + 300);
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(4);
     expect(f.rows('SELECT DISTINCT announce_at FROM achievement_awards')).toEqual([{ announce_at: null }]);
   });
 });

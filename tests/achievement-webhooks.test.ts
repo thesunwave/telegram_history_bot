@@ -7,6 +7,10 @@ import { setEnrolled, setGroupEnabled } from '../src/features/achievements/repos
 import { setConversationConsent, setConversationGroup } from '../src/features/achievements/social';
 import { createRealD1 } from './helpers/real-d1';
 
+/** A compact one-line badge announcement: a sendMessage that opens with the badge emoji. */
+const isAnnouncement = (call: { method: string; payload: Record<string, unknown> }) =>
+  call.method === 'sendMessage' && /^\p{Extended_Pictographic}/u.test(String(call.payload.text));
+
 const group = -135;
 const actor = { id: 42, is_bot: false };
 const groupChat = { id: group, type: 'supergroup' };
@@ -29,7 +33,7 @@ function fixture(path: string) {
     const payload = init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init.body));
     calls.push({ method, payload });
     const result = method === 'getChatMember' ? { status: 'administrator' }
-      : method === 'sendPhoto' ? { message_id: 350 }
+      : method === 'sendPhoto' || method === 'sendMessage' ? { message_id: 350 }
       : method === 'getMyCommands' ? [{ command: 'dashboard' }] : true;
     return Response.json({ ok: true, result });
   }));
@@ -80,7 +84,7 @@ describe('comeback badge', () => {
     expect(await send({ message: text(3, mediaDate + gap) })).toBe(200);
     expect(store.rows('SELECT badge_id,result FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', result: '30 дн. тишины' }]);
-    expect(calls.filter(call => call.method === 'sendPhoto')).toHaveLength(1);
+    expect(calls.filter(isAnnouncement)).toHaveLength(1);
   });
 
   it('uses existing stats and replies once in the same topic by default', async () => {
@@ -103,12 +107,11 @@ describe('comeback badge', () => {
     expect(arrivals).toBe(2);
     expect(await send({ message: text(55, now()) })).toBe(200);
     expect(store.rows('SELECT badge_id,user_id FROM achievement_awards')).toEqual([{ badge_id: 'comeback', user_id: actor.id }]);
-    const photos = calls.filter(call => call.method === 'sendPhoto');
+    const photos = calls.filter(isAnnouncement);
     expect(photos).toHaveLength(1);
     expect(photos[0].payload).toMatchObject({
-      chat_id: String(group), message_thread_id: '300', caption: 'Восстание из ридонли\nМесяц тишины. И тут — тыдыщ.',
-      reply_parameters: JSON.stringify({ message_id: 54, allow_sending_without_reply: false }),
-      photo: expect.objectContaining({ type: 'image/png' }),
+      chat_id: group, message_thread_id: 300, text: '🧟 «Восстание из ридонли». Месяц тишины. И тут — тыдыщ.',
+      reply_parameters: { message_id: 54, allow_sending_without_reply: false }, disable_notification: true,
     });
   });
 
@@ -137,7 +140,7 @@ describe('comeback badge', () => {
     expect(await send({ message: text(71, time) })).toBe(200);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
-    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
+    expect(calls.filter(isAnnouncement)).toEqual([]);
   });
 
   it('uses historical group activity after an album pause and keeps a muted announcement off', async () => {
@@ -152,7 +155,7 @@ describe('comeback badge', () => {
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
     expect(store.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
-    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
+    expect(calls.filter(isAnnouncement)).toEqual([]);
   });
 
   it('automatically awards a return using historical stats before any album has been opened', async () => {
@@ -162,7 +165,7 @@ describe('comeback badge', () => {
     expect(await send({ message: text(62, time) })).toBe(200);
     expect(store.rows('SELECT user_id,badge_id,result FROM achievement_awards'))
       .toEqual([{ user_id: actor.id, badge_id: 'comeback', result: '36 дн. тишины' }]);
-    expect(calls.filter(call => call.method === 'sendPhoto')).toHaveLength(1);
+    expect(calls.filter(isAnnouncement)).toHaveLength(1);
   });
 
   it('starts daily scoring at the next UTC midnight when an earlier message is delivered late', async () => {
@@ -273,7 +276,7 @@ describe('comeback badge', () => {
     await send(callback('cards-off'));
     await send(callback('cards-on'));
     await retryComebackReplies(env, due);
-    expect(calls.filter(call => call.method === 'sendPhoto')).toEqual([]);
+    expect(calls.filter(isAnnouncement)).toEqual([]);
     expect(store.rows('SELECT badge_id,comeback_reply_at FROM achievement_awards'))
       .toEqual([{ badge_id: 'comeback', comeback_reply_at: null }]);
   });
@@ -319,7 +322,7 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     expect(counterFetch).not.toHaveBeenCalled();
     expect(historyPut).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ method: 'sendPhoto', payload: { chat_id: String(group) } });
+    expect(calls[0]).toMatchObject({ method: 'sendMessage', payload: { chat_id: group, text: expect.stringMatching(/^✨ «Искра»/) } });
   });
 
   it('keeps ordinary private /start on the existing dashboard route', async () => {
