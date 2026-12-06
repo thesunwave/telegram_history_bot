@@ -1,20 +1,20 @@
 # Weekly chat quest
 
 One shared goal for the whole chat each week. It rides on the Monday title job: once the closed week is
-verified, the bot settles last week's quest, posts the ceremony, then posts the new quest as its own message.
+verified, the bot posts the ceremony, settles last week's quest, then posts the new quest as its own message.
 
 ## Lifecycle
 
-1. **Start** (Monday, right after the title ceremony). The quest is picked from the pool below, never the
+1. **Start** (Monday, right after the title ceremony; held back while the ceremony is rate limited). The quest is picked from the pool below, never the
    same as last week, with a stable pseudo-random draw per chat and week. Targets come from the chat's last
    four weeks. A chat with fewer than three authors last week gets no quest. Quests start only while award
    cards are on.
 2. **Live progress.** Every 30 minutes the cron re-reads `stats_daily_user` for the open week and edits the
    quest message when the bar moves. No new messages, just an edit.
-3. **Done.** The moment the target is reached, the message turns green and the bot replies to it once:
+3. **Done.** When a progress check sees the target reached, the message gets a ✅ and the bot replies to it once:
    «✅ Квест недели выполнен … 🔥 Квестов подряд: N».
 4. **Close** (next Monday, after verification). An unfinished quest is settled from verified totals: done if
-   it got there in the last hours, otherwise failed, and the message says the streak burned. The next quest's
+   they reach the target (the same reply as above), otherwise failed, and the message says the streak burned. The next quest's
    message opens with last week's outcome.
 
 Streak: `carried` is the streak brought into the week (last week's `streak` if that quest was done in the

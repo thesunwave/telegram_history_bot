@@ -2,8 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { daysBetween, shiftDay } from './calendar';
 import { emptyWeek, doneReply, pickQuest, questRule, questText, type QuestState, type QuestWeek } from './quests';
-import { callTelegram } from './settings';
-import { sendText } from './title-ceremony';
+import { callTelegram, sendText } from './settings';
 
 const SHORT_LEASE = 5 * 60;
 /** Live progress is re-read this often. The message is edited only when its text changes. */
@@ -12,7 +11,7 @@ const QUESTS_PER_RUN = 3;
 const HISTORY_WEEKS = 4;
 
 interface QuestRow extends QuestState {
-  chat_id: number; generation: string; carried: number; post_state: string;
+  chat_id: number; generation: string; post_state: string;
   telegram_message_id: number | null;
 }
 
@@ -61,7 +60,7 @@ async function carriedStreak(db: D1Database, chat: number, week: string, generat
 
 async function render(db: D1Database, quest: QuestRow) {
   const previous = await getQuest(db, quest.chat_id, shiftDay(quest.week, -7));
-  return questText(quest, quest.carried, previous?.generation === quest.generation ? previous : null);
+  return questText(quest, previous?.generation === quest.generation ? previous : null);
 }
 
 async function editQuest(env: Env, quest: QuestRow) {
@@ -91,10 +90,24 @@ export async function closeQuest(env: Env, chat: number, week: string, generatio
   const done = progress >= quest.target;
   const state = done ? 'done' : 'failed';
   const streak = done ? quest.carried + 1 : 0;
+  // A pause during the Monday job replaces the generation; a stale run must not settle or announce.
   const result = await env.DB.prepare(`UPDATE achievement_quests SET state=?,progress=?,streak=?,
-    completed_at=CASE WHEN ?='done' THEN ? ELSE completed_at END WHERE chat_id=? AND week=? AND state='active'`)
-    .bind(state, progress, streak, state, Math.floor(Date.now() / 1000), chat, week).run();
-  if (result.meta.changes && announce && rule) await editQuest(env, { ...quest, state, progress, streak });
+    completed_at=CASE WHEN ?='done' THEN ? ELSE completed_at END
+    WHERE chat_id=? AND week=? AND state='active' AND generation=? AND ${activeGroup}`)
+    .bind(state, progress, streak, state, Math.floor(Date.now() / 1000), chat, week, generation, chat, generation).run();
+  if (!result.meta.changes || !announce || !rule) return;
+  const settled = { ...quest, state, progress, streak } as QuestRow;
+  await editQuest(env, settled);
+  if (done) await celebrate(env, settled);
+}
+
+/** One reply to the quest message. Sent after the state change, so it is never replayed. */
+async function celebrate(env: Env, quest: QuestRow) {
+  if (quest.post_state !== 'sent') return;
+  const reply = await sendText(env, quest.chat_id, doneReply(quest), [], quest.telegram_message_id ? {
+    reply_parameters: { message_id: quest.telegram_message_id, allow_sending_without_reply: true },
+  } : {});
+  if (reply.status !== 'sent') console.warn({ event: 'quest_done_reply', status: reply.status });
 }
 
 /**
@@ -149,10 +162,7 @@ async function completeQuest(env: Env, quest: QuestRow, progress: number, now: n
   if (!result.meta.changes) return;
   const done = { ...quest, state: 'done' as const, progress, streak };
   await editQuest(env, done);
-  const reply = await sendText(env, quest.chat_id, doneReply(done), [], quest.telegram_message_id ? {
-    reply_parameters: { message_id: quest.telegram_message_id, allow_sending_without_reply: true },
-  } : {});
-  if (reply.status !== 'sent') console.warn({ event: 'quest_done_reply', status: reply.status });
+  await celebrate(env, done);
 }
 
 /**
@@ -183,8 +193,8 @@ export async function questStep(env: Env, now: number) {
       const moved = await env.DB.prepare(`UPDATE achievement_quests SET progress=?
         WHERE chat_id=? AND week=? AND state='active'`).bind(progress, quest.chat_id, quest.week).run();
       if (moved.meta.changes) await editQuest(env, { ...quest, progress });
-    } catch {
-      console.warn('Quest progress deferred');
+    } catch (error) {
+      console.warn({ event: 'quest_progress', status: 'deferred', error: error instanceof Error ? error.name : 'unknown' });
     }
   }
 }

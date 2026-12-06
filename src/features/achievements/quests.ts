@@ -180,6 +180,8 @@ function fill(template: string, rule: QuestRule, target: number, progress: numbe
 export interface QuestState {
   quest_id: string; week: string; target: number; baseline: number; progress: number;
   state: 'active' | 'done' | 'failed'; streak: number;
+  /** The streak brought into the week; a failure burns it. */
+  carried: number;
 }
 
 const dateLabel = (day: string) => day.slice(8, 10) + '.' + day.slice(5, 7);
@@ -199,16 +201,16 @@ export function previousLine(previous: QuestState | null): string {
   const rule = questRule(previous.quest_id);
   if (!rule) return '';
   if (previous.state === 'done') return '✅ Прошлый квест выполнен. Серия растёт.';
-  const burned = previous.streak > 0 ? ' Серия в ' + plural(previous.streak, ['квест', 'квеста', 'квестов']) + ' сгорела.' : '';
+  const burned = previous.carried > 0 ? ' Серия в ' + plural(previous.carried, ['квест', 'квеста', 'квестов']) + ' сгорела.' : '';
   return '❌ Прошлый квест провален: ' + fill(rule.copy.failed, rule, previous.target, previous.progress, previous.baseline)
     + burned;
 }
 
 /**
  * The quest message. It is edited in place as progress grows, and again when the quest closes.
- * `carried` is the streak the chat brings into this week.
  */
-export function questText(quest: QuestState, carried: number, previous: QuestState | null): string {
+export function questText(quest: QuestState, previous: QuestState | null): string {
+  const carried = quest.carried;
   const rule = questRule(quest.quest_id)!;
   const head = '🎯 Квест недели · ' + dateLabel(quest.week) + '–' + shiftLabel(quest.week, 6);
   const before = previousLine(previous);

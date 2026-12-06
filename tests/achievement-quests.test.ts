@@ -49,7 +49,7 @@ describe('quest rules', () => {
     const first = pickQuest(chat, week2, history)!;
     expect(pickQuest(chat, week2, history)).toEqual(first);
     for (let i = 0; i < 20; i++) {
-      expect(pickQuest(chat - i, week2, history, first.quest_id)?.quest_id).not.toBe(first.quest_id);
+      expect(pickQuest(chat - i, week2, history, first.quest_id)!.quest_id).not.toBe(first.quest_id);
     }
     expect(pickQuest(chat, week2, [week({ authors: 2 })])).toBeNull();
     expect(pickQuest(chat, week2, [])).toBeNull();
@@ -59,17 +59,17 @@ describe('quest rules', () => {
     expect(progressBar(23, 60)).toBe('▓▓▓░░░░░░░ 23 / 60');
     expect(progressBar(90, 60)).toBe('▓▓▓▓▓▓▓▓▓▓ 60 / 60');
     const quest: QuestState = { quest_id: 'messages', week: week2, target: 500, baseline: 412, progress: 120,
-      state: 'active', streak: 0 };
-    const open = questText(quest, 3, { ...quest, week: week1, state: 'done', streak: 3 });
+      state: 'active', streak: 0, carried: 3 };
+    const open = questText(quest, { ...quest, week: week1, state: 'done', streak: 3, carried: 2 });
     expect(open).toContain('🎯 Квест недели · 12.01–18.01');
     expect(open).toContain('✅ Прошлый квест выполнен.');
     expect(open).toContain('Наболтать 500 сообщений за неделю. На прошлой вышло 412 сообщений');
     expect(open).toContain('▓▓░░░░░░░░ 120 / 500');
     expect(open).toContain('🔥 Квестов подряд: 3');
-    const failed = questText({ ...quest, state: 'failed' }, 3, null);
+    const failed = questText({ ...quest, state: 'failed' }, null);
     expect(failed).toContain('❌ Провалено. Наскребли 120 из 500 сообщений.');
     expect(failed).toContain('Серия в 3 квеста сгорела.');
-    const singers = questText({ ...quest, quest_id: 'singers', target: 3, progress: 1, state: 'failed' }, 0, null);
+    const singers = questText({ ...quest, quest_id: 'singers', target: 3, progress: 1, state: 'failed', carried: 0 }, null);
     expect(singers).toContain('Голос подали только 1, а нужно было 3 человека.');
   });
 });
@@ -187,7 +187,24 @@ describe('weekly quest job', () => {
     expect(closing.body.text).toContain('Серия в 2 квеста сгорела.');
     const next = quests(calls).filter(call => call.method === 'sendMessage').pop()!;
     expect(next.body.text).toContain('❌ Прошлый квест провален');
+    expect(next.body.text).toContain('Серия в 2 квеста сгорела.');
     expect(next.body.text).toContain('🔥 Серия: 0.');
+  });
+
+  it('celebrates a quest that only reaches its target in the verified close', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.verify(week1);
+    const calls = telegram();
+    await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
+    f.sqlite.prepare(`UPDATE achievement_quests SET quest_id='messages',target=200 WHERE week=?`).run(week2);
+    f.busyWeek(week2);
+    f.verify(week2);
+    await titleStep(f.env, new Date(ceremonyTime(week2) * 1000));
+    expect(f.rows('SELECT state,streak FROM achievement_quests WHERE week=?', [week2]))
+      .toEqual([{ state: 'done', streak: 1 }]);
+    expect(calls.filter(call => call.body.text?.startsWith('✅ Квест недели выполнен'))).toHaveLength(1);
   });
 
   it('stays out of quiet chats and chats with announcements off', async () => {

@@ -2,7 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { mondayOf, shiftDay } from './calendar';
 import { closeQuest, startQuest } from './quest-job';
-import { roleOf } from './settings';
+import { roleOf, sendText } from './settings';
 import { pickHolders, plural, streakPhrase, TITLES, type Holder, type TitleRule, type WeekStat } from './titles';
 
 const HOUR = 3600;
@@ -157,31 +157,6 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
     WHERE chat_id=? AND user_id IN (${ids.map(() => '?').join(',')})`).bind(chat, ...ids)
     .all<{ user_id: number; username: string }>();
   return new Map(results.filter(row => row.username).map(row => [row.user_id, row.username.slice(0, 64)]));
-}
-
-export type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
-
-export async function sendText(env: Env, chat: number, text: string, entities: unknown[],
-  extra: Record<string, unknown> = {}): Promise<Sent> {
-  try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities, ...extra }),
-    });
-    const data = await response.json() as {
-      ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
-    };
-    const id = data?.result?.message_id;
-    if (response.ok && data?.ok === true && typeof id === 'number') return { status: 'sent', messageId: id };
-    if (data?.ok === false && data.error_code === 429) {
-      return { status: 'retry', retryAfter: Math.max(1, Number(data.parameters?.retry_after) || 60) };
-    }
-    if (data?.ok === false && data.error_code && data.error_code < 500) return { status: 'rejected' };
-    return { status: 'unknown' };
-  } catch {
-    // A lost reply can follow a delivered message. Never replay it.
-    return { status: 'unknown' };
-  }
 }
 
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
