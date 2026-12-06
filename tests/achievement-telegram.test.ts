@@ -20,6 +20,7 @@ describe('Telegram achievement collections', () => {
   let photoOutcome: 'sent' | 'rejected' | 'unknown';
   let textConfirmed: boolean;
   let sentId = 45;
+  let editGone = false;
   const sent: Array<Record<string, unknown>> = [];
   const alerts: Array<Record<string, unknown>> = [];
   const photos: FormData[] = [];
@@ -42,6 +43,7 @@ describe('Telegram achievement collections', () => {
     photoOutcome = 'sent';
     textConfirmed = true;
     sentId = 45;
+    editGone = false;
     webhookFilters = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body: string }) => {
       const method = url.split('/').pop()!;
@@ -50,6 +52,9 @@ describe('Telegram achievement collections', () => {
       if (method === 'getChatMember') return Response.json({ ok: true, result: { status: role } });
       if (method === 'getWebhookInfo') return Response.json({ ok: true,
         result: { url: 'https://example.test/webhook', allowed_updates: webhookFilters } });
+      if (method === 'editMessageText' && editGone) {
+        return Response.json({ ok: false, description: 'Bad Request: message to edit not found' }, { status: 400 });
+      }
       if (method === 'sendMessage' || method === 'editMessageText') {
         sent.push(JSON.parse(init.body));
         if (!textConfirmed) return Response.json({ ok: false }, { status: 503 });
@@ -160,6 +165,26 @@ describe('Telegram achievement collections', () => {
     expect(JSON.parse(String(deletion[1]?.body))).toEqual({ chat_id: group, message_id: 100 });
     expect(database.rows('SELECT chat_id, message_id FROM achievement_collection_messages'))
       .toEqual([{ chat_id: group, message_id: 101 }]);
+
+    // Someone deleted the collection: concurrent presses replace it once.
+    editGone = true;
+    sentId = 102;
+    const before = methods.filter(m => m === 'sendMessage').length;
+    await Promise.all([1, 2, 3].map(() => handleAchievementUpdate(env, fromPhoto())));
+    expect(methods.filter(m => m === 'sendMessage').length - before).toBe(1);
+    expect(database.rows('SELECT message_id FROM achievement_collection_messages')).toEqual([{ message_id: 102 }]);
+  });
+
+  it('releases the collection claim when sending fails', async () => {
+    await setGroupEnabled(database.db, group, true);
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    textConfirmed = false;
+    await expect(handleAchievementUpdate(env, command('/achievements', group))).rejects.toThrow();
+    textConfirmed = true;
+    sentId = 200;
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(methods.filter(m => m === 'sendMessage')).toHaveLength(2);
+    expect(database.rows('SELECT message_id FROM achievement_collection_messages')).toEqual([{ message_id: 200 }]);
   });
 
   it('checks admin privileges on every group switch and offers the scoped private link', async () => {
