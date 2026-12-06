@@ -2,7 +2,7 @@ import type { Env } from '../../core/env';
 import { isForwardedMessage } from '../../api/update';
 import { groupCollection, personalAlbum } from './album';
 import { collectionCard, personalCard, sendCard } from './cards';
-import { postGroupCollection } from './collection-message';
+import { adoptGroupCollection, postGroupCollection } from './collection-message';
 import { awardLine } from './flavor';
 import { setSpicyTitles } from './title-ceremony';
 import {
@@ -326,6 +326,7 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
   if (edit) {
     // No fallback to sendMessage: a lost response after an applied edit would duplicate the collection.
     await callTelegram(env, 'editMessageText', { chat_id: chat.id, message_id: msg!.message_id, text: view.text, reply_markup });
+    if (chat.type !== 'private') await adoptGroupCollection(env, chat.id, msg!.message_id!);
     return true;
   }
   if (chat.type !== 'private' && 'collection' in view && view.collection) {

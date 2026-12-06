@@ -64,3 +64,13 @@ export async function postGroupCollection(env: Env, chatId: number, post: Post, 
     }
   }
 }
+
+/**
+ * Track a collection edited in place when the group has none tracked yet, such as one posted before
+ * this registry existed, so the next fresh collection replaces it. It does not start a cooldown.
+ */
+export async function adoptGroupCollection(env: Env, chatId: number, messageId: number) {
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return;
+  await env.DB.prepare(`INSERT INTO achievement_collection_messages(chat_id,message_id,sent_at) VALUES(?,?,0)
+    ON CONFLICT(chat_id) DO NOTHING`).bind(chatId, messageId).run();
+}

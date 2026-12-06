@@ -151,7 +151,7 @@ describe('Telegram achievement collections', () => {
     expect(methods.at(-1)).toBe('sendMessage');
     expect(sent.at(-1)).toMatchObject({ chat_id: group, disable_notification: true });
     // A burst of taps refreshes the same message.
-    for (let i = 0; i < 3; i++) await handleAchievementUpdate(env, fromPhoto());
+    await Promise.all(Array.from({ length: 3 }, () => handleAchievementUpdate(env, fromPhoto())));
     expect(methods.filter(m => m === 'sendMessage')).toHaveLength(1);
     expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 100 });
     expect(methods).not.toContain('deleteMessage');
@@ -173,6 +173,16 @@ describe('Telegram achievement collections', () => {
     await Promise.all([1, 2, 3].map(() => handleAchievementUpdate(env, fromPhoto())));
     expect(methods.filter(m => m === 'sendMessage').length - before).toBe(1);
     expect(database.rows('SELECT message_id FROM achievement_collection_messages')).toEqual([{ message_id: 102 }]);
+  });
+
+  it('adopts a collection posted before tracking so the next one replaces it', async () => {
+    await setGroupEnabled(database.db, group, true);
+    await handleAchievementUpdate(env, forward('ach:group:' + group, group));
+    expect(methods.at(-1)).toBe('editMessageText');
+    sentId = 300;
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(methods.slice(-2)).toEqual(['sendMessage', 'deleteMessage']);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]?.body))).toEqual({ chat_id: group, message_id: 45 });
   });
 
   it('releases the collection claim when sending fails', async () => {
