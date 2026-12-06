@@ -121,20 +121,22 @@ describe('Monday title job', () => {
       return Response.json({ ok: true, result: { message_id: sent.length } });
     });
 
+    // The weekly quest message follows each ceremony; only ceremonies are checked here.
+    const ceremonies = () => sent.filter(message => message.text.startsWith('🏆'));
     // Too early on Monday: nothing happens.
     await titleStep(f.env, new Date((ceremonyTime(week1) - 60) * 1000));
     expect(sent).toHaveLength(0);
     await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
     await titleStep(f.env, new Date(ceremonyTime(week1) * 1000 + 600_000));
-    expect(sent).toHaveLength(1);
-    expect(sent[0].text).toContain('Вася — Сапожник недели: 14 матерных слов.');
-    expect(sent[0].text).toContain('Вася — Флудер недели: 70 сообщений.');
+    expect(ceremonies()).toHaveLength(1);
+    expect(ceremonies()[0].text).toContain('Вася — Сапожник недели: 14 матерных слов.');
+    expect(ceremonies()[0].text).toContain('Вася — Флудер недели: 70 сообщений.');
 
     await titleStep(f.env, new Date(ceremonyTime(week2) * 1000));
-    expect(sent).toHaveLength(2);
-    expect(sent[1].text).toContain('Маша вырывает титул Сапожника: 21 матерное слово.');
+    expect(ceremonies()).toHaveLength(2);
+    expect(ceremonies()[1].text).toContain('Маша вырывает титул Сапожника: 21 матерное слово.');
     // Tied on messages: the defending flooder keeps the title.
-    expect(sent[1].text).toContain('Вася вторую неделю подряд Флудер: 70 сообщений. Отберите');
+    expect(ceremonies()[1].text).toContain('Вася вторую неделю подряд Флудер: 70 сообщений. Отберите');
     expect(f.rows(`SELECT title_id,user_id,streak FROM achievement_titles WHERE week=? ORDER BY title_id`, [week2]))
       .toEqual([
         { title_id: 'columnist', user_id: vasya, streak: 2 },

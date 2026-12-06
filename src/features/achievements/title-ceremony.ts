@@ -1,7 +1,8 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { mondayOf, shiftDay } from './calendar';
-import { roleOf } from './settings';
+import { closeQuest, startQuest } from './quest-job';
+import { roleOf, sendText } from './settings';
 import { pickHolders, plural, streakPhrase, TITLES, type Holder, type TitleRule, type WeekStat } from './titles';
 
 const HOUR = 3600;
@@ -158,30 +159,6 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
   return new Map(results.filter(row => row.username).map(row => [row.user_id, row.username.slice(0, 64)]));
 }
 
-type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
-
-async function sendText(env: Env, chat: number, text: string, entities: unknown[]): Promise<Sent> {
-  try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities }),
-    });
-    const data = await response.json() as {
-      ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
-    };
-    const id = data?.result?.message_id;
-    if (response.ok && data?.ok === true && typeof id === 'number') return { status: 'sent', messageId: id };
-    if (data?.ok === false && data.error_code === 429) {
-      return { status: 'retry', retryAfter: Math.max(1, Number(data.parameters?.retry_after) || 60) };
-    }
-    if (data?.ok === false && data.error_code && data.error_code < 500) return { status: 'rejected' };
-    return { status: 'unknown' };
-  } catch {
-    // A lost reply can follow a delivered message. Never replay it.
-    return { status: 'unknown' };
-  }
-}
-
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
   AND g.enabled=1 AND g.award_cards=1 AND g.generation=?)`;
 
@@ -217,7 +194,12 @@ async function crownGroup(env: Env, group: { chat_id: number; generation: string
   const spicy = Boolean(group.spicy_titles);
   await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.award_cards));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
-  return retry ?? nextWeek;
+  // Telegram's rate limit is per chat: a limited ceremony holds the quest back until its own retry.
+  if (retry !== null) return retry;
+  // The quest shares the verified week: close last week's, then open the new one right after the titles.
+  const announce = Boolean(group.award_cards);
+  await closeQuest(env, group.chat_id, week, group.generation, announce);
+  return (await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now)) ?? nextWeek;
 }
 
 /** Process one due group per run. Each group's lease keeps concurrent runs apart. */

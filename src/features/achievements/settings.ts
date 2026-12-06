@@ -93,3 +93,29 @@ export async function groupPicker(env: Env, owner: number, before = 0): Promise<
   return { text: buttons.length ? 'Мои коллекции · выберите группу.' :
     'Пока нет доступных коллекций. Откройте /achievements в своей группе и нажмите «Мои бейджи».', buttons };
 }
+
+/** Send a text message. Never retried on an ambiguous outcome. */
+export type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; retryAfter: number } | { status: 'rejected' | 'unknown' };
+
+export async function sendText(env: Env, chat: number, text: string, entities: unknown[],
+  extra: Record<string, unknown> = {}): Promise<Sent> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, text, entities, ...extra }),
+    });
+    const data = await response.json() as {
+      ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
+    };
+    const id = data?.result?.message_id;
+    if (response.ok && data?.ok === true && typeof id === 'number') return { status: 'sent', messageId: id };
+    if (data?.ok === false && data.error_code === 429) {
+      return { status: 'retry', retryAfter: Math.max(1, Number(data.parameters?.retry_after) || 60) };
+    }
+    if (data?.ok === false && data.error_code && data.error_code < 500) return { status: 'rejected' };
+    return { status: 'unknown' };
+  } catch {
+    // A lost reply can follow a delivered message. Never replay it.
+    return { status: 'unknown' };
+  }
+}
