@@ -1,6 +1,24 @@
 import type { Env } from '../../core/env';
 import { callTelegram } from './settings';
 
+/** Edit a message and tell a missing message apart from an unknown outcome, which must never cause a resend. */
+async function editCollection(env: Env, chatId: number, messageId: number, post: Post): Promise<'ok' | 'gone' | 'unknown'> {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/editMessageText`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: post.text, reply_markup: post.reply_markup }),
+    });
+    const data = await response.json() as { ok?: boolean; description?: string };
+    if (data?.ok === true) return 'ok';
+    const description = data?.description || '';
+    if (description.startsWith('Bad Request: message is not modified')) return 'ok';
+    if (response.status === 400 && /message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i.test(description)) {
+      return 'gone';
+    }
+  } catch { /* The edit may have been applied: treat as unknown. */ }
+  return 'unknown';
+}
+
 /** Taps within this window refresh the latest collection instead of posting another one. */
 export const COLLECTION_COOLDOWN_SECONDS = 30;
 
@@ -27,17 +45,12 @@ export async function postGroupCollection(env: Env, chatId: number, post: Post, 
     // Another request is sending right now: its message is the one people will see.
     if (!latest || latest.message_id <= 0) return;
     previous = latest.message_id;
-    try {
-      await callTelegram(env, 'editMessageText', {
-        chat_id: chatId, message_id: previous, text: post.text, reply_markup: post.reply_markup,
-      });
-      return;
-    } catch {
-      // The latest message is gone or uneditable. Only one request may replace it.
-      const replace = await env.DB.prepare(`UPDATE achievement_collection_messages SET message_id=-message_id, sent_at=?
-        WHERE chat_id=? AND message_id=?`).bind(second, chatId, previous).run();
-      if (!replace.meta?.changes) return;
-    }
+    // Only a message Telegram reports as missing is replaced: a lost response may hide an applied edit.
+    if (await editCollection(env, chatId, previous, post) !== 'gone') return;
+    // Only one request may replace it.
+    const replace = await env.DB.prepare(`UPDATE achievement_collection_messages SET message_id=-message_id, sent_at=?
+      WHERE chat_id=? AND message_id=?`).bind(second, chatId, previous).run();
+    if (!replace.meta?.changes) return;
   }
   let message: { message_id?: number } | undefined;
   try {
@@ -49,13 +62,20 @@ export async function postGroupCollection(env: Env, chatId: number, post: Post, 
   } catch (error) {
     // Release the claim so the next request can try again instead of waiting out the cooldown.
     await env.DB.prepare(`UPDATE achievement_collection_messages SET message_id=?, sent_at=0
-      WHERE chat_id=? AND message_id=?`).bind(previous, chatId, -previous).run();
+      WHERE chat_id=? AND message_id=? AND sent_at=?`).bind(previous, chatId, -previous, second).run();
     throw error;
   }
   const id = message?.message_id;
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return;
-  await env.DB.prepare(`INSERT INTO achievement_collection_messages(chat_id,message_id,sent_at) VALUES(?,?,?)
-    ON CONFLICT(chat_id) DO UPDATE SET message_id=excluded.message_id`).bind(chatId, id, second).run();
+  // The claim's sent_at is its ownership token. A slower sender whose claim was taken over removes its own message.
+  const owned = await env.DB.prepare(`UPDATE achievement_collection_messages SET message_id=?
+    WHERE chat_id=? AND sent_at=? AND message_id<=0`).bind(id, chatId, second).run();
+  if (!owned.meta?.changes) {
+    try { await callTelegram(env, 'deleteMessage', { chat_id: chatId, message_id: id }); } catch {
+      console.warn('Superseded achievement collection could not be deleted');
+    }
+    return;
+  }
   if (previous && previous !== id) {
     try {
       await callTelegram(env, 'deleteMessage', { chat_id: chatId, message_id: previous });

@@ -166,6 +166,14 @@ describe('Telegram achievement collections', () => {
     expect(database.rows('SELECT chat_id, message_id FROM achievement_collection_messages'))
       .toEqual([{ chat_id: group, message_id: 101 }]);
 
+    // An edit with an unknown outcome may have been applied: never resend.
+    textConfirmed = false;
+    const sends = methods.filter(m => m === 'sendMessage').length;
+    await handleAchievementUpdate(env, fromPhoto());
+    expect(methods.at(-1)).toBe('editMessageText');
+    expect(methods.filter(m => m === 'sendMessage').length).toBe(sends);
+    textConfirmed = true;
+
     // Someone deleted the collection: concurrent presses replace it once.
     editGone = true;
     sentId = 102;
@@ -183,6 +191,13 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, command('/achievements', group));
     expect(methods.slice(-2)).toEqual(['sendMessage', 'deleteMessage']);
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]?.body))).toEqual({ chat_id: group, message_id: 45 });
+  });
+
+  it('shows a stale badge button as a popup instead of replacing the collection', async () => {
+    await setGroupEnabled(database.db, group, true);
+    await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':no-such-badge', group));
+    expect(methods).toEqual(['getChatMember', 'answerCallbackQuery']);
+    expect(alerts.at(-1)).toMatchObject({ text: 'Эта кнопка устарела. Откройте /achievements.', show_alert: true });
   });
 
   it('releases the collection claim when sending fails', async () => {

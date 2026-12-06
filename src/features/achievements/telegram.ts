@@ -108,6 +108,8 @@ async function groupAction(
   if (action === 'group-card') {
     // A text message cannot become a photo, so the badge details replace the collection text.
     // The back button carries the administrator's keyboard so a member's visit does not drop it.
+    // A stale or malformed button is an error, not a collection: it must not replace the shared message.
+    if (!GROUP_BADGES.some(badge => badge.id === request.extra)) return { text: 'Эта кнопка устарела. Откройте /achievements.' };
     const details = await inspect(env, group, 0, request.extra);
     const back = button('← Коллекция чата', 'group', group, hasAdminKeyboard(shared) ? 'admin' : undefined);
     return details && { ...details, buttons: [[back]], collection: true };
