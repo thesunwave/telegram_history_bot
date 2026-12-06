@@ -10,9 +10,13 @@ describe('badge flavor lines', () => {
     }
   });
 
-  it('drops results that only repeat dates and keeps real evidence', () => {
+  it('drops results that only repeat the badge and keeps real evidence', () => {
     expect(awardLine('tomorrow', '2026-12-01 — 2026-12-02')).toBe('Два дня подряд в чате. Привычка формируется.');
-    expect(awardLine('three-shifts', 'Разных смен: 3')).toBe('Утро, день, ночь — всегда на связи.\nРазных смен: 3');
+    expect(awardLine('three-shifts', 'Разных смен: 3')).toBe('Утро, день, ночь — всегда на связи.');
+    expect(awardLine('relay-cup', 'Разных лидеров: 3')).toBe('Три разных лидера дня за неделю.');
+    expect(awardLine('spark', 'Ответивших участников · 3')).toBe('Одно сообщение — три ответа.');
+    expect(awardLine('podcast', '61 мин 5 с, записей: 12'))
+      .toBe('Час голосовых за неделю. Это уже подкаст.\n61 мин 5 с, записей: 12');
     expect(awardLine(COMEBACK.id, '45 дн. тишины')).toBe('45 дн. тишины');
   });
 });
