@@ -32,9 +32,13 @@ async function fixture() {
 }
 
 const ok = () => Response.json({ ok: true, result: { message_id: 5 } });
-const messages = (send: { mock: { calls: unknown[][] } }) => send.mock.calls
-  .filter(([url]) => String(url).endsWith('/sendMessage'))
-  .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+const isDigest = (init: unknown) => String(JSON.parse(String((init as RequestInit).body)).text).startsWith('Бейджи за день');
+const sends = (send: { mock: { calls: unknown[][] } }) => send.mock.calls
+  .filter(([url]) => String(url).endsWith('/sendMessage'));
+// The evening digest messages, and the instant one-line announcements for first finders.
+const messages = (send: { mock: { calls: unknown[][] } }) => sends(send)
+  .filter(([, init]) => isDigest(init)).map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+const instant = (send: { mock: { calls: unknown[][] } }) => sends(send).filter(([, init]) => !isDigest(init));
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -71,7 +75,7 @@ describe('evening badge digest', () => {
     const morning = slot - 8 * 3600;
     await announceBadges(f.env, morning);
     // The earliest holder of each badge keeps the instant photo: Первый and Коля.
-    const photos = send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'));
+    const photos = instant(send);
     expect(photos).toHaveLength(2);
     expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at>0 ORDER BY user_id'))
       .toEqual([{ user_id: masha, digest_at: slot }, { user_id: petya, digest_at: slot }]);
@@ -84,7 +88,7 @@ describe('evening badge digest', () => {
     const [digest, ...rest] = messages(send);
     expect(rest).toHaveLength(0);
     expect(digest.chat_id).toBe(chat);
-    expect(digest.text).toBe('Бейджи за день\n\n🏅 «До завтра» — Маша, Петя, Участник\nЕсть у 4 из 5');
+    expect(digest.text).toBe('Бейджи за день\n\n🔁 «До завтра» — Маша, Петя, Участник\nЕсть у 4 из 5');
     expect(digest.entities.map((e: { offset: number; length: number; url: string }) =>
       [digest.text.slice(e.offset, e.offset + e.length), e.url])).toEqual([
       ['Маша', 'tg://user?id=' + masha], ['Петя', 'tg://user?id=' + petya], ['Участник', 'tg://user?id=' + quiet],
@@ -124,7 +128,7 @@ describe('evening badge digest', () => {
     // Same day and second as Маша, but a smaller user id: it would sort first.
     f.award(first, 'tomorrow', '2026-12-02', slot - 100);
     await announceBadges(f.env, slot - 40);
-    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    expect(instant(send)).toHaveLength(1);
     expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at>0')).toEqual([{ user_id: first }]);
   });
 
@@ -165,9 +169,9 @@ describe('evening badge digest', () => {
       return prepare(sql);
     } } as typeof f.db;
     await announceBadges({ ...f.env, DB: db }, slot - 900);
-    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    expect(instant(send)).toHaveLength(1);
     await announceBadges(f.env, slot - 800);
-    expect(send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'))).toHaveLength(1);
+    expect(instant(send)).toHaveLength(1);
     expect(f.rows('SELECT user_id FROM achievement_awards WHERE digest_at>0')).toEqual([{ user_id: masha }]);
   });
 
@@ -191,8 +195,8 @@ describe('evening badge digest', () => {
     f.award(first, 'tomorrow', '2026-12-01');
     f.award(masha, 'tomorrow', '2026-12-02');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      String(url).endsWith('/sendPhoto')
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) =>
+      !isDigest(init)
         ? Response.json({ ok: false, error_code: 429, parameters: { retry_after: 7200 } }, { status: 429 })
         : ok());
     // The retry is scheduled from the real clock and only within a day of live_at. Pin the clock
@@ -206,7 +210,7 @@ describe('evening badge digest', () => {
     expect(messages(send)).toHaveLength(1);
     send.mockImplementation(async () => ok());
     await announceBadges(f.env, retry);
-    const photos = send.mock.calls.filter(([url]) => String(url).endsWith('/sendPhoto'));
+    const photos = instant(send);
     expect(photos).toHaveLength(2);
     expect(f.rows('SELECT digest_at FROM achievement_awards WHERE user_id=?', [first])).toEqual([{ digest_at: null }]);
   });

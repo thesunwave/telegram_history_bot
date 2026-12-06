@@ -19,7 +19,10 @@ describe('Telegram achievement collections', () => {
   let webhookFilters: string[];
   let photoOutcome: 'sent' | 'rejected' | 'unknown';
   let textConfirmed: boolean;
+  let sentId = 45;
+  let editGone = false;
   const sent: Array<Record<string, unknown>> = [];
+  const alerts: Array<Record<string, unknown>> = [];
   const photos: FormData[] = [];
   const methods: string[] = [];
   const owner = 177, group = -223;
@@ -35,17 +38,23 @@ describe('Telegram achievement collections', () => {
     database = createRealD1();
     env = { TOKEN: 'test-token', TELEGRAM_BOT_USERNAME: 'example_bot', DB: database.db,
       HISTORY: { get: async () => ({ title: 'Закрытый тестовый чат' }) } } as unknown as Env;
-    sent.length = photos.length = methods.length = 0;
+    sent.length = photos.length = methods.length = alerts.length = 0;
     role = 'member';
     photoOutcome = 'sent';
     textConfirmed = true;
+    sentId = 45;
+    editGone = false;
     webhookFilters = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body: string }) => {
       const method = url.split('/').pop()!;
       methods.push(method);
+      if (method === 'answerCallbackQuery') alerts.push(JSON.parse(init.body));
       if (method === 'getChatMember') return Response.json({ ok: true, result: { status: role } });
       if (method === 'getWebhookInfo') return Response.json({ ok: true,
         result: { url: 'https://example.test/webhook', allowed_updates: webhookFilters } });
+      if (method === 'editMessageText' && editGone) {
+        return Response.json({ ok: false, description: 'Bad Request: message to edit not found' }, { status: 400 });
+      }
       if (method === 'sendMessage' || method === 'editMessageText') {
         sent.push(JSON.parse(init.body));
         if (!textConfirmed) return Response.json({ ok: false }, { status: 503 });
@@ -55,7 +64,7 @@ describe('Telegram achievement collections', () => {
         if (photoOutcome === 'rejected') return Response.json({ ok: false, error_code: 403 }, { status: 403 });
         if (photoOutcome === 'unknown') throw new Error('disconnected after upload');
       }
-      return Response.json({ ok: true, result: { message_id: 45 } });
+      return Response.json({ ok: true, result: { message_id: method === 'sendMessage' ? sentId : 45 } });
     }));
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); database.sqlite.close(); });
@@ -102,7 +111,7 @@ describe('Telegram achievement collections', () => {
         message: { ...update.callback_query.message, ...(keyboard ? { reply_markup: keyboard } : {}) } } };
     };
     await handleAchievementUpdate(env, press('ach:group:' + group, adminKeyboard));
-    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'editMessageText']);
+    expect(methods).toEqual(['getChatMember', 'answerCallbackQuery', 'editMessageText']);
     expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 45 });
     expect(sent.at(-1)?.text).toContain('Коллекция чата');
     expect(JSON.stringify(sent.at(-1))).toContain('ach:off:' + group);
@@ -114,8 +123,8 @@ describe('Telegram achievement collections', () => {
 
     role = 'member';
     await handleAchievementUpdate(env, press('ach:off:' + group, adminKeyboard));
-    expect(methods.at(-1)).toBe('sendMessage');
-    expect(sent.at(-1)?.text).toBe('Менять настройки может администратор группы.');
+    expect(methods.at(-1)).toBe('answerCallbackQuery');
+    expect(alerts.at(-1)).toEqual({ callback_query_id: 'q', text: 'Менять настройки может администратор группы.', show_alert: true });
 
     const photo = press('ach:group:' + group);
     delete (photo.callback_query.message as { text?: string }).text;
@@ -125,6 +134,82 @@ describe('Telegram achievement collections', () => {
     textConfirmed = false;
     await expect(handleAchievementUpdate(env, press('ach:group:' + group))).rejects.toThrow();
     expect(methods.at(-1)).toBe('editMessageText');
+  });
+
+  it('keeps one shared collection per group instead of piling up new messages', async () => {
+    await setGroupEnabled(database.db, group, true);
+    const fromPhoto = () => {
+      const update = forward('ach:group:' + group, group);
+      const message = { ...update.callback_query.message } as { text?: string; photo?: unknown };
+      delete message.text;
+      message.photo = [{}];
+      return { callback_query: { ...update.callback_query, message } };
+    };
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    sentId = 100;
+    await handleAchievementUpdate(env, fromPhoto());
+    expect(methods.at(-1)).toBe('sendMessage');
+    expect(sent.at(-1)).toMatchObject({ chat_id: group, disable_notification: true });
+    // A burst of taps refreshes the same message.
+    await Promise.all(Array.from({ length: 3 }, () => handleAchievementUpdate(env, fromPhoto())));
+    expect(methods.filter(m => m === 'sendMessage')).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 100 });
+    expect(methods).not.toContain('deleteMessage');
+
+    // Later, a fresh collection replaces the previous one.
+    now.mockReturnValue(1_800_000_060_000);
+    sentId = 101;
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(methods.slice(-2)).toEqual(['sendMessage', 'deleteMessage']);
+    const deletion = vi.mocked(fetch).mock.calls.at(-1)!;
+    expect(JSON.parse(String(deletion[1]?.body))).toEqual({ chat_id: group, message_id: 100 });
+    expect(database.rows('SELECT chat_id, message_id FROM achievement_collection_messages'))
+      .toEqual([{ chat_id: group, message_id: 101 }]);
+
+    // An edit with an unknown outcome may have been applied: never resend.
+    textConfirmed = false;
+    const sends = methods.filter(m => m === 'sendMessage').length;
+    await handleAchievementUpdate(env, fromPhoto());
+    expect(methods.at(-1)).toBe('editMessageText');
+    expect(methods.filter(m => m === 'sendMessage').length).toBe(sends);
+    textConfirmed = true;
+
+    // Someone deleted the collection: concurrent presses replace it once.
+    editGone = true;
+    sentId = 102;
+    const before = methods.filter(m => m === 'sendMessage').length;
+    await Promise.all([1, 2, 3].map(() => handleAchievementUpdate(env, fromPhoto())));
+    expect(methods.filter(m => m === 'sendMessage').length - before).toBe(1);
+    expect(database.rows('SELECT message_id FROM achievement_collection_messages')).toEqual([{ message_id: 102 }]);
+  });
+
+  it('adopts a collection posted before tracking so the next one replaces it', async () => {
+    await setGroupEnabled(database.db, group, true);
+    await handleAchievementUpdate(env, forward('ach:group:' + group, group));
+    expect(methods.at(-1)).toBe('editMessageText');
+    sentId = 300;
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(methods.slice(-2)).toEqual(['sendMessage', 'deleteMessage']);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]?.body))).toEqual({ chat_id: group, message_id: 45 });
+  });
+
+  it('shows a stale badge button as a popup instead of replacing the collection', async () => {
+    await setGroupEnabled(database.db, group, true);
+    await handleAchievementUpdate(env, forward('ach:group-card:' + group + ':no-such-badge', group));
+    expect(methods).toEqual(['getChatMember', 'answerCallbackQuery']);
+    expect(alerts.at(-1)).toMatchObject({ text: 'Эта кнопка устарела. Откройте /achievements.', show_alert: true });
+  });
+
+  it('releases the collection claim when sending fails', async () => {
+    await setGroupEnabled(database.db, group, true);
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    textConfirmed = false;
+    await expect(handleAchievementUpdate(env, command('/achievements', group))).rejects.toThrow();
+    textConfirmed = true;
+    sentId = 200;
+    await handleAchievementUpdate(env, command('/achievements', group));
+    expect(methods.filter(m => m === 'sendMessage')).toHaveLength(2);
+    expect(database.rows('SELECT message_id FROM achievement_collection_messages')).toEqual([{ message_id: 200 }]);
   });
 
   it('checks admin privileges on every group switch and offers the scoped private link', async () => {
@@ -214,8 +299,8 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, { callback_query: { ...cb, message: {
       ...cb.message, is_topic_message: true, message_thread_id: 42, reply_markup: adminKeyboard,
     } } });
-    expect(methods).toEqual(['answerCallbackQuery', 'getChatMember', 'editMessageText']);
-    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({ callback_query_id: 'q' });
+    expect(methods).toEqual(['getChatMember', 'answerCallbackQuery', 'editMessageText']);
+    expect(alerts).toEqual([{ callback_query_id: 'q' }]);
     expect(photos).toHaveLength(0);
     expect(sent.at(-1)).toMatchObject({ chat_id: group, message_id: 45,
       text: expect.stringContaining('Подкастерская\n60 минут голосовых за неделю.\nПока закрыто'),
@@ -445,7 +530,7 @@ describe('Telegram achievement collections', () => {
     expect(sent.at(-1)?.text).toContain('Сутки начинаются в 05:00 МСК+2.');
     role = 'member';
     await handleAchievementUpdate(env, forward('ach:zone:' + group + ':msk', group));
-    expect(sent.at(-1)?.text).toBe('Менять настройки может администратор группы.');
+    expect(alerts.at(-1)?.text).toBe('Менять настройки может администратор группы.');
   });
 
   it('distinguishes a known Telegram rate limit from a lost response', async () => {

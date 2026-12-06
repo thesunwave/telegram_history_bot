@@ -1,3 +1,4 @@
+import { badgeEmoji } from './emoji';
 import type { D1Database } from '@cloudflare/workers-types';
 import { DAY, TELEGRAM_LIMIT, type Env } from '../../core/env';
 import type { Delivery } from './cards';
@@ -132,7 +133,7 @@ async function readNames(db: D1Database, chat: number, entries: Entry[]) {
 }
 
 /**
- * One line per badge in catalog order: «🏅 «До завтра» — Маша, Петя · есть у 5 из 15».
+ * One line per badge in catalog order: «🔁 «До завтра» — Маша, Петя · есть у 5 из 15», with each badge's own emoji.
  * Each name links to its member, so the digest pings people without a reply chain.
  */
 export function digestMessage(entries: Entry[], names: Map<number, string>, rarity: Parameters<typeof rarityText>[0]) {
@@ -141,7 +142,7 @@ export function digestMessage(entries: Entry[], names: Map<number, string>, rari
   let omitted = 0;
   for (const badge of [...PERSONAL_BADGES, ...CONVERSATION_BADGES]) {
     const holders = entries.filter(entry => entry.badge_id === badge.id).map(entry => entry.user_id);
-    const heading = '\n\n🏅 «' + badge.title + '» — ';
+    const heading = '\n\n' + badgeEmoji(badge.id) + ' «' + badge.title + '» — ';
     if (!holders.length) continue;
     if (text.length + heading.length + 64 > TEXT_BUDGET) {
       omitted += holders.length;
@@ -169,7 +170,8 @@ async function sendDigestMessage(env: Env, chat: number, text: string, entities:
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities, link_preview_options: { is_disabled: true } }),
+      body: JSON.stringify({ chat_id: chat, text, entities, link_preview_options: { is_disabled: true },
+        disable_notification: true }),
     });
     const data = await response.json() as {
       ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };

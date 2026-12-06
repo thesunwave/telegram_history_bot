@@ -102,7 +102,7 @@ export async function sendText(env: Env, chat: number, text: string, entities: u
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities, ...extra }),
+      body: JSON.stringify({ chat_id: chat, text, entities, ...(chat < 0 ? { disable_notification: true } : {}), ...extra }),
     });
     const data = await response.json() as {
       ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };

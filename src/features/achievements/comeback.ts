@@ -1,9 +1,9 @@
 import { DAY, type Env } from '../../core/env';
-import { personalCard, sendCard } from './cards';
+import { badgeEmoji } from './emoji';
 import { identifyGroupMessage, messageRecord } from './group-message';
 import { autoEnrollParticipant, getEnrollment, getParticipationForActivity } from './repository';
 import { COMEBACK, COMEBACK_DAYS } from './rules';
-import { comebackAvailable } from './settings';
+import { comebackAvailable, sendText } from './settings';
 
 const CLOCK_SKEW_SECONDS = 5;
 const MAX_REPLY_AGE = DAY;
@@ -97,12 +97,14 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
     await env.DB.prepare(clear).bind(...key, payload, due).run();
     return;
   }
-  const caption = 'Месяц тишины. И тут — тыдыщ.';
-  const png = await personalCard(COMEBACK.id, COMEBACK.title, day, caption);
   const claim = await env.DB.prepare(clear + ' AND ' + deliveryGuard).bind(...key, payload, due, ...guardParams).run();
   if (!claim.meta.changes) return;
-  const delivery = await sendCard(env, chat, png, [COMEBACK.title, caption].join('\n'),
-    { threadId: target.thread ?? undefined, replyToMessageId: target.message });
+  // One compact line in reply to the comeback message instead of a photo.
+  const text = badgeEmoji(COMEBACK.id) + ' «' + COMEBACK.title + '». Месяц тишины. И тут — тыдыщ.';
+  const delivery = await sendText(env, chat, text, [], {
+    ...(target.thread ? { message_thread_id: target.thread } : {}),
+    reply_parameters: { message_id: target.message, allow_sending_without_reply: false },
+  });
   if (delivery.status === 'retry') {
     const next = Math.max(now, nowSeconds()) + Math.ceil(delivery.retryAfter);
     if (next < expires) await env.DB.prepare(`UPDATE achievement_awards SET comeback_reply_json=?,comeback_reply_at=?
