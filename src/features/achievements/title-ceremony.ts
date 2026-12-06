@@ -219,12 +219,12 @@ async function crownGroup(env: Env, group: { chat_id: number; generation: string
   const spicy = Boolean(group.spicy_titles);
   await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.award_cards));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
+  // Telegram's rate limit is per chat: a limited ceremony holds the quest back until its own retry.
+  if (retry !== null) return retry;
   // The quest shares the verified week: close last week's, then open the new one right after the titles.
   const announce = Boolean(group.award_cards);
   await closeQuest(env, group.chat_id, week, group.generation, announce);
-  const questRetry = await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now);
-  const retries = [retry, questRetry].filter((time): time is number => time !== null);
-  return retries.length ? Math.min(...retries) : nextWeek;
+  return (await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now)) ?? nextWeek;
 }
 
 /** Process one due group per run. Each group's lease keeps concurrent runs apart. */
