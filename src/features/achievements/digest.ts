@@ -169,7 +169,8 @@ async function sendDigestMessage(env: Env, chat: number, text: string, entities:
   try {
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, entities, link_preview_options: { is_disabled: true } }),
+      body: JSON.stringify({ chat_id: chat, text, entities, link_preview_options: { is_disabled: true },
+        disable_notification: true }),
     });
     const data = await response.json() as {
       ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };

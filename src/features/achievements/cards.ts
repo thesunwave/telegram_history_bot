@@ -137,6 +137,8 @@ export async function sendCard(
   }
   form.set('photo', new Blob([png], { type: 'image/png' }), 'achievement.png');
   form.set('caption', caption);
+  // Automatic posts in a group arrive silently: they are there to be seen, not to buzz phones.
+  if (chatId < 0) form.set('disable_notification', 'true');
   if (winner) form.set('caption_entities', JSON.stringify([{
     type: 'text_link', offset: 0, length: winner.name.length, url: 'tg://user?id=' + winner.id,
   }]));
