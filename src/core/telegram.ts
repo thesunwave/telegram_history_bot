@@ -1,5 +1,5 @@
 import { Env, LOG_ID_RADIX, TELEGRAM_LIMIT } from "./env";
-import { EphemeralTarget, ephemeralFields } from "./ephemeral";
+import { EphemeralTarget, deleteAnsweredCommand, ephemeralFields } from "./ephemeral";
 
 const TELEGRAM_HTML_TAG_RE = /&lt;(\/?)(b|i|u|s|code|pre)&gt;/g;
 
@@ -288,6 +288,11 @@ export async function sendMessage(
   // If no parts were sent successfully, throw the last error
   if (successfulParts === 0 && lastError) {
     throw lastError;
+  }
+
+  // The whole answer was shown privately: the visible command has nothing left to say.
+  if (ephemeral && privately && successfulParts === parts.length) {
+    await deleteAnsweredCommand(env, chatId, ephemeral);
   }
 
   // Log partial success if some parts failed

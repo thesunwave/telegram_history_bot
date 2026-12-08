@@ -56,8 +56,8 @@ describe('ephemeral targets', () => {
 
   it('answers a visible command privately only when the bot is a group admin, and caches the check', async () => {
     let calls = telegram('administrator');
-    expect(await personalAnswerTarget(env, command())).toEqual({ receiverUserId: person });
-    expect(await personalAnswerTarget(env, command())).toEqual({ receiverUserId: person });
+    expect(await personalAnswerTarget(env, command())).toEqual({ receiverUserId: person, commandMessageId: 3 });
+    expect(await personalAnswerTarget(env, command())).toEqual({ receiverUserId: person, commandMessageId: 3 });
     expect(calls.filter(call => call.method === 'getChatMember')).toHaveLength(1);
     resetEphemeralCache();
     calls = telegram('member');
@@ -83,6 +83,20 @@ describe('sendMessage with an ephemeral target', () => {
       ephemeral_message_parameters: { receiver_user_id: person },
       reply_parameters: { ephemeral_message_id: 11 },
     });
+  });
+
+  it('deletes the visible command once its answer was shown privately', async () => {
+    const calls = telegram('administrator');
+    await sendMessage(env, group, 'Ваша статистика', { receiverUserId: person, commandMessageId: 3 });
+    expect(calls.map(call => call.method)).toEqual(['sendMessage', 'deleteMessage']);
+    expect(calls[1].payload).toEqual({ chat_id: group, message_id: 3 });
+  });
+
+  it('keeps the visible command when the answer had to go public', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const calls = telegram('member', payload => Boolean(payload.ephemeral_message_parameters));
+    await sendMessage(env, group, 'Ваша статистика', { receiverUserId: person, commandMessageId: 3 });
+    expect(calls.map(call => call.method)).toEqual(['sendMessage', 'sendMessage']);
   });
 
   it('posts publicly when Telegram refuses the private form', async () => {
@@ -163,6 +177,8 @@ describe('personal commands in a group', () => {
     expect(answers).toHaveLength(1);
     expect(answers[0].payload.text).toContain('Профиль · Аня');
     expect(answers[0].payload.ephemeral_message_parameters).toEqual({ receiver_user_id: person });
+    expect(calls.filter(call => call.method === 'deleteMessage').map(call => call.payload))
+      .toEqual([{ chat_id: group, message_id: 9 }]);
   });
 
   it('marks personal commands in the menu as ephemeral', async () => {
