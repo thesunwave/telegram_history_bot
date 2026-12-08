@@ -331,7 +331,7 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     expect(calls[0]).toMatchObject({ method: 'sendMessage', payload: { chat_id: group, text: expect.stringMatching(/^✨ «Искра»/) } });
   });
 
-  it('keeps ordinary private /start on the existing dashboard route', async () => {
+  it('keeps ordinary private /start on the welcome with the dashboard link', async () => {
     const { env, calls, send } = fixture(path);
     env.ENABLE_ACTIVITY_TRACKING = 'false';
     expect(await send({ message: { text: '/start', chat: { id: actor.id, type: 'private' },
@@ -339,7 +339,7 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     const messages = calls.filter(c => c.method === 'sendMessage');
     expect(messages).toHaveLength(1);
     expect(messages[0].payload).toMatchObject({ chat_id: actor.id, reply_markup: {
-      inline_keyboard: [[{ url: 'https://bot.example/admin' }]],
+      inline_keyboard: [[{ url: 'https://bot.example/admin' }], [{ url: 'https://t.me/test_bot?startgroup=true' }]],
     } });
   });
 
