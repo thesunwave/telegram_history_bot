@@ -200,28 +200,30 @@ export async function sendMessage(
     ...(privately && ephemeral ? ephemeralFields(ephemeral) : {}),
   });
 
+  // Post one part. A 400 to the private form means nothing was shown: post it publicly as before.
+  const post = async (part: string) => {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: bodyFor(part),
+    });
+    if (!privately || res.status !== 400) return res;
+    console.warn("tg ephemeral send refused, posting publicly", {
+      chat: chatId.toString(LOG_ID_RADIX),
+      status: res.status,
+    });
+    privately = false;
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: bodyFor(part),
+    });
+  };
+
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     try {
-      let res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: bodyFor(part),
-      });
-
-      if (privately && !res.ok && res.status >= 400 && res.status < 500 && res.status !== 429) {
-        // Telegram refused the private form, so nothing was shown. Post it publicly as before.
-        console.warn("tg ephemeral send refused, posting publicly", {
-          chat: chatId.toString(LOG_ID_RADIX),
-          status: res.status,
-        });
-        privately = false;
-        res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: bodyFor(part),
-        });
-      }
+      const res = await post(part);
 
       if (!res.ok) {
         const err = await res.text();
@@ -244,11 +246,7 @@ export async function sendMessage(
           await new Promise(resolve => setTimeout(resolve, waitTime));
 
           // Retry the same part
-          const retryRes = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: bodyFor(part),
-          });
+          const retryRes = await post(part);
 
           if (retryRes.ok) {
             successfulParts++;

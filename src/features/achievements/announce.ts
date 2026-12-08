@@ -47,24 +47,26 @@ const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
 const PRIVATE_CHECKS_PER_RUN = 10;
 
 /**
- * Chats with queued personal badges where the bot is an administrator. There every holder gets an
- * instant note that only they can see, and the chat reads about it in the evening digest.
+ * The chats with queued personal badges that this run handles, earliest first, and those where the
+ * bot is an administrator. There every holder gets an instant note that only they can see, and the
+ * chat reads about it in the evening digest. Other chats wait for a later run.
  */
-async function privateAnnouncementChats(env: Env, chat?: number): Promise<number[]> {
+async function personalAnnouncementChats(env: Env, chat?: number) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
-  const { results } = await env.DB.prepare(`SELECT DISTINCT chat_id FROM achievement_awards
-    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} ORDER BY chat_id LIMIT ?`)
+  const { results } = await env.DB.prepare(`SELECT chat_id FROM achievement_awards
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} GROUP BY chat_id ORDER BY MIN(announce_at),chat_id LIMIT ?`)
     .bind(...(chat === undefined ? [] : [chat]), PRIVATE_CHECKS_PER_RUN).all<{ chat_id: number }>();
-  const chats = [];
-  for (const { chat_id: id } of results) if (await botIsGroupAdmin(env, id)) chats.push(id);
-  return chats;
+  const checked = results.map(row => row.chat_id);
+  const admin: number[] = [];
+  for (const id of checked) if (await botIsGroupAdmin(env, id)) admin.push(id);
+  return { checked, admin, publicChats: checked.filter(id => !admin.includes(id)) };
 }
 
 /** Clear each pending announcement before dispatch so an ambiguous send is never replayed. */
 export async function announceBadges(env: Env, now: number, chat?: number) {
-  const privateChats = await privateAnnouncementChats(env, chat);
+  const chats = await personalAnnouncementChats(env, chat);
   // Only a chat's first finder gets the instant one-line announcement. Everyone else waits for the evening digest.
-  await routeToDigest(env.DB, now, chat, privateChats);
+  if (chats.publicChats.length) await routeToDigest(env.DB, now, chat, [], chats.publicChats);
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   const { results } = await env.DB.prepare(`SELECT chat_id,user_id,badge_id,earned_day,result,
     live_at,announce_at,cards_revision,generation FROM achievement_awards JOIN achievement_groups USING(chat_id)
@@ -73,7 +75,8 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
   for (const award of results) {
     const key = [award.chat_id, award.user_id, award.badge_id];
     const revision = [award.cards_revision, award.generation];
-    if (award.user_id > 0 && privateChats.includes(award.chat_id)) {
+    if (award.user_id > 0 && !chats.checked.includes(award.chat_id)) continue;
+    if (award.user_id > 0 && chats.admin.includes(award.chat_id)) {
       await announcePrivately(env, award, now);
       continue;
     }

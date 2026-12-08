@@ -62,14 +62,17 @@ export const LATER_HOLDER = `EXISTS (
 
 /**
  * Move every queued card that is not the first finder's to the next evening digest.
- * Chats in `skip` announce every badge privately to its holder, so they keep their queue.
+ * Chats in `skip` announce every personal badge privately to its holder, so they keep their queue.
+ * With `only`, just those chats are routed.
  */
-export function routeToDigest(db: D1Database, now: number, chat?: number, skip: number[] = []) {
+export function routeToDigest(db: D1Database, now: number, chat?: number, skip: number[] = [], only?: number[]) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   const skipFilter = skip.length ? 'AND chat_id NOT IN (SELECT value FROM json_each(?))' : '';
+  const onlyFilter = only ? 'AND chat_id IN (SELECT value FROM json_each(?))' : '';
   return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=${nextDigestSql(now)}
-    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} ${skipFilter} AND ${LATER_HOLDER}`)
-    .bind(...(chat === undefined ? [] : [chat]), ...(skip.length ? [JSON.stringify(skip)] : [])).run();
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} ${skipFilter} ${onlyFilter} AND ${LATER_HOLDER}`)
+    .bind(...(chat === undefined ? [] : [chat]), ...(skip.length ? [JSON.stringify(skip)] : []),
+      ...(only ? [JSON.stringify(only)] : [])).run();
 }
 
 interface DueChat { chat_id: number; cards_revision: number; generation: string }

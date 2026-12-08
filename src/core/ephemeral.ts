@@ -14,6 +14,8 @@ export interface EphemeralTarget {
 }
 
 const ADMIN_CACHE_SECONDS = 10 * 60;
+const ADMIN_CHECK_TIMEOUT_MS = 3000;
+const ADMIN_CACHE_LIMIT = 500;
 const adminCache = new Map<string, { admin: boolean; until: number }>();
 
 /** Forget cached administrator checks. Tests call this between cases. */
@@ -42,14 +44,20 @@ export async function botIsGroupAdmin(env: Env, chat: number): Promise<boolean> 
     const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/getChatMember`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, user_id: bot }),
+      signal: AbortSignal.timeout(ADMIN_CHECK_TIMEOUT_MS),
     });
     const data = await response.json() as { ok?: boolean; result?: { status?: unknown } };
     const status = data?.result?.status;
     if (!response.ok || data?.ok !== true || typeof status !== 'string') return false;
     const admin = status === 'administrator' || status === 'creator';
+    if (adminCache.size >= ADMIN_CACHE_LIMIT) {
+      for (const [entry, value] of adminCache) if (value.until <= now) adminCache.delete(entry);
+      if (adminCache.size >= ADMIN_CACHE_LIMIT) adminCache.clear();
+    }
     adminCache.set(key, { admin, until: now + ADMIN_CACHE_SECONDS });
     return admin;
-  } catch {
+  } catch (error) {
+    console.warn('Bot admin check failed', { errorClass: error instanceof Error ? error.name : 'UnknownError' });
     return false;
   }
 }

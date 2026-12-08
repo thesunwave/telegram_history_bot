@@ -14,6 +14,7 @@ import { conversationProgress, groupProgress, personalProgress, type Achievement
 import { progressCopy, telegramProgress } from './progress-copy';
 import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, roleOf, sendText, socialAvailable, type View } from './settings';
 import { ephemeralFields, personalAnswerTarget } from '../../core/ephemeral';
+import { ensureCommandMenuOnce } from '../../api/dashboard-link';
 import { CONVERSATION_BADGES, getConversationStatus, setConversationConsent, setConversationGroup } from './social';
 import { DUTCH_RUDDER } from './social-score';
 import { displayName, memberProfile, profileAccess, profileText } from './profile';
@@ -339,12 +340,15 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
   }
   const placement = threadId !== undefined ? { message_thread_id: threadId } : {};
   // A profile answers one member: show it only to them when Telegram allows it.
-  const privately = req.action === 'profile' && !cb ? await personalAnswerTarget(env, msg) : undefined;
+  const profile = req.action === 'profile' && !cb;
+  const privately = profile ? await personalAnswerTarget(env, msg) : undefined;
+  let shown = false;
   if (privately) {
     const sent = await sendText(env, chat.id, view.text, [], { ...placement, reply_markup, ...ephemeralFields(privately) });
-    // Only a refusal proves nothing was shown. Any other outcome must not be repeated publicly.
-    if (sent.status !== 'rejected') return true;
+    // A refusal or a rate limit proves nothing was shown. Any other outcome must not be repeated publicly.
+    shown = sent.status === 'sent' || sent.status === 'unknown';
   }
-  await callTelegram(env, 'sendMessage', { chat_id: chat.id, text: view.text, ...placement, reply_markup });
+  if (!shown) await callTelegram(env, 'sendMessage', { chat_id: chat.id, text: view.text, ...placement, reply_markup });
+  if (profile) await ensureCommandMenuOnce(env);
   return true;
 }

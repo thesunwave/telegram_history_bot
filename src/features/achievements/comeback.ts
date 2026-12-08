@@ -104,7 +104,7 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
   // One compact line in reply to the comeback message instead of a photo.
   const text = badgeEmoji(COMEBACK.id) + ' «' + COMEBACK.title + '». Месяц тишины. И тут — тыдыщ.';
   const thread = target.thread ? { message_thread_id: target.thread } : {};
-  let delivery = await sendPrivately(env, chat, user, text, thread, now);
+  let delivery = await sendPrivately(env, chat, user, text, thread, now, guardParams);
   if (!delivery || delivery.status === 'rejected') delivery = await sendText(env, chat, text, [], {
     ...thread,
     reply_parameters: { message_id: target.message, allow_sending_without_reply: false },
@@ -123,12 +123,13 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
  * reads about it in the evening digest. Returns nothing when the note must go to the chat instead.
  */
 async function sendPrivately(env: Env, chat: number, user: number, text: string,
-  thread: Record<string, unknown>, now: number): Promise<Sent | undefined> {
+  thread: Record<string, unknown>, now: number, guardParams: unknown[]): Promise<Sent | undefined> {
   if (!(await botIsGroupAdmin(env, chat))) return undefined;
   const delivery = await sendText(env, chat, text, [], { ...thread, ...ephemeralFields({ receiverUserId: user }) });
   if (delivery.status === 'sent' || delivery.status === 'unknown') {
     await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${nextDigestSql(now)}
-      WHERE chat_id=? AND user_id=? AND badge_id=? AND digest_at IS NULL`).bind(chat, user, COMEBACK.id).run();
+      WHERE chat_id=? AND user_id=? AND badge_id=? AND digest_at IS NULL AND ${deliveryGuard}`)
+      .bind(chat, user, COMEBACK.id, ...guardParams).run();
   }
   return delivery;
 }

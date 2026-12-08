@@ -170,3 +170,20 @@ export async function ensureDashboardCommand(env: Env): Promise<void> {
     console.error('dashboard command registration failed', { error: (err as Error).message });
   }
 }
+
+let commandMenuChecked = false;
+
+/**
+ * Run ensureDashboardCommand once per isolate when a personal command is used, so an existing
+ * install marks /profile and friends as ephemeral without waiting for /start or /dashboard.
+ */
+export async function ensureCommandMenuOnce(env: Env): Promise<void> {
+  if (commandMenuChecked) return;
+  commandMenuChecked = true;
+  await ensureDashboardCommand(env);
+}
+
+/** Tests reset the once-per-isolate check. */
+export function resetCommandMenuCheck() {
+  commandMenuChecked = false;
+}

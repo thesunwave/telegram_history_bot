@@ -98,6 +98,20 @@ describe('sendMessage with an ephemeral target', () => {
   });
 });
 
+describe('sendMessage refusals that are not about the private form', () => {
+  it('never posts a personal answer publicly after a 403', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ method: new URL(url).pathname.split('/').pop()!, payload: JSON.parse(String(init.body)) });
+      return Response.json({ ok: false, error_code: 403, description: 'Forbidden' }, { status: 403 });
+    }));
+    await expect(sendMessage({ TOKEN } as Env, group, 'Ваша статистика', { receiverUserId: person })).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].payload).toHaveProperty('ephemeral_message_parameters');
+  });
+});
+
 describe('personal commands in a group', () => {
   function webhook() {
     const store = createRealD1();
