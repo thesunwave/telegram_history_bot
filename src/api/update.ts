@@ -27,7 +27,8 @@ import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
 import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
-import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink } from './dashboard-link';
+import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink, sendWelcome } from './dashboard-link';
+import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
 
@@ -623,6 +624,18 @@ async function analyzeCriminalCodeAsync(
   }
 }
 
+async function addressedToBot(env: Env, text: string): Promise<boolean> {
+  const target = /^\/\w+@(\w+)/.exec(text.trim())?.[1];
+  if (!target) return false;
+  // Dry runs make no Telegram calls, so only a configured username can match there.
+  if (env.DRY_RUN && !env.TELEGRAM_BOT_USERNAME) return false;
+  try {
+    return target.toLowerCase() === (await botUsername(env)).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export async function handleUpdate(msg: any, env: Env, origin?: string) {
   if (!msg?.text) return;
   const chatId = msg.chat.id;
@@ -657,8 +670,16 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
     await sendMessage(env, chatId, 'Уголовный анализ отключён в настройках бота');
     return;
   }
-  if (command.name === '/dashboard' || (command.name === '/start' && msg.chat?.type === 'private')) {
+  if (command.name === '/dashboard') {
     await sendDashboardLink(env, chatId, resolveDashboardUrl(env, origin));
+    await ensureDashboardCommand(env);
+    return;
+  }
+  if (command.name === '/start') {
+    const privateChat = msg.chat?.type === 'private';
+    // In a group, a bare /start may be meant for another bot: answer only when addressed to us.
+    if (!privateChat && !(await addressedToBot(env, msg.text))) return;
+    await sendWelcome(env, chatId, resolveDashboardUrl(env, origin), privateChat);
     await ensureDashboardCommand(env);
     return;
   }

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDashboardText,
+  buildWelcomeText,
   ensureDashboardCommand,
   resolveDashboardUrl,
   sendDashboardLink,
+  sendWelcome,
 } from '../src/api/dashboard-link';
 import { buildHelpText, handleUpdate } from '../src/api/update';
 
@@ -73,8 +75,48 @@ describe('dashboard link', () => {
     warnSpy.mockRestore();
   });
 
+  it('welcome explains the bot and hides disabled features', () => {
+    const full = buildWelcomeText({} as any, 'https://a.test/admin');
+    expect(full).toContain('Привет');
+    expect(full).toContain('AI-сводки');
+    expect(full).toContain('Счётчик мата');
+    expect(full).toContain('Откройте дашборд');
+    expect(full).toContain('/help');
+    const trimmed = buildWelcomeText({ ENABLE_SUMMARY: 'false', ENABLE_PROFANITY_ANALYSIS: false } as any, null);
+    expect(trimmed).not.toContain('AI-сводки');
+    expect(trimmed).not.toContain('мата');
+    expect(trimmed).not.toContain('дашборд');
+    expect(trimmed).toContain('Добавьте меня в группу');
+  });
+
+  it('private welcome carries dashboard and add-to-group buttons', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({}));
+    vi.stubGlobal('fetch', fetchMock);
+    await sendWelcome({ TOKEN: 't', TELEGRAM_BOT_USERNAME: 'stat_history_bot' } as any, 42, 'https://a.test/admin', true);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reply_markup.inline_keyboard.map((row: any[]) => row[0].url)).toEqual([
+      'https://a.test/admin',
+      'https://t.me/stat_history_bot?startgroup=true',
+    ]);
+
+    await sendWelcome({ TOKEN: 't', TELEGRAM_BOT_USERNAME: 'stat_history_bot' } as any, 42, null, true);
+    const noUrlBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(noUrlBody.reply_markup.inline_keyboard).toEqual([
+      [{ text: '➕ Добавить в группу', url: 'https://t.me/stat_history_bot?startgroup=true' }],
+    ]);
+  });
+
+  it('group welcome has only the dashboard button', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({}));
+    vi.stubGlobal('fetch', fetchMock);
+    await sendWelcome({ TOKEN: 't', TELEGRAM_BOT_USERNAME: 'stat_history_bot' } as any, -5, 'https://a.test/admin', false);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.text).toContain('/help');
+    expect(body.reply_markup.inline_keyboard).toEqual([[{ text: '📊 Открыть дашборд', url: 'https://a.test/admin' }]]);
+  });
+
   describe('handleUpdate routing', () => {
-    const env = { TOKEN: 't', PUBLIC_URL: 'https://a.test' } as any;
+    const env = { TOKEN: 't', PUBLIC_URL: 'https://a.test', TELEGRAM_BOT_USERNAME: 'stat_history_bot' } as any;
     const sentTexts = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls
       .filter(([url]) => String(url).endsWith('/sendMessage'))
       .map(([, init]) => JSON.parse(init.body).text as string);
@@ -92,9 +134,15 @@ describe('dashboard link', () => {
       expect(texts[0]).toContain('https://a.test/admin');
     });
 
-    it('answers /start only in a private chat', async () => {
-      expect(await run('/start', 'private')).toHaveLength(1);
+    it('greets on /start in private and in a group only when addressed to this bot', async () => {
+      const privateTexts = await run('/start', 'private');
+      expect(privateTexts).toHaveLength(1);
+      expect(privateTexts[0]).toContain('Привет');
       expect(await run('/start', 'group')).toHaveLength(0);
+      expect(await run('/start@other_bot', 'group')).toHaveLength(0);
+      const groupTexts = await run('/start@stat_history_bot', 'supergroup');
+      expect(groupTexts).toHaveLength(1);
+      expect(groupTexts[0]).toContain('статистику этого чата');
     });
   });
 });
