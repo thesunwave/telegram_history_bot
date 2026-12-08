@@ -1,4 +1,5 @@
 import { Env, LOG_ID_RADIX, TELEGRAM_LIMIT } from "./env";
+import { EphemeralTarget, ephemeralFields } from "./ephemeral";
 
 const TELEGRAM_HTML_TAG_RE = /&lt;(\/?)(b|i|u|s|code|pre)&gt;/g;
 
@@ -173,7 +174,13 @@ function chunkHtml(html: string, limit: number): string[] {
   return parts.length ? parts : [''];
 }
 
-export async function sendMessage(env: Env, chatId: number, text: string): Promise<string | void> {
+/**
+ * Sends a message, split into parts when needed. With `ephemeral`, a group message is shown only
+ * to that member. If Telegram refuses the ephemeral form, the message is posted publicly instead.
+ */
+export async function sendMessage(
+  env: Env, chatId: number, text: string, ephemeral?: EphemeralTarget,
+): Promise<string | void> {
   // In DRY_RUN mode, return the text without sending
   if (env.DRY_RUN) {
     return text;
@@ -185,19 +192,36 @@ export async function sendMessage(env: Env, chatId: number, text: string): Promi
 
   let lastError: Error | null = null;
   let successfulParts = 0;
+  let privately = Boolean(ephemeral);
+  const bodyFor = (part: string) => JSON.stringify({
+    chat_id: chatId,
+    text: part,
+    parse_mode: "HTML",
+    ...(privately && ephemeral ? ephemeralFields(ephemeral) : {}),
+  });
 
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     try {
-      const res = await fetch(url, {
+      let res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: part,
-          parse_mode: "HTML"
-        }),
+        body: bodyFor(part),
       });
+
+      if (privately && !res.ok && res.status >= 400 && res.status < 500 && res.status !== 429) {
+        // Telegram refused the private form, so nothing was shown. Post it publicly as before.
+        console.warn("tg ephemeral send refused, posting publicly", {
+          chat: chatId.toString(LOG_ID_RADIX),
+          status: res.status,
+        });
+        privately = false;
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyFor(part),
+        });
+      }
 
       if (!res.ok) {
         const err = await res.text();
@@ -223,11 +247,7 @@ export async function sendMessage(env: Env, chatId: number, text: string): Promi
           const retryRes = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: part,
-              parse_mode: "HTML"
-            }),
+            body: bodyFor(part),
           });
 
           if (retryRes.ok) {

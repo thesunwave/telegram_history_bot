@@ -133,22 +133,39 @@ export async function sendWelcome(
   }
 }
 
+/** Commands that answer one member. In a group, Telegram hides them and their answers from others. */
+const PERSONAL_COMMANDS = new Set(['profile', 'my_profanity', 'my_criminal']);
+
+type BotCommand = { command?: string; description?: string; is_ephemeral?: boolean };
+
+/** Mark the owner's personal commands as ephemeral. Unchanged entries keep their identity. */
+function markPersonalCommands(commands: BotCommand[]): BotCommand[] {
+  return commands.map(c => (c && PERSONAL_COMMANDS.has(String(c.command)) && c.is_ephemeral !== true
+    ? { ...c, is_ephemeral: true } : c));
+}
+
 /**
  * Adds /dashboard to the bot's default command menu, keeping any commands the
- * owner already set in BotFather. Idempotent; failures are non-fatal.
+ * owner already set in BotFather, and marks personal commands such as /profile
+ * as ephemeral. Idempotent; failures are non-fatal.
  */
 export async function ensureDashboardCommand(env: Env): Promise<void> {
   if (env.DRY_RUN || !env.TOKEN) return;
   try {
     const current = await telegramCall(env, 'getMyCommands', {});
-    const commands = Array.isArray(current) ? current : [];
-    if (commands.some((c: { command?: string }) => c?.command === DASHBOARD_COMMAND.command)) return;
-    if (commands.length >= MAX_BOT_COMMANDS) {
+    const commands: BotCommand[] = Array.isArray(current) ? current : [];
+    const marked = markPersonalCommands(commands);
+    const changed = marked.some((c, i) => c !== commands[i]);
+    const hasDashboard = marked.some(c => c?.command === DASHBOARD_COMMAND.command);
+    let next = marked;
+    if (!hasDashboard && marked.length >= MAX_BOT_COMMANDS) {
       // Telegram caps the menu at 100 commands; never drop one the owner set.
       console.warn('dashboard command not registered: command menu is full');
-      return;
+    } else if (!hasDashboard) {
+      next = [DASHBOARD_COMMAND, ...marked];
     }
-    await telegramCall(env, 'setMyCommands', { commands: [DASHBOARD_COMMAND, ...commands] });
+    if (next === marked && !changed) return;
+    await telegramCall(env, 'setMyCommands', { commands: next });
   } catch (err) {
     console.error('dashboard command registration failed', { error: (err as Error).message });
   }

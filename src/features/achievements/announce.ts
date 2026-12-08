@@ -1,5 +1,6 @@
 import { DAY, type Env } from '../../core/env';
-import { LATER_HOLDER, routeToDigest } from './digest';
+import { botIsGroupAdmin, ephemeralFields } from '../../core/ephemeral';
+import { LATER_HOLDER, nextDigestSql, routeToDigest } from './digest';
 import { badgeEmoji } from './emoji';
 import { unlockLiveWeekly } from './evaluate';
 import { readRarity, rarityText } from './rarity';
@@ -43,10 +44,27 @@ export async function liveWeeklyStep(env: Env, time: Date) {
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g
   WHERE g.chat_id=achievement_awards.chat_id AND g.enabled=1 AND g.award_cards=1 AND g.cards_revision=? AND g.generation=?)`;
 
+const PRIVATE_CHECKS_PER_RUN = 10;
+
+/**
+ * Chats with queued personal badges where the bot is an administrator. There every holder gets an
+ * instant note that only they can see, and the chat reads about it in the evening digest.
+ */
+async function privateAnnouncementChats(env: Env, chat?: number): Promise<number[]> {
+  const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
+  const { results } = await env.DB.prepare(`SELECT DISTINCT chat_id FROM achievement_awards
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} ORDER BY chat_id LIMIT ?`)
+    .bind(...(chat === undefined ? [] : [chat]), PRIVATE_CHECKS_PER_RUN).all<{ chat_id: number }>();
+  const chats = [];
+  for (const { chat_id: id } of results) if (await botIsGroupAdmin(env, id)) chats.push(id);
+  return chats;
+}
+
 /** Clear each pending announcement before dispatch so an ambiguous send is never replayed. */
 export async function announceBadges(env: Env, now: number, chat?: number) {
+  const privateChats = await privateAnnouncementChats(env, chat);
   // Only a chat's first finder gets the instant one-line announcement. Everyone else waits for the evening digest.
-  await routeToDigest(env.DB, now, chat);
+  await routeToDigest(env.DB, now, chat, privateChats);
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
   const { results } = await env.DB.prepare(`SELECT chat_id,user_id,badge_id,earned_day,result,
     live_at,announce_at,cards_revision,generation FROM achievement_awards JOIN achievement_groups USING(chat_id)
@@ -55,6 +73,10 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
   for (const award of results) {
     const key = [award.chat_id, award.user_id, award.badge_id];
     const revision = [award.cards_revision, award.generation];
+    if (award.user_id > 0 && privateChats.includes(award.chat_id)) {
+      await announcePrivately(env, award, now);
+      continue;
+    }
     const claim = await env.DB.prepare(`UPDATE achievement_awards SET announce_at=NULL
       WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}
         AND (user_id=0 OR NOT ${LATER_HOLDER})`)
@@ -110,4 +132,29 @@ export async function announceBadges(env: Env, now: number, chat?: number) {
     if (delivery.status === 'retry') await requeue(delivery.retryAfter);
     if (delivery.status !== 'sent') console.warn({ event: 'badge_announcement', status: delivery.status });
   }
+}
+
+/**
+ * Tell the holder alone, and list them in the chat's evening digest. The claim moves the award to
+ * the digest before dispatch, so the note is never replayed. A lost note is not retried: Telegram
+ * does not guarantee ephemeral delivery anyway, and the album and the digest keep the award.
+ */
+async function announcePrivately(env: Env, award: PendingAnnouncement, now: number) {
+  const key = [award.chat_id, award.user_id, award.badge_id];
+  const claim = await env.DB.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=${nextDigestSql(now)}
+    WHERE chat_id=? AND user_id=? AND badge_id=? AND announce_at=? AND ${groupGuard}`)
+    .bind(...key, award.announce_at, award.cards_revision, award.generation).run();
+  if (!claim.meta.changes) return;
+  const badge = [...PERSONAL_BADGES, ...CONVERSATION_BADGES].find(b => b.id === award.badge_id);
+  if (!badge) return;
+  let rarity = '';
+  try {
+    rarity = rarityText(await readRarity(env.DB, award.chat_id), award.badge_id);
+  } catch {
+    // Rarity only decorates the note.
+  }
+  const text = badgeEmoji(badge.id) + ' Вы открыли бейдж «' + badge.title + '»'
+    + (rarity ? ' · ' + rarity.replace(/^Есть/, 'есть') : '') + '. Он попадёт в вечернюю сводку чата.';
+  const delivery = await sendText(env, award.chat_id, text, [], ephemeralFields({ receiverUserId: award.user_id }));
+  if (delivery.status !== 'sent') console.warn({ event: 'badge_private_note', status: delivery.status });
 }

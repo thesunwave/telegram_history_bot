@@ -1,5 +1,6 @@
 import { Env, DAY, MONTH_DAYS, WEEK_DAYS } from '../../core/env';
 import { sendMessage, sendPhoto } from '../../core/telegram';
+import type { EphemeralTarget } from '../../core/ephemeral';
 import { summariseChat } from '../summary/summary';
 import { ViolationRepository } from '../../core/repositories/violation-repository';
 import { getStatsPeriodRange } from '../../core/stats-period';
@@ -869,19 +870,26 @@ export async function profanityRateChart(
   }
 }
 
+/** Answer a personal command, only to its author when a private target is given. */
+function personalSender(env: Env, chatId: number, ephemeral?: EphemeralTarget) {
+  return (text: string) => ephemeral ? sendMessage(env, chatId, text, ephemeral) : sendMessage(env, chatId, text);
+}
+
 // Command handler for personal profanity statistics
 export async function myProfanityStats(
   env: Env,
   chatId: number,
   userId: number,
-  period?: string
+  period?: string,
+  ephemeral?: EphemeralTarget,
 ): Promise<string | void> {
+  const send = personalSender(env, chatId, ephemeral);
   try {
     if (period) {
       // Show stats for specific period
       const validPeriods = ['today', 'week', 'month'];
       if (!validPeriods.includes(period)) {
-        return await sendMessage(env, chatId, 'Неверный periods. Используйте: today, week, month');
+        return await send('Неверный periods. Используйте: today, week, month');
       }
 
       const stats = await getUserProfanityStats(env, chatId, userId);
@@ -907,16 +915,16 @@ export async function myProfanityStats(
       }
 
       if (count === 0) {
-        return await sendMessage(env, chatId, `У вас чистая речь ${periodText}!`);
+        return await send(`У вас чистая речь ${periodText}!`);
       } else {
-        return await sendMessage(env, chatId, `Ваша статистика ${periodText}: ${count} матерных слов`);
+        return await send(`Ваша статистика ${periodText}: ${count} матерных слов`);
       }
     } else {
       // Show stats for all periods
       const stats = await getUserProfanityStats(env, chatId, userId);
 
       if (stats.today === 0 && stats.week === 0 && stats.month === 0) {
-        return await sendMessage(env, chatId, 'У вас чистая речь!');
+        return await send('У вас чистая речь!');
       }
 
       const lines = [
@@ -927,7 +935,7 @@ export async function myProfanityStats(
       ];
 
       const text = lines.join('\n');
-      return await sendMessage(env, chatId, text);
+      return await send(text);
     }
   } catch (error: any) {
     console.error('my profanity stats error', {
@@ -935,7 +943,7 @@ export async function myProfanityStats(
       userId,
       error: error.message || String(error)
     });
-    return await sendMessage(env, chatId, 'Ошибка при получении вашей статистики');
+    return await send('Ошибка при получении вашей статистики');
   }
 }
 
@@ -1154,22 +1162,24 @@ export async function myCriminalStats(
   env: Env,
   chatId: number,
   userId: number,
-  period?: string
+  period?: string,
+  ephemeral?: EphemeralTarget,
 ): Promise<string | void> {
+  const send = personalSender(env, chatId, ephemeral);
   try {
     const range = parsePersonalCriminalReportPeriod(period);
     const report = await loadPersonalCriminalReport(env, chatId, userId, range);
-    return await sendMessage(env, chatId, formatPersonalCriminalReport(report));
+    return await send(formatPersonalCriminalReport(report));
   } catch (error: any) {
     if (error?.message === 'Неверный период. Используйте: today, week, month') {
-      return await sendMessage(env, chatId, error.message);
+      return await send(error.message);
     }
     console.error('my criminal stats error', {
       chatId,
       userId,
       error: error.message || String(error)
     });
-    return await sendMessage(env, chatId, 'Ошибка при получении вашей статистики');
+    return await send('Ошибка при получении вашей статистики');
   }
 }
 

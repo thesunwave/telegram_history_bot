@@ -1,0 +1,84 @@
+import type { Env } from './env';
+
+/**
+ * Telegram ephemeral messages ("Only visible to you", Bot API 10.2+): a group message that only
+ * one member and the bot can see. A bot that is a group administrator may send one to any member
+ * at any time. Any other bot may only answer within 15 seconds of an ephemeral command or a button
+ * tap. Delivery is not guaranteed, and the message vanishes when the app restarts.
+ */
+export interface EphemeralTarget {
+  /** The only member who sees the message. */
+  receiverUserId: number;
+  /** The incoming ephemeral command this message answers, when there is one. */
+  replyToEphemeralId?: number;
+}
+
+const ADMIN_CACHE_SECONDS = 10 * 60;
+const adminCache = new Map<string, { admin: boolean; until: number }>();
+
+/** Forget cached administrator checks. Tests call this between cases. */
+export function resetEphemeralCache() {
+  adminCache.clear();
+}
+
+/** The bot's own user id is the token's numeric prefix. */
+function botUserId(env: Env): number | null {
+  const id = Number(String(env.TOKEN || '').split(':')[0]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Whether the bot is an administrator of a group, so it may send ephemeral messages at any time.
+ * Any failure means "no": callers then post publicly as before. Answers are cached for a while.
+ */
+export async function botIsGroupAdmin(env: Env, chat: number): Promise<boolean> {
+  const bot = botUserId(env);
+  if (env.DRY_RUN || chat >= 0 || bot === null) return false;
+  const key = bot + ':' + chat;
+  const now = Date.now() / 1000;
+  const cached = adminCache.get(key);
+  if (cached && cached.until > now) return cached.admin;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/getChatMember`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, user_id: bot }),
+    });
+    const data = await response.json() as { ok?: boolean; result?: { status?: unknown } };
+    const status = data?.result?.status;
+    if (!response.ok || data?.ok !== true || typeof status !== 'string') return false;
+    const admin = status === 'administrator' || status === 'creator';
+    adminCache.set(key, { admin, until: now + ADMIN_CACHE_SECONDS });
+    return admin;
+  } catch {
+    return false;
+  }
+}
+
+/** The ephemeral fields of a Telegram send request for a target. */
+export function ephemeralFields(target: EphemeralTarget): Record<string, unknown> {
+  return {
+    ephemeral_message_parameters: { receiver_user_id: target.receiverUserId },
+    ...(target.replyToEphemeralId ? { reply_parameters: { ephemeral_message_id: target.replyToEphemeralId } } : {}),
+  };
+}
+
+/** The ephemeral id of an incoming message, set when a member sent an ephemeral command. */
+export function incomingEphemeralId(message: unknown): number | undefined {
+  const id = (message as { ephemeral_message_id?: unknown } | null)?.ephemeral_message_id;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+/**
+ * Where to answer a member's personal command in a group: only to them when Telegram allows it.
+ * An ephemeral command can always be answered that way. A visible one only when the bot is admin.
+ */
+export async function personalAnswerTarget(env: Env, message: unknown): Promise<EphemeralTarget | undefined> {
+  const msg = message as { chat?: { id?: unknown; type?: unknown }; from?: { id?: unknown; is_bot?: unknown } } | null;
+  const chat = msg?.chat?.id;
+  const user = msg?.from?.id;
+  if (typeof chat !== 'number' || chat >= 0 || !['group', 'supergroup'].includes(String(msg?.chat?.type))) return undefined;
+  if (typeof user !== 'number' || !Number.isSafeInteger(user) || user <= 0 || msg?.from?.is_bot) return undefined;
+  const replyToEphemeralId = incomingEphemeralId(message);
+  if (replyToEphemeralId) return { receiverUserId: user, replyToEphemeralId };
+  return (await botIsGroupAdmin(env, chat)) ? { receiverUserId: user } : undefined;
+}

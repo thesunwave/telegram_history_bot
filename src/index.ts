@@ -16,6 +16,7 @@ import {
 } from "./features/stats/stats";
 import { handleUpdate, recordForwardedUpdate, recordMessage, getTextMessage } from "./api/update";
 import { handleAchievementUpdate } from "./features/achievements/telegram";
+import { incomingEphemeralId } from "./core/ephemeral";
 import { badgePoster } from "./features/achievements/badge-art-generated";
 import { socialAvailable } from "./features/achievements/settings";
 import { observeConversationMessage, pruneConversationEvidence } from "./features/achievements/social";
@@ -100,6 +101,11 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
     }
   }
   if (await handleAchievementUpdate(env, update)) return Response.json({});
+  if (message && incomingEphemeralId(message)) {
+    // An ephemeral command is invisible to the chat: answer it, but never store or count it.
+    ctx.waitUntil(handleUpdate(message, env, origin));
+    return Response.json({});
+  }
   if (!(await recordForwardedUpdate(update, env))) {
     return new Response("Forward statistics temporarily unavailable", { status: 503 });
   }

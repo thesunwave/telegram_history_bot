@@ -12,7 +12,8 @@ import {
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
 import { progressCopy, telegramProgress } from './progress-copy';
-import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, roleOf, socialAvailable, type View } from './settings';
+import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, roleOf, sendText, socialAvailable, type View } from './settings';
+import { ephemeralFields, personalAnswerTarget } from '../../core/ephemeral';
 import { CONVERSATION_BADGES, getConversationStatus, setConversationConsent, setConversationGroup } from './social';
 import { DUTCH_RUDDER } from './social-score';
 import { displayName, memberProfile, profileAccess, profileText } from './profile';
@@ -336,10 +337,14 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
     await postGroupCollection(env, chat.id, { text: view.text, reply_markup, threadId });
     return true;
   }
-  await callTelegram(env, 'sendMessage', {
-    chat_id: chat.id, text: view.text,
-    ...(threadId !== undefined ? { message_thread_id: threadId } : {}),
-    reply_markup,
-  });
+  const placement = threadId !== undefined ? { message_thread_id: threadId } : {};
+  // A profile answers one member: show it only to them when Telegram allows it.
+  const privately = req.action === 'profile' && !cb ? await personalAnswerTarget(env, msg) : undefined;
+  if (privately) {
+    const sent = await sendText(env, chat.id, view.text, [], { ...placement, reply_markup, ...ephemeralFields(privately) });
+    // Only a refusal proves nothing was shown. Any other outcome must not be repeated publicly.
+    if (sent.status !== 'rejected') return true;
+  }
+  await callTelegram(env, 'sendMessage', { chat_id: chat.id, text: view.text, ...placement, reply_markup });
   return true;
 }
