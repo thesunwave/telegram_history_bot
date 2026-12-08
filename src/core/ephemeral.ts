@@ -11,6 +11,8 @@ export interface EphemeralTarget {
   receiverUserId: number;
   /** The incoming ephemeral command this message answers, when there is one. */
   replyToEphemeralId?: number;
+  /** A visible command this message answers privately. It is deleted once the answer is shown. */
+  commandMessageId?: number;
 }
 
 const ADMIN_CACHE_SECONDS = 10 * 60;
@@ -88,5 +90,27 @@ export async function personalAnswerTarget(env: Env, message: unknown): Promise<
   if (typeof user !== 'number' || !Number.isSafeInteger(user) || user <= 0 || msg?.from?.is_bot) return undefined;
   const replyToEphemeralId = incomingEphemeralId(message);
   if (replyToEphemeralId) return { receiverUserId: user, replyToEphemeralId };
-  return (await botIsGroupAdmin(env, chat)) ? { receiverUserId: user } : undefined;
+  if (!(await botIsGroupAdmin(env, chat))) return undefined;
+  const id = (message as { message_id?: unknown }).message_id;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+    ? { receiverUserId: user, commandMessageId: id } : { receiverUserId: user };
+}
+
+/**
+ * Delete the visible command once its private answer is shown, so the chat keeps neither.
+ * Needs the "delete messages" admin right. Without it the command simply stays.
+ */
+export async function deleteAnsweredCommand(env: Env, chat: number, target: EphemeralTarget): Promise<void> {
+  if (!target.commandMessageId || env.DRY_RUN) return;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/deleteMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chat, message_id: target.commandMessageId }),
+      signal: AbortSignal.timeout(ADMIN_CHECK_TIMEOUT_MS),
+    });
+    const data = await response.json().catch(() => null) as { ok?: boolean } | null;
+    if (!response.ok || data?.ok !== true) console.warn('Answered command not deleted', { status: response.status });
+  } catch (error) {
+    console.warn('Answered command not deleted', { errorClass: error instanceof Error ? error.name : 'UnknownError' });
+  }
 }

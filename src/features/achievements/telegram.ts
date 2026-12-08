@@ -13,7 +13,7 @@ import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
 import { progressCopy, telegramProgress } from './progress-copy';
 import { botUsername, button, callbackSetupHint, callTelegram, groupPicker, roleOf, sendText, socialAvailable, type View } from './settings';
-import { ephemeralFields, personalAnswerTarget } from '../../core/ephemeral';
+import { deleteAnsweredCommand, ephemeralFields, personalAnswerTarget } from '../../core/ephemeral';
 import { ensureCommandMenuOnce } from '../../api/dashboard-link';
 import { CONVERSATION_BADGES, getConversationStatus, setConversationConsent, setConversationGroup } from './social';
 import { DUTCH_RUDDER } from './social-score';
@@ -347,6 +347,7 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
     const sent = await sendText(env, chat.id, view.text, [], { ...placement, reply_markup, ...ephemeralFields(privately) });
     // A refusal or a rate limit proves nothing was shown. Any other outcome must not be repeated publicly.
     shown = sent.status === 'sent' || sent.status === 'unknown';
+    if (sent.status === 'sent') await deleteAnsweredCommand(env, chat.id, privately);
   }
   if (!shown) await callTelegram(env, 'sendMessage', { chat_id: chat.id, text: view.text, ...placement, reply_markup });
   if (profile) await ensureCommandMenuOnce(env);
