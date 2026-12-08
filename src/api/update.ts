@@ -627,6 +627,8 @@ async function analyzeCriminalCodeAsync(
 async function addressedToBot(env: Env, text: string): Promise<boolean> {
   const target = /^\/\w+@(\w+)/.exec(text.trim())?.[1];
   if (!target) return false;
+  // Dry runs make no Telegram calls, so only a configured username can match there.
+  if (env.DRY_RUN && !env.TELEGRAM_BOT_USERNAME) return false;
   try {
     return target.toLowerCase() === (await botUsername(env)).toLowerCase();
   } catch {
