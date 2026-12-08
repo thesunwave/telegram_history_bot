@@ -108,7 +108,8 @@ export async function deleteAnsweredCommand(env: Env, chat: number, target: Ephe
       body: JSON.stringify({ chat_id: chat, message_id: target.commandMessageId }),
       signal: AbortSignal.timeout(ADMIN_CHECK_TIMEOUT_MS),
     });
-    if (!response.ok) console.warn('Answered command not deleted', { status: response.status });
+    const data = await response.json().catch(() => null) as { ok?: boolean } | null;
+    if (!response.ok || data?.ok !== true) console.warn('Answered command not deleted', { status: response.status });
   } catch (error) {
     console.warn('Answered command not deleted', { errorClass: error instanceof Error ? error.name : 'UnknownError' });
   }
