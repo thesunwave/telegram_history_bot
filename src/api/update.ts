@@ -21,13 +21,14 @@ import {
   resetCriminalCounters,
 } from '../features/stats/stats';
 import { sendMessage } from '../core/telegram';
+import { personalAnswerTarget } from '../core/ephemeral';
 import { Logger } from '../core/logger';
 import { runsSeparateProfanityAnalysis } from '../core/runtime-settings';
 import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
 import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
-import { ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink, sendWelcome } from './dashboard-link';
+import { ensureCommandMenuOnce, ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink, sendWelcome } from './dashboard-link';
 import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
@@ -730,7 +731,10 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
     const parts = msg.text.split(/\s+/);
     const period = ['today', 'week', 'month'].includes(parts[1]) ? parts[1] : undefined;
     const userId = msg.from?.id || 0;
-    await myProfanityStats(env, chatId, userId, period);
+    const privately = await personalAnswerTarget(env, msg);
+    if (privately) await myProfanityStats(env, chatId, userId, period, privately);
+    else await myProfanityStats(env, chatId, userId, period);
+    if (msg.chat?.type !== 'private') await ensureCommandMenuOnce(env);
   } else if (command.name === '/profanity_chart_week') {
     await profanityChart(env, chatId, 'week');
   } else if (command.name === '/profanity_chart_month') {
@@ -785,7 +789,10 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
     const args = msg.text.split(' ');
     const period = args[1];
     const userId = msg.from?.id || 0;
-    await myCriminalStats(env, chatId, userId, period);
+    const privately = await personalAnswerTarget(env, msg);
+    if (privately) await myCriminalStats(env, chatId, userId, period, privately);
+    else await myCriminalStats(env, chatId, userId, period);
+    if (msg.chat?.type !== 'private') await ensureCommandMenuOnce(env);
   } else if (command.name === '/criminal_top') {
     const args = msg.text.split(' ');
     const count = parseInt(args[1]) || 5;

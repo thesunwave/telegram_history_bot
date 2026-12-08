@@ -36,7 +36,7 @@ const ZONE_HOUR = `CASE (SELECT g.time_zone FROM achievement_groups g WHERE g.ch
   ${TIME_ZONES.map(zone => `WHEN '${zone.id}' THEN ${digestHourUtc(zone.offset)}`).join(' ')}
   ELSE ${digestHourUtc(groupZone().offset)} END`;
 /** SQL for the next slot. `now` is inlined as an integer literal, never caller text. */
-function nextDigestSql(now: number): string {
+export function nextDigestSql(now: number): string {
   const at = Math.floor(now);
   if (!Number.isSafeInteger(at)) throw new RangeError('invalid digest time');
   const slot = `(${Math.floor(at / DAY) * DAY}+(${ZONE_HOUR})*3600)`;
@@ -60,12 +60,19 @@ export const LATER_HOLDER = `EXISTS (
     AND ((o.announce_at IS NULL AND o.digest_at IS NULL) OR (o.earned_day,COALESCE(o.live_at,0),o.user_id)
       < (achievement_awards.earned_day,COALESCE(achievement_awards.live_at,0),achievement_awards.user_id)))`;
 
-/** Move every queued card that is not the first finder's to the next evening digest. */
-export function routeToDigest(db: D1Database, now: number, chat?: number) {
+/**
+ * Move every queued card that is not the first finder's to the next evening digest.
+ * Chats in `skip` announce every personal badge privately to its holder, so they keep their queue.
+ * With `only`, just those chats are routed.
+ */
+export function routeToDigest(db: D1Database, now: number, chat?: number, skip: number[] = [], only?: number[]) {
   const chatFilter = chat === undefined ? '' : 'AND chat_id=?';
+  const skipFilter = skip.length ? 'AND chat_id NOT IN (SELECT value FROM json_each(?))' : '';
+  const onlyFilter = only ? 'AND chat_id IN (SELECT value FROM json_each(?))' : '';
   return db.prepare(`UPDATE achievement_awards SET announce_at=NULL,digest_at=${nextDigestSql(now)}
-    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} AND ${LATER_HOLDER}`)
-    .bind(...(chat === undefined ? [] : [chat])).run();
+    WHERE user_id>0 AND announce_at IS NOT NULL ${chatFilter} ${skipFilter} ${onlyFilter} AND ${LATER_HOLDER}`)
+    .bind(...(chat === undefined ? [] : [chat]), ...(skip.length ? [JSON.stringify(skip)] : []),
+      ...(only ? [JSON.stringify(only)] : [])).run();
 }
 
 interface DueChat { chat_id: number; cards_revision: number; generation: string }

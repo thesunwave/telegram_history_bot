@@ -3,7 +3,9 @@ import { badgeEmoji } from './emoji';
 import { identifyGroupMessage, messageRecord } from './group-message';
 import { autoEnrollParticipant, getEnrollment, getParticipationForActivity } from './repository';
 import { COMEBACK, COMEBACK_DAYS } from './rules';
-import { comebackAvailable, sendText } from './settings';
+import { comebackAvailable, sendText, type Sent } from './settings';
+import { botIsGroupAdmin, ephemeralFields } from '../../core/ephemeral';
+import { nextDigestSql } from './digest';
 
 const CLOCK_SKEW_SECONDS = 5;
 const MAX_REPLY_AGE = DAY;
@@ -101,8 +103,10 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
   if (!claim.meta.changes) return;
   // One compact line in reply to the comeback message instead of a photo.
   const text = badgeEmoji(COMEBACK.id) + ' «' + COMEBACK.title + '». Месяц тишины. И тут — тыдыщ.';
-  const delivery = await sendText(env, chat, text, [], {
-    ...(target.thread ? { message_thread_id: target.thread } : {}),
+  const thread = target.thread ? { message_thread_id: target.thread } : {};
+  let delivery = await sendPrivately(env, chat, user, text, thread, now, guardParams);
+  if (!delivery || delivery.status === 'rejected') delivery = await sendText(env, chat, text, [], {
+    ...thread,
     reply_parameters: { message_id: target.message, allow_sending_without_reply: false },
   });
   if (delivery.status === 'retry') {
@@ -112,6 +116,22 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
       .bind(payload, next, ...key, ...guardParams).run();
   }
   if (delivery.status !== 'sent') console.warn({ event: 'comeback_card_delivery', status: delivery.status });
+}
+
+/**
+ * When the bot is a group administrator, only the returning member sees the note, and the chat
+ * reads about it in the evening digest. Returns nothing when the note must go to the chat instead.
+ */
+async function sendPrivately(env: Env, chat: number, user: number, text: string,
+  thread: Record<string, unknown>, now: number, guardParams: unknown[]): Promise<Sent | undefined> {
+  if (!(await botIsGroupAdmin(env, chat))) return undefined;
+  const delivery = await sendText(env, chat, text, [], { ...thread, ...ephemeralFields({ receiverUserId: user }) });
+  if (delivery.status === 'sent' || delivery.status === 'unknown') {
+    await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${nextDigestSql(now)}
+      WHERE chat_id=? AND user_id=? AND badge_id=? AND digest_at IS NULL AND ${deliveryGuard}`)
+      .bind(chat, user, COMEBACK.id, ...guardParams).run();
+  }
+  return delivery;
 }
 
 /** Drain only a bounded set of due replies per achievement cron run. */
