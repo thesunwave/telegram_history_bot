@@ -37,11 +37,12 @@ export function renderInstallationsHtml(): string {
   <section id="installationsPanel">
     <h1>Чаты этого бота</h1>
     <p class="muted" id="installationsSummary" aria-live="polite"></p>
-    <p class="muted">Статусы фиксируются с момента включения учёта. Для старых чатов дата установки и статус могут быть неизвестны. Личные чаты — обращения к боту.</p>
+    <p class="muted">Статусы фиксируются с момента включения учёта. Для старых чатов дата установки и статус могут быть неизвестны. Личные чаты — обращения к боту. Источник — метка из ссылки t.me/бот?start=метка или ?startgroup=метка, «direct» — без метки.</p>
+    <p class="muted" id="startSourceSummary"></p>
     <button type="button" id="refreshInstallations">Обновить установки</button>
     <div class="tableScroll">
       <table aria-label="Установки бота">
-        <thead><tr><th>Чат / ID</th><th>Достижения</th><th>Тип</th><th>Статус бота</th><th>Последняя установка</th><th>Изменение статуса</th><th>Последнее сообщение</th></tr></thead>
+        <thead><tr><th>Чат / ID</th><th>Достижения</th><th>Тип</th><th>Статус бота</th><th>Последняя установка</th><th>Изменение статуса</th><th>Последнее сообщение</th><th>Источник /start</th></tr></thead>
         <tbody id="installationRows"></tbody>
       </table>
     </div>
@@ -126,11 +127,21 @@ export function renderInstallationsHtml(): string {
         summary.textContent = (body.scope === 'all' ? 'Все известные чаты' : 'Доступные вам чаты') +
           ': ' + rows.length + ' · Активных: ' + active + ' · Удалён / заблокирован: ' + inactive +
           ' · Статус неизвестен: ' + (rows.length - active - inactive);
+        const sourceCounts = {};
+        for (const row of rows) {
+          if (row.startSource) sourceCounts[row.startSource.first] = (sourceCounts[row.startSource.first] || 0) + 1;
+        }
+        const sourceList = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1]);
+        document.getElementById('startSourceSummary').textContent = sourceList.length
+          ? 'Первый /start по источникам: ' + sourceList.map(([name, count]) => name + ' ' + count).join(', ')
+          : '';
         const tbody = document.getElementById('installationRows');
         tbody.replaceChildren();
         const statuses = { creator: 'Владелец', administrator: 'Администратор', member: 'Участник',
           restricted: 'Ограничен', left: 'Удалён / вышел', kicked: 'Заблокирован' };
         const types = { private: 'Личный', group: 'Группа', supergroup: 'Супергруппа', channel: 'Канал' };
+        const sourceText = source => !source ? '—'
+          : source.last && source.last !== source.first ? source.first + ' → ' + source.last : source.first;
         const date = value => value ? new Date(value * 1000).toLocaleString('ru-RU') : 'Неизвестно';
         for (const row of rows) {
           const tr = document.createElement('tr');
@@ -138,7 +149,8 @@ export function renderInstallationsHtml(): string {
           const membership = row.membership;
           const values = [row.title + ' (' + row.chatId + ')', types[row.type] || 'Неизвестно',
             membership ? statuses[membership.status] + (membership.active ? ' · активен' : ' · неактивен') : 'Неизвестно',
-            date(membership?.installedAt), date(membership?.statusChangedAt), date(row.lastSeenAt)];
+            date(membership?.installedAt), date(membership?.statusChangedAt), date(row.lastSeenAt),
+            sourceText(row.startSource)];
           for (const value of values) {
             const cell = document.createElement('td');
             cell.textContent = value;
@@ -151,7 +163,7 @@ export function renderInstallationsHtml(): string {
         if (targetRow?.parentElement === tbody) targetRow.scrollIntoView({ block: 'center' });
         if (!rows.length) {
           const cell = document.createElement('td');
-          cell.colSpan = 7;
+          cell.colSpan = 8;
           cell.textContent = 'Известных установок пока нет';
           const tr = document.createElement('tr');
           tr.append(cell);

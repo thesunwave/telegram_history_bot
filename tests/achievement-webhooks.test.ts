@@ -339,7 +339,7 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     const messages = calls.filter(c => c.method === 'sendMessage');
     expect(messages).toHaveLength(1);
     expect(messages[0].payload).toMatchObject({ chat_id: actor.id, reply_markup: {
-      inline_keyboard: [[{ url: 'https://bot.example/admin' }], [{ url: 'https://t.me/test_bot?startgroup=true' }]],
+      inline_keyboard: [[{ url: 'https://bot.example/admin' }], [{ url: 'https://t.me/test_bot?startgroup=welcome' }]],
     } });
   });
 

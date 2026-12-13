@@ -29,6 +29,8 @@ import { ProviderFactory } from '../core/providers/provider-factory';
 import { isTelegramUserChatAdmin, saveAdminChatMeta } from './admin-chats';
 import { readChatSettings } from '../core/chat-settings';
 import { ensureCommandMenuOnce, ensureDashboardCommand, resolveDashboardUrl, sendDashboardLink, sendWelcome } from './dashboard-link';
+import { ensureBotProfileOnce } from './bot-profile';
+import { recordStartSource } from './start-source';
 import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
@@ -680,8 +682,10 @@ export async function handleUpdate(msg: any, env: Env, origin?: string) {
     const privateChat = msg.chat?.type === 'private';
     // In a group, a bare /start may be meant for another bot: answer only when addressed to us.
     if (!privateChat && !(await addressedToBot(env, msg.text))) return;
+    await recordStartSource(env, chatId, msg.text, ts);
     await sendWelcome(env, chatId, resolveDashboardUrl(env, origin), privateChat);
     await ensureDashboardCommand(env);
+    await ensureBotProfileOnce(env);
     return;
   }
   if (command.name === '/summary_last') {

@@ -96,13 +96,13 @@ describe('dashboard link', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.reply_markup.inline_keyboard.map((row: any[]) => row[0].url)).toEqual([
       'https://a.test/admin',
-      'https://t.me/stat_history_bot?startgroup=true',
+      'https://t.me/stat_history_bot?startgroup=welcome',
     ]);
 
     await sendWelcome({ TOKEN: 't', TELEGRAM_BOT_USERNAME: 'stat_history_bot' } as any, 42, null, true);
     const noUrlBody = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(noUrlBody.reply_markup.inline_keyboard).toEqual([
-      [{ text: '➕ Добавить в группу', url: 'https://t.me/stat_history_bot?startgroup=true' }],
+      [{ text: '➕ Добавить в группу', url: 'https://t.me/stat_history_bot?startgroup=welcome' }],
     ]);
   });
 
