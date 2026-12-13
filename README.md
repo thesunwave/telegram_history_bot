@@ -2,7 +2,7 @@
 
 **See who is active in your Telegram group, what people discuss, and when conversation peaks.** History Bot is an MIT-licensed open-source Telegram group analytics bot with activity statistics, message/word counts, top members, voice-note stats and optional summaries.
 
-**Try it without deploying anything:** [Add @stat_history_bot to your group](https://t.me/stat_history_bot?startgroup=true) · [See screenshots and features](https://tghistory.thesunwave.space/) · [Compare with Combot](https://tghistory.thesunwave.space/combot-alternative)
+**Try it without deploying anything:** [Add @stat_history_bot to your group](https://t.me/stat_history_bot?startgroup=github) · [See screenshots and features](https://tghistory.thesunwave.space/) · [Compare with Combot](https://tghistory.thesunwave.space/combot-alternative)
 
 ![History Bot admin dashboard: messages, active members, voice and video stats, messages per day and activity by hour](docs/images/admin-overview.jpg)
 
@@ -84,7 +84,7 @@ test does not register a webhook; its status request may query Telegram's
 See [the self-hosting guide](docs/ops/release-and-self-hosting.md) for
 upgrades and troubleshooting.
 
-Use [@stat_history_bot](https://t.me/stat_history_bot?startgroup=true) in a Telegram
+Use [@stat_history_bot](https://t.me/stat_history_bot?startgroup=github) in a Telegram
 group, or deploy an independent copy with the button. Cloudflare creates a new
 repository and provisions its own KV, D1, Durable Objects and Workers AI.
 Provide the `TOKEN` secret from BotFather during setup, then open

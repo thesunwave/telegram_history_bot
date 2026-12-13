@@ -38,7 +38,7 @@ export function buildDashboardText(dashboardUrl: string | null): string {
 
 const enabled = (value: string | boolean | undefined) => value !== false && value !== 'false';
 
-function featureLines(env: Env): string[] {
+export function featureLines(env: Env): string[] {
   const lines: string[] = [];
   if (enabled(env.ENABLE_SUMMARY) && env.RAW_MESSAGE_STORAGE_MODE !== 'stats_only') {
     lines.push('• AI-сводки переписки за день или последние N сообщений');
@@ -116,7 +116,7 @@ export async function sendWelcome(
   if (privateChat) {
     try {
       // startgroup opens Telegram's group picker with the bot preselected.
-      rows.push([{ text: '➕ Добавить в группу', url: 'https://t.me/' + await botUsername(env) + '?startgroup=true' }]);
+      rows.push([{ text: '➕ Добавить в группу', url: 'https://t.me/' + await botUsername(env) + '?startgroup=welcome' }]);
     } catch {
       // Without a username there is no link; the text still says what to do.
     }

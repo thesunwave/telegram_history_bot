@@ -2,6 +2,7 @@ import type { Env } from '../core/env';
 import { BOT_MEMBERSHIP_PREFIX } from '../core/consts';
 import { getGroup, pauseGroupDependents, setGroupEnabled } from '../features/achievements/repository';
 import { callTelegram } from '../features/achievements/settings';
+import { readStartSource } from './start-source';
 import { isTelegramUserInChat, listAdminChats, saveAdminChatMeta, type AdminChatMeta } from './admin-chats';
 
 const MEMBER_STATUSES = ['creator', 'administrator', 'member', 'restricted', 'left', 'kicked'];
@@ -127,13 +128,14 @@ export async function listBotInstallations(env: Env) {
   const installations = [];
   for (let offset = 0; offset < chats.length; offset += 10) {
     installations.push(...await Promise.all(chats.slice(offset, offset + 10).map(async chat => {
-      const [membership, achievements] = await Promise.all([
+      const [membership, achievements, startSource] = await Promise.all([
         readInstallation(env, chat.chatId),
         canBeGroup(chat) ? getGroup(env.DB, chat.chatId) : null,
+        readStartSource(env, chat.chatId).catch(() => null),
       ]);
       const achievementsEnabled = canBeGroup(chat) && membership?.active !== false
         ? Boolean(achievements?.enabled) : null;
-      return { ...chat, membership, achievementsEnabled };
+      return { ...chat, membership, achievementsEnabled, startSource };
     })));
   }
   return installations;
