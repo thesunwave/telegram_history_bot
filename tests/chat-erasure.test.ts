@@ -129,6 +129,10 @@ async function seedEverything() {
     JSON.stringify([scheduledId(CHAT), scheduledId(OTHER)]));
   // A longer chat id sharing the prefix must survive.
   await bindings.history.put(`admin_chat:${CHAT}5`, '{}');
+  for (const chat of [CHAT, OTHER]) {
+    d1.sqlite.prepare('INSERT INTO app_settings (scope, settings_json) VALUES (?, ?)')
+      .run(`start_source:${chat}`, '{"first":"landing","firstAt":1,"last":"landing","lastAt":1}');
+  }
 }
 
 describe('eraseChat', () => {
@@ -168,6 +172,8 @@ describe('eraseChat', () => {
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-12-01`.concat(' /cleanup'));
     expect(dayBlockCalls).toContain(`dayblock:${CHAT}:2026-11-23`.concat(' /cleanup'));
     expect(d1.rows('SELECT * FROM chat_erasure_jobs')).toEqual([]);
+    expect(d1.rows("SELECT scope FROM app_settings WHERE scope LIKE 'start_source:%'"))
+      .toEqual([{ scope: `start_source:${OTHER}` }]);
 
     // The next increment starts from zero instead of resurrecting cached totals.
     await env.COUNTERS_DO.get(env.COUNTERS_DO.idFromName(String(CHAT))).fetch('https://do/inc', {

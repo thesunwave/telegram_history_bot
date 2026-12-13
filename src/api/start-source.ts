@@ -23,7 +23,10 @@ export function parseStartSource(text: string): string {
   return payload.toLowerCase();
 }
 
-/** The first label is kept as the acquisition source; the last one shows repeat visits. */
+/**
+ * The earliest label is the acquisition source and the newest shows repeat visits. Updates are
+ * handled in the background and can land out of order, so both ends compare Telegram time.
+ */
 export async function recordStartSource(env: Env, chatId: number, text: string, at: number): Promise<void> {
   if (!env.DB || !Number.isSafeInteger(chatId) || !Number.isFinite(at)) return;
   const source = parseStartSource(text);
@@ -33,11 +36,20 @@ export async function recordStartSource(env: Env, chatId: number, text: string, 
       INSERT INTO app_settings(scope, settings_json, updated_at)
       VALUES (?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(scope) DO UPDATE SET
-        settings_json = json_set(app_settings.settings_json,
-          '$.last', json_extract(excluded.settings_json, '$.last'),
-          '$.lastAt', json_extract(excluded.settings_json, '$.lastAt')),
+        settings_json = CASE
+          WHEN json_extract(excluded.settings_json, '$.firstAt') <
+               json_extract(app_settings.settings_json, '$.firstAt')
+          THEN json_set(app_settings.settings_json,
+            '$.first', json_extract(excluded.settings_json, '$.first'),
+            '$.firstAt', json_extract(excluded.settings_json, '$.firstAt'))
+          ELSE json_set(app_settings.settings_json,
+            '$.last', json_extract(excluded.settings_json, '$.last'),
+            '$.lastAt', json_extract(excluded.settings_json, '$.lastAt'))
+        END,
         updated_at = CURRENT_TIMESTAMP
-      WHERE json_extract(excluded.settings_json, '$.lastAt') >=
+      WHERE json_extract(excluded.settings_json, '$.firstAt') <
+            json_extract(app_settings.settings_json, '$.firstAt')
+         OR json_extract(excluded.settings_json, '$.lastAt') >=
             json_extract(app_settings.settings_json, '$.lastAt')
     `).bind(START_SOURCE_PREFIX + chatId, JSON.stringify(state)).run();
   } catch (err) {

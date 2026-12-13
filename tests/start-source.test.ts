@@ -4,6 +4,8 @@ import {
   buildBotDescription,
   buildBotShortDescription,
   ensureBotProfile,
+  ensureBotProfileOnce,
+  resetBotProfileCheck,
 } from '../src/api/bot-profile';
 import { createRealD1 } from './helpers/real-d1';
 
@@ -27,6 +29,9 @@ describe('start source', () => {
     await recordStartSource(env, 7, '/start', 200);
     await recordStartSource(env, 7, '/start old', 150);
     expect(await readStartSource(env, 7)).toEqual({ first: 'landing', firstAt: 100, last: 'direct', lastAt: 200 });
+    // An older /start processed late becomes the first source without touching the last one.
+    await recordStartSource(env, 7, '/start habr', 50);
+    expect(await readStartSource(env, 7)).toEqual({ first: 'habr', firstAt: 50, last: 'direct', lastAt: 200 });
     expect(await readStartSource(env, 8)).toBeNull();
   });
 });
@@ -41,7 +46,8 @@ describe('bot profile', () => {
     expect(text).toContain('статистику групповых чатов');
     expect(text).not.toContain('AI-сводки');
     expect(text).not.toContain('мата');
-    expect(buildBotShortDescription().length).toBeLessThanOrEqual(120);
+    expect(buildBotShortDescription({} as any).length).toBeLessThanOrEqual(120);
+    expect(buildBotShortDescription({ ENABLE_ACTIVITY_TRACKING: 'false' } as any)).not.toContain('ачивки');
   });
 
   it('fills empty descriptions and keeps ones the owner set', async () => {
@@ -53,5 +59,17 @@ describe('bot profile', () => {
     await ensureBotProfile({ TOKEN: 't' } as any);
     const methods = fetchMock.mock.calls.map(call => String(call[0]).split('/').pop());
     expect(methods).toEqual(['getMyDescription', 'setMyDescription', 'getMyShortDescription']);
+  });
+
+  it('retries the profile check after a failure', async () => {
+    resetBotProfileCheck();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 500 }))
+      .mockImplementation(async () => okJson({ description: 'x', short_description: 'y' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await ensureBotProfileOnce({ TOKEN: 't' } as any);
+    await ensureBotProfileOnce({ TOKEN: 't' } as any);
+    await ensureBotProfileOnce({ TOKEN: 't' } as any);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

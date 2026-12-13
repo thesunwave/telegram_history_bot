@@ -24,10 +24,12 @@ export function buildBotDescription(env: Env): string {
   ].join('\n').slice(0, MAX_DESCRIPTION);
 }
 
-export function buildBotShortDescription(): string {
-  return 'Статистика групповых чатов: кто сколько пишет, активные часы, ачивки. Графики в веб-дашборде.'
-    .slice(0, MAX_SHORT_DESCRIPTION);
+export function buildBotShortDescription(env: Env): string {
+  const details = enabled(env.ENABLE_ACTIVITY_TRACKING) ? ': кто сколько пишет, активные часы, ачивки' : '';
+  return ('Статистика групповых чатов' + details + '. Графики в веб-дашборде.').slice(0, MAX_SHORT_DESCRIPTION);
 }
+
+const enabled = (value: string | boolean | undefined) => value !== false && value !== 'false';
 
 async function telegramCall(env: Env, method: string, args: Record<string, unknown>): Promise<any> {
   const res = await fetch(`https://api.telegram.org/bot${env.TOKEN}/${method}`, {
@@ -41,8 +43,8 @@ async function telegramCall(env: Env, method: string, args: Record<string, unkno
 }
 
 /** Fill the default-language description and short description when they are empty. Non-fatal. */
-export async function ensureBotProfile(env: Env): Promise<void> {
-  if (env.DRY_RUN || !env.TOKEN) return;
+export async function ensureBotProfile(env: Env): Promise<boolean> {
+  if (env.DRY_RUN || !env.TOKEN) return true;
   try {
     const current = await telegramCall(env, 'getMyDescription', {});
     if (!String(current?.description ?? '').trim()) {
@@ -50,10 +52,12 @@ export async function ensureBotProfile(env: Env): Promise<void> {
     }
     const short = await telegramCall(env, 'getMyShortDescription', {});
     if (!String(short?.short_description ?? '').trim()) {
-      await telegramCall(env, 'setMyShortDescription', { short_description: buildBotShortDescription() });
+      await telegramCall(env, 'setMyShortDescription', { short_description: buildBotShortDescription(env) });
     }
+    return true;
   } catch (err) {
     console.error('bot profile update failed', { error: (err as Error).message });
+    return false;
   }
 }
 
@@ -63,7 +67,8 @@ let botProfileChecked = false;
 export async function ensureBotProfileOnce(env: Env): Promise<void> {
   if (botProfileChecked) return;
   botProfileChecked = true;
-  await ensureBotProfile(env);
+  // A failed check is retried on a later /start instead of waiting for a new isolate.
+  if (!await ensureBotProfile(env)) botProfileChecked = false;
 }
 
 /** Tests reset the once-per-isolate check. */

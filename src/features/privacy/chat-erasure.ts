@@ -1,4 +1,5 @@
 import type { D1Database, KVNamespace } from '@cloudflare/workers-types';
+import { START_SOURCE_PREFIX } from '../../api/start-source';
 import type { Env } from '../../core/env';
 import { Logger } from '../../core/logger';
 import type { NotificationType } from '../../core/models/notification-settings';
@@ -85,6 +86,7 @@ export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<n
     ).bind(chatId, chatId),
     ...CHAT_SCOPED_TABLES.map((table) =>
       db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId)),
+    db.prepare('DELETE FROM app_settings WHERE scope = ?').bind(START_SOURCE_PREFIX + chatId),
   ];
   const results = await db.batch(statements);
   return results.reduce((sum, result) => sum + Number(result?.meta?.changes ?? 0), 0);

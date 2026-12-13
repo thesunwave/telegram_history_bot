@@ -127,7 +127,7 @@ export function renderInstallationsHtml(): string {
         summary.textContent = (body.scope === 'all' ? 'Все известные чаты' : 'Доступные вам чаты') +
           ': ' + rows.length + ' · Активных: ' + active + ' · Удалён / заблокирован: ' + inactive +
           ' · Статус неизвестен: ' + (rows.length - active - inactive);
-        const sourceCounts = {};
+        const sourceCounts = Object.create(null);
         for (const row of rows) {
           if (row.startSource) sourceCounts[row.startSource.first] = (sourceCounts[row.startSource.first] || 0) + 1;
         }
