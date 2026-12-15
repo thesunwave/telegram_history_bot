@@ -153,6 +153,7 @@ interface ForwardRow {
   channel_title: string | null;
   channel_username: string | null;
   username: string | null;
+  last_message_id: number;
   count: number;
 }
 
@@ -332,7 +333,10 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
     ).bind(chatId, from, to, from, to),
     forwards: db.prepare(
       `SELECT user_id, source_type, channel_id, MAX(channel_title) AS channel_title,
-              MAX(channel_username) AS channel_username, MAX(username) AS username, COUNT(*) AS count
+              MAX(channel_username) AS channel_username,
+              -- The newest forward's name: Telegram message ids grow within a chat.
+              substr(MAX(printf('%020d', message_id) || username), 21) AS username,
+              MAX(message_id) AS last_message_id, COUNT(*) AS count
        FROM stats_forwards WHERE chat_id = ? AND day >= ? AND day <= ?
        GROUP BY user_id, source_type, channel_id
        ORDER BY user_id, source_type, channel_id`,
@@ -478,10 +482,13 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const forwardTotal = input.forwards.reduce((sum, row) => sum + num(row.count), 0);
   const channels = new Map<number, { title: string; count: number }>();
   const postmen = new Map<number, number>();
-  const forwardNames = new Map<number, string>();
+  const forwardNames = new Map<number, { name: string; at: number }>();
   for (const row of input.forwards) {
     if (row.user_id > 0) postmen.set(row.user_id, (postmen.get(row.user_id) ?? 0) + num(row.count));
-    if (row.user_id > 0 && row.username && !forwardNames.has(row.user_id)) forwardNames.set(row.user_id, row.username);
+    const seen = forwardNames.get(row.user_id);
+    if (row.user_id > 0 && row.username && (!seen || num(row.last_message_id) > seen.at)) {
+      forwardNames.set(row.user_id, { name: row.username, at: num(row.last_message_id) });
+    }
     if (row.source_type !== 'channel' || row.channel_id === null) continue;
     const title = row.channel_title || (row.channel_username ? `@${row.channel_username}` : null);
     if (!title) continue;
@@ -509,7 +516,7 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const byId = (id: number) => users.find(user => user.user_id === id);
   // A member who only forwards has no message rows; the forward log keeps their name.
   const withName = (id: number): WrappedPerson => ({
-    userId: id, name: byId(id)?.name ?? forwardNames.get(id) ?? null,
+    userId: id, name: byId(id)?.name ?? forwardNames.get(id)?.name ?? null,
   });
 
   const data: WrappedData = {

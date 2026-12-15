@@ -242,7 +242,9 @@ describe('wrapped snapshots', () => {
     const d1 = fixture();
     const forward = d1.sqlite.prepare(`INSERT INTO stats_forwards
       (chat_id, message_id, day, user_id, username, source_type, channel_id, channel_title) VALUES (?,?,?,?,?,?,?,?)`);
-    for (let i = 0; i < 5; i++) forward.run(chat, 100 + i, day(3), 506, 'Почтальон', 'other', null, null);
+    // Renamed mid-year: the old handle sorts after the new one but is older.
+    forward.run(chat, 99, day(2), 506, 'Яшка', 'channel', -100500, 'Мемы для своих');
+    for (let i = 0; i < 4; i++) forward.run(chat, 100 + i, day(3), 506, 'Почтальон', 'other', null, null);
     d1.sqlite.prepare(`INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count, video_note_count)
       VALUES (?,?,?,?,?,?)`).run(chat, day(5), 0, 9, 0, 9);
     const { data, members } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
