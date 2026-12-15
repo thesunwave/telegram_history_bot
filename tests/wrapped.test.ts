@@ -11,7 +11,7 @@ import {
   wrappedThrough,
 } from '../src/features/wrapped/wrapped';
 import {
-  listEligibleWrappedChats, readWrapped, runWrappedSnapshots, wrappedJobYear, WRAPPED_MIN,
+  listEligibleWrappedChats, readWrapped, runWrappedSnapshots, storeWrappedSnapshot, wrappedJobYear, WRAPPED_MIN,
 } from '../src/features/wrapped/snapshots';
 import { pickWrappedTitles, type TitleFacts } from '../src/features/wrapped/titles';
 import { createRealD1, type RealD1 } from './helpers/real-d1';
@@ -153,6 +153,24 @@ describe('wrapped snapshots', () => {
       .toBe(false);
     expect(await readWrapped(d1.db, chat, 2026, 999, { profanity: true, criminal: true })).toMatchObject({ me: null });
     expect(await readWrapped(d1.db, -5, 2026, viewer, { profanity: true, criminal: true })).toBeNull();
+  });
+
+  it('drops a build when the stats are erased while it runs', async () => {
+    const d1 = fixture();
+    const db = d1.db;
+    // The erasure lands between the build's reads and its write.
+    const racing = new Proxy(db, {
+      get(target, key) {
+        if (key !== 'batch') return Reflect.get(target, key);
+        return async (statements: unknown[]) => {
+          d1.sqlite.prepare('DELETE FROM stats_daily_user WHERE chat_id = ?').run(chat);
+          return target.batch(statements as never);
+        };
+      },
+    });
+    expect(await storeWrappedSnapshot(racing, chat, 2026, '2026-12-14', NOW)).toBe(0);
+    expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([]);
+    expect(d1.rows('SELECT user_id FROM wrapped_member_snapshots')).toEqual([]);
   });
 
   it('skips quiet groups', async () => {

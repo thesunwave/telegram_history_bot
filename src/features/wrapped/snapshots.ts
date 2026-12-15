@@ -47,21 +47,39 @@ export async function listEligibleWrappedChats(db: D1Database, year: number, thr
   return results.map(row => Number(row.chat_id));
 }
 
-/** Builds and stores one group's snapshot; replaces every personal block of that year. */
+/**
+ * What a reset or an erasure changes in the year's aggregates. Writes are made conditional
+ * on it, so a snapshot built from rows deleted meanwhile is dropped instead of stored.
+ */
+const FINGERPRINT_SQL = `(SELECT COUNT(*) || ':' || COALESCE(SUM(message_count), 0) || ':' ||
+    COALESCE(SUM(profanity_count), 0) || ':' || COALESCE(SUM(criminal_count), 0)
+  FROM stats_daily_user WHERE chat_id = ? AND day >= ? AND day <= ?)`;
+
+/** Builds and stores one group's snapshot, replacing every personal block of that year; returns the members stored. */
 export async function storeWrappedSnapshot(db: D1Database, chatId: number, year: number, through: string, now: Date) {
+  const from = `${year}-01-01`;
+  const before = await db.prepare(`SELECT ${FINGERPRINT_SQL} AS fingerprint`).bind(chatId, from, through)
+    .first<{ fingerprint: string }>();
+  const fingerprint = before?.fingerprint ?? '';
   const { data, members } = await buildChatWrapped(db, chatId, { year, through });
+  // Every statement checks the fingerprint inside the same transaction as the write.
+  const guard = [chatId, from, through, fingerprint];
   const statements = [
-    db.prepare('DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ?').bind(chatId, year),
-    db.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json) VALUES (?,?,?,?,?)
+    db.prepare(`DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND ${FINGERPRINT_SQL} = ?`)
+      .bind(chatId, year, ...guard),
+    db.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json)
+      SELECT ?, ?, ?, ?, ? WHERE ${FINGERPRINT_SQL} = ?
       ON CONFLICT(chat_id, year) DO UPDATE SET built_through = excluded.built_through,
         built_at = excluded.built_at, data_json = excluded.data_json`)
-      .bind(chatId, year, through, Math.floor(now.getTime() / 1000), JSON.stringify(data)),
+      .bind(chatId, year, through, Math.floor(now.getTime() / 1000), JSON.stringify(data), ...guard),
     ...members.map(member => db.prepare(
-      'INSERT INTO wrapped_member_snapshots (chat_id, year, user_id, data_json) VALUES (?,?,?,?)',
-    ).bind(chatId, year, member.userId, JSON.stringify(member.me))),
+      `INSERT INTO wrapped_member_snapshots (chat_id, year, user_id, data_json)
+       SELECT ?, ?, ?, ? WHERE ${FINGERPRINT_SQL} = ?`,
+    ).bind(chatId, year, member.userId, JSON.stringify(member.me), ...guard)),
   ];
-  await db.batch(statements);
-  return members.length;
+  const results = await db.batch(statements);
+  const stored = Number(results[1]?.meta?.changes ?? 0) > 0;
+  return stored ? members.length : 0;
 }
 
 /** One job step: refresh the stalest eligible groups whose snapshot is older than `through`. */
@@ -79,8 +97,8 @@ export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit
   let built = 0;
   for (const chatId of due) {
     try {
-      await storeWrappedSnapshot(env.DB, chatId, year, through, now);
-      built++;
+      // A skipped write (the aggregates changed under the build) is retried on the next run.
+      if (await storeWrappedSnapshot(env.DB, chatId, year, through, now)) built++;
     } catch (error) {
       Logger.warn('Wrapped snapshot failed', { op: 'wrapped', errorName: error instanceof Error ? error.name : 'UnknownError' });
     }
