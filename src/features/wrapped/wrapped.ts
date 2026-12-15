@@ -258,6 +258,18 @@ function criminalTotals(rows: CriminalRow[]) {
   return { perUser, perArticle, perUserArticle };
 }
 
+/** A member's yearly criminal count with the sentence scaled from the detail rows that survived retention. */
+function yearlySentence(crime: ReturnType<typeof criminalTotals>, row: { user_id: number; criminal: unknown }) {
+  const count = num(row.criminal);
+  const detail = crime.perUser.get(row.user_id);
+  const scale = detail && detail.count > 0 ? count / detail.count : 0;
+  return {
+    count,
+    totalYears: (detail?.totalYears ?? 0) * scale,
+    lifeSentences: Math.round((detail?.lifeSentences ?? 0) * scale),
+  };
+}
+
 function buildStatements(db: D1Database, chatId: number, from: string, to: string) {
   return {
     users: db.prepare(
@@ -416,10 +428,17 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
 
   const profanityTotal = users.reduce((sum, row) => sum + num(row.profanity), 0);
   const swearer = maxBy(users, row => num(row.profanity));
+  // Yearly counts come from the daily aggregates: criminal_violations rows expire after the
+  // retention window, so they only give the article mix and a sentence rate to scale up.
   const crime = criminalTotals(input.criminal);
-  const criminalTotal = [...crime.perUser.values()].reduce((sum, row) => sum + row.count, 0);
-  const villainEntry = [...crime.perUser.entries()].sort(([, a], [, b]) =>
-    b.lifeSentences - a.lifeSentences || b.totalYears - a.totalYears || b.count - a.count)[0];
+  const criminalTotal = users.reduce((sum, row) => sum + num(row.criminal), 0);
+  const villain = [...users].filter(row => num(row.criminal) > 0).sort((a, b) => {
+    const left = yearlySentence(crime, a);
+    const right = yearlySentence(crime, b);
+    return right.lifeSentences - left.lifeSentences || right.totalYears - left.totalYears
+      || num(b.criminal) - num(a.criminal);
+  })[0];
+  const villainEntry = villain ? [villain.user_id, yearlySentence(crime, villain)] as const : undefined;
   const topArticle = maxBy([...crime.perArticle.values()], row => row.count);
 
   const forwardTotal = input.forwards.reduce((sum, row) => sum + num(row.count), 0);
@@ -580,7 +599,7 @@ function buildMe(
     .reduce((sum, row) => sum + num(row.count), 0);
   const myDays = ownDays.map(row => row.day);
   const loud = maxBy(ownDays, row => num(row.count));
-  const ownCrime = chat.crime.perUser.get(mine.user_id);
+  const ownCrime = yearlySentence(chat.crime, mine);
   const ownArticles = chat.crime.perUserArticle.get(mine.user_id);
   const favoriteArticle = ownArticles ? maxBy([...ownArticles.values()], row => row.count) : null;
   const profanityRank = num(mine.profanity) > 0
@@ -614,7 +633,7 @@ function buildMe(
       rate: num(mine.profanity) / Math.max(1, num(mine.words)),
       chatRate: chat.profanityTotal / Math.max(1, chat.words),
     },
-    criminal: { own: ownCrime?.count ?? 0, chat: chat.criminalTotal },
+    criminal: { own: ownCrime.count, chat: chat.criminalTotal },
   }).slice(0, 6).map(({ id, value }) => ({ id, value }));
 
   return {
@@ -632,9 +651,9 @@ function buildMe(
     loudDay: loud ? { day: loud.day, count: num(loud.count) } : null,
     profanity: { count: num(mine.profanity), rank: profanityRank },
     criminal: {
-      count: ownCrime?.count ?? 0,
-      years: Math.round(ownCrime?.totalYears ?? 0),
-      life: ownCrime?.lifeSentences ?? 0,
+      count: ownCrime.count,
+      years: Math.round(ownCrime.totalYears),
+      life: ownCrime.lifeSentences,
       article: favoriteArticle?.article ?? null,
       title: favoriteArticle?.title ?? null,
     },

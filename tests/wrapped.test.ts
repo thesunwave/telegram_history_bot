@@ -74,6 +74,9 @@ function fixture() {
   seed(d1, rows);
   d1.sqlite.prepare(`INSERT INTO criminal_violations (user_id, chat_id, article, quote, punishment, severity, confidence, violation_day)
     VALUES (?,?,?,?,?,?,?,?)`).run(502, chat, '158', 'q', 'лишение свободы на срок до двух лет', 3, 0.9, day(3));
+  // Four episodes over the year in the aggregates; only one detail row survived the retention window.
+  d1.sqlite.prepare('UPDATE stats_daily_user SET criminal_count = 2 WHERE chat_id = ? AND user_id = 502 AND day IN (?, ?)')
+    .run(chat, day(3), day(40));
   d1.sqlite.prepare(`INSERT INTO stats_daily_profanity_word (chat_id, day, word, count) VALUES (?,?,?,?)`)
     .run(chat, day(1), 'слово', 12);
   d1.sqlite.prepare(`INSERT INTO stats_forwards (chat_id, message_id, day, user_id, username, source_type, channel_id, channel_title)
@@ -107,7 +110,8 @@ describe('wrapped year reader', () => {
     expect(data.circles?.leader?.name).toBe('Кот');
     expect(data.profanity?.leader?.name).toBe('Вован');
     expect(data.profanity?.words).toEqual([{ word: 'с****', count: 12 }]);
-    expect(data.criminal?.leader).toMatchObject({ userId: 502, count: 1, years: 2 });
+    expect(data.criminal).toMatchObject({ total: 4 });
+    expect(data.criminal?.leader).toMatchObject({ userId: 502, count: 4, years: 8 });
     expect(data.criminal?.article).toMatchObject({ article: '158', count: 1 });
     expect(data.forwards).toMatchObject({ total: 1, channel: { title: 'Мемы для своих', count: 1 } });
     // Everyone went quiet after April; the loudest of them is the one we miss.
