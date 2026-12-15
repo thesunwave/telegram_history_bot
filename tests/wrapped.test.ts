@@ -1,0 +1,248 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleAdminRequest } from '../src/api/admin';
+import { createTelegramSessionCookie } from '../src/api/admin-auth';
+import { renderAdminHtml } from '../src/api/admin-html';
+import { renderWrappedHtml } from '../src/api/admin-wrapped-html';
+import { WRAPPED_SCRIPT } from '../src/api/admin-wrapped-script';
+import { resetChatSettingsCache } from '../src/core/chat-settings';
+import type { Env } from '../src/core/env';
+import {
+  buildChatWrapped, defaultWrappedYear, isWrappedSeason, longestGap, longestStreak, maskWord, parseWrappedYear,
+  wrappedThrough,
+} from '../src/features/wrapped/wrapped';
+import {
+  listEligibleWrappedChats, readWrapped, runWrappedSnapshots, wrappedJobYear, WRAPPED_MIN,
+} from '../src/features/wrapped/snapshots';
+import { pickWrappedTitles, type TitleFacts } from '../src/features/wrapped/titles';
+import { createRealD1, type RealD1 } from './helpers/real-d1';
+
+const chat = -2001;
+const viewer = 501;
+const NOW = new Date('2026-12-15T12:00:00Z');
+
+function day(offset: number): string {
+  return new Date(Date.parse('2026-03-01T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
+interface Seed {
+  user: number;
+  day: string;
+  messages: number;
+  words?: number;
+  voice?: number;
+  voiceMax?: number;
+  circles?: number;
+  profanity?: number;
+  bucket?: 'night' | 'morning' | 'noon' | 'evening';
+  hour?: number;
+}
+
+function seed(d1: RealD1, rows: Seed[]) {
+  const user = d1.sqlite.prepare(`INSERT INTO stats_daily_user
+    (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds, voice_max_duration_seconds,
+     video_note_count, profanity_count)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  const bucket = d1.sqlite.prepare(`INSERT INTO stats_daily_bucket_user (chat_id, day, bucket, user_id, message_count)
+    VALUES (?,?,?,?,?) ON CONFLICT(chat_id, day, bucket, user_id) DO UPDATE SET message_count = message_count + excluded.message_count`);
+  const hour = d1.sqlite.prepare(`INSERT INTO stats_daily_hour (chat_id, day, hour, message_count) VALUES (?,?,?,?)
+    ON CONFLICT(chat_id, day, hour) DO UPDATE SET message_count = message_count + excluded.message_count`);
+  for (const row of rows) {
+    user.run(chat, row.day, row.user, row.messages, row.words ?? row.messages * 5, row.voice ? 1 : 0, row.voice ?? 0,
+      row.voiceMax ?? 0, row.circles ?? 0, row.profanity ?? 0);
+    bucket.run(chat, row.day, row.bucket ?? 'noon', row.user, row.messages);
+    hour.run(chat, row.day, row.hour ?? 13, row.messages);
+  }
+  const profile = d1.sqlite.prepare('INSERT INTO stats_chat_user_profile (chat_id, user_id, username) VALUES (?,?,?)');
+  for (const [id, name] of [[viewer, 'Артур'], [502, 'Вован'], [503, 'Лена'], [504, 'Кот'], [505, 'Саня']] as const) {
+    profile.run(chat, id, name);
+  }
+}
+
+function fixture() {
+  const d1 = createRealD1();
+  const rows: Seed[] = [];
+  for (let i = 0; i < 60; i++) {
+    rows.push({ user: viewer, day: day(i), messages: 4, words: 40, bucket: 'night', hour: 23 });
+    const hot = i === 10;
+    rows.push({ user: 502, day: day(i), messages: hot ? 420 : 20, words: hot ? 960 : 60, profanity: hot ? 13 : 3,
+      bucket: 'evening', hour: 19 });
+    if (i % 2 === 0) rows.push({ user: 503, day: day(i), messages: 5, words: 100, voice: 120, voiceMax: 95 });
+  }
+  rows.push({ user: 504, day: '2026-01-05', messages: 70, words: 300, circles: 9 });
+  rows.push({ user: 505, day: '2025-12-30', messages: 3, words: 10 });
+  rows.push({ user: 505, day: day(50), messages: 60, words: 70 });
+  seed(d1, rows);
+  d1.sqlite.prepare(`INSERT INTO criminal_violations (user_id, chat_id, article, quote, punishment, severity, confidence, violation_day)
+    VALUES (?,?,?,?,?,?,?,?)`).run(502, chat, '158', 'q', 'лишение свободы на срок до двух лет', 3, 0.9, day(3));
+  d1.sqlite.prepare(`INSERT INTO stats_daily_profanity_word (chat_id, day, word, count) VALUES (?,?,?,?)`)
+    .run(chat, day(1), 'слово', 12);
+  d1.sqlite.prepare(`INSERT INTO stats_forwards (chat_id, message_id, day, user_id, username, source_type, channel_id, channel_title)
+    VALUES (?,?,?,?,?,?,?,?)`).run(chat, 77, day(2), 503, 'Лена', 'channel', -100500, 'Мемы для своих');
+  return d1;
+}
+
+beforeEach(resetChatSettingsCache);
+afterEach(() => vi.unstubAllGlobals());
+
+describe('wrapped year reader', () => {
+  it('builds group nominations and the viewer block from daily aggregates', async () => {
+    const d1 = fixture();
+    const { data, members } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
+    const me = members.find(member => member.userId === viewer)?.me;
+
+    expect(data.from).toBe('2026-01-01');
+    expect(data.to).toBe('2026-12-14');
+    expect(data.me).toBeNull();
+    expect(data.firstDay).toBe('2026-01-05');
+    expect(data.totals.members).toBe(5);
+    expect(data.top[0]).toMatchObject({ userId: 502, name: 'Вован' });
+    expect(data.hotDay).toMatchObject({ day: day(10) });
+    expect(data.hotMonth?.month).toBe(3);
+    // Moscow is the default zone: 23 UTC is 02 local, 19 UTC is 22 local.
+    expect(data.peakHour).toBe(22);
+    expect(data.nightOwl).toMatchObject({ userId: viewer, from: 1, to: 8 });
+    expect(data.writer?.name).toBe('Лена');
+    expect(data.voice?.leader?.name).toBe('Лена');
+    expect(data.voice?.longest?.seconds).toBe(95);
+    expect(data.circles?.leader?.name).toBe('Кот');
+    expect(data.profanity?.leader?.name).toBe('Вован');
+    expect(data.profanity?.words).toEqual([{ word: 'с****', count: 12 }]);
+    expect(data.criminal?.leader).toMatchObject({ userId: 502, count: 1, years: 2 });
+    expect(data.criminal?.article).toMatchObject({ article: '158', count: 1 });
+    expect(data.forwards).toMatchObject({ total: 1, channel: { title: 'Мемы для своих', count: 1 } });
+    // Everyone went quiet after April; the loudest of them is the one we miss.
+    expect(data.missing?.name).toBe('Вован');
+    // Tracking began on 2025-12-30; Кот arrived within the first week, the March regulars are new.
+    expect(data.newcomers).toBe(3);
+
+    expect(me).toMatchObject({ name: 'Артур', messages: 240, rank: 2, activeDays: 60, streak: 60 });
+    expect(me?.bucket).toMatchObject({ id: 'night', share: 1 });
+    expect(me?.titles[0].id).toBe('night');
+    expect(me?.profanity).toEqual({ count: 0, rank: null });
+    // Саня wrote 63 messages, everyone above the floor gets a personal block.
+    expect(members.map(member => member.userId).sort()).toEqual([501, 502, 503, 504, 505]);
+  });
+});
+
+describe('wrapped snapshots', () => {
+  it('builds eligible groups once a day in the season and serves the stored year', async () => {
+    const d1 = fixture();
+    expect(await listEligibleWrappedChats(d1.db, 2026, '2026-12-14')).toEqual([chat]);
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, new Date('2026-06-01T00:00:00Z'))).toEqual({ built: 0 });
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, NOW)).toEqual({ built: 1 });
+    // Already built through yesterday: nothing to do until the next day.
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, NOW)).toEqual({ built: 0 });
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, new Date('2026-12-16T00:10:00Z'))).toEqual({ built: 1 });
+    // January closes the year at December 31 and stops rebuilding.
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, new Date('2027-01-02T00:00:00Z'))).toEqual({ built: 1 });
+    expect(await runWrappedSnapshots({ DB: d1.db } as Env, new Date('2027-01-03T00:00:00Z'))).toEqual({ built: 0 });
+    expect(d1.rows('SELECT built_through FROM wrapped_snapshots')).toEqual([{ built_through: '2026-12-31' }]);
+
+    const full = await readWrapped(d1.db, chat, 2026, viewer, { profanity: true, criminal: true });
+    expect(full?.me?.title?.id).toBe('night');
+    expect(full?.profanity?.leader?.name).toBe('Вован');
+    const tame = await readWrapped(d1.db, chat, 2026, viewer, { profanity: false, criminal: false });
+    expect(tame?.profanity).toBeNull();
+    expect(tame?.criminal).toBeNull();
+    expect(tame?.me?.profanity).toBeNull();
+    expect(tame?.me?.titles.some(title => ['shoemaker', 'intellectual', 'recidivist', 'lawful'].includes(title.id)))
+      .toBe(false);
+    expect(await readWrapped(d1.db, chat, 2026, 999, { profanity: true, criminal: true })).toMatchObject({ me: null });
+    expect(await readWrapped(d1.db, -5, 2026, viewer, { profanity: true, criminal: true })).toBeNull();
+  });
+
+  it('skips quiet groups', async () => {
+    const d1 = createRealD1();
+    seed(d1, [{ user: viewer, day: day(0), messages: WRAPPED_MIN.messages - 1 }]);
+    expect(await listEligibleWrappedChats(d1.db, 2026, '2026-12-14')).toEqual([]);
+  });
+});
+
+describe('wrapped helpers', () => {
+  it('chooses the year and season by the calendar', () => {
+    expect(defaultWrappedYear(new Date('2027-01-10T00:00:00Z'))).toBe(2026);
+    expect(defaultWrappedYear(NOW)).toBe(2026);
+    expect(isWrappedSeason(NOW)).toBe(true);
+    expect(isWrappedSeason(new Date('2026-06-01T00:00:00Z'))).toBe(false);
+    expect(parseWrappedYear('2025', NOW)).toBe(2025);
+    expect(parseWrappedYear('2030', NOW)).toBeNull();
+    expect(parseWrappedYear('abc', NOW)).toBeNull();
+    expect(wrappedJobYear(NOW)).toBe(2026);
+    expect(wrappedJobYear(new Date('2027-01-20T00:00:00Z'))).toBe(2026);
+    expect(wrappedJobYear(new Date('2026-11-30T00:00:00Z'))).toBeNull();
+    expect(wrappedThrough(2026, new Date('2027-01-05T00:00:00Z'))).toBe('2026-12-31');
+  });
+
+  it('counts streaks and gaps between active days', () => {
+    expect(longestStreak(['2026-01-01', '2026-01-02', '2026-01-04', '2026-01-05', '2026-01-06'])).toBe(3);
+    expect(longestGap(['2026-01-01', '2026-02-01'])).toBe(30);
+    expect(maskWord('привет')).toBe('п*****');
+  });
+
+  it('gives a title by the strongest difference and falls back to the soul of the party', () => {
+    const base: TitleFacts = {
+      messages: 300, rank: 5, members: 10, share: 0.05, words: 1500, wordsPerMessage: 5, chatWordsPerMessage: 5,
+      buckets: { night: 0.1, morning: 0.2, noon: 0.4, evening: 0.3 },
+      chatBuckets: { night: 0.1, morning: 0.2, noon: 0.4, evening: 0.3 },
+      weekdayNoonShare: 0.2, activeDays: 50, days: 300, streak: 5, gap: 10, loudShare: 0.05,
+      voiceShare: 0, circleShare: 0, forwardShare: 0,
+      profanity: { own: 10, rate: 0.005, chatRate: 0.005 }, criminal: { own: 0, chat: 1 },
+    };
+    expect(pickWrappedTitles(base)).toEqual([{ id: 'soul', value: 0.05 }]);
+    const writer = pickWrappedTitles({ ...base, wordsPerMessage: 15, voiceShare: 0.3 });
+    expect(writer.map(t => t.id)).toEqual(['writer', 'podcaster']);
+    expect(pickWrappedTitles({ ...base, criminal: { own: 0, chat: 30 } })[0].id).toBe('lawful');
+  });
+});
+
+describe('wrapped routes and page', () => {
+  async function env(d1: RealD1) {
+    const value = { DB: d1.db, HISTORY: { get: async () => null }, TOKEN: 'test', SECRET: 'test-secret' } as unknown as Env;
+    const cookie = (await createTelegramSessionCookie(value, { id: viewer, auth_date: 0 })).split(';')[0];
+    return { value, cookie };
+  }
+
+  it('serves the year to a chat member and refuses outsiders and bad input', async () => {
+    const d1 = fixture();
+    const { value, cookie } = await env(d1);
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    let status = 'member';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, result: { status } })));
+    const get = (query: string) => handleAdminRequest(
+      new Request('https://example.test/admin/api/wrapped?' + query, { headers: { Cookie: cookie } }), value);
+
+    const ok = await get('chatId=' + chat + '&year=2026');
+    expect(ok.status).toBe(200);
+    const body = await ok.json() as { me: { name: string } | null; year: number };
+    expect(body.year).toBe(2026);
+    expect(body.me?.name).toBe('Артур');
+    expect((await get('chatId=5')).status).toBe(400);
+    expect((await get('chatId=' + chat + '&year=2025')).status).toBe(404);
+    expect((await get('chatId=' + chat + '&year=1999')).status).toBe(400);
+    status = 'left';
+    expect((await get('chatId=' + chat + '&year=2026')).status).toBe(403);
+  });
+
+  it('redirects a signed-out visitor and renders the stories page for a signed-in one', async () => {
+    const d1 = fixture();
+    const { value, cookie } = await env(d1);
+    const out = await handleAdminRequest(new Request('https://example.test/admin/wrapped?chatId=' + chat), value);
+    expect(out.status).toBe(302);
+    const page = await handleAdminRequest(
+      new Request('https://example.test/admin/wrapped?chatId=' + chat, { headers: { Cookie: cookie } }), value);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('/admin/api/wrapped');
+  });
+
+  it('keeps the client script inside one raw template and the dashboard entry wired', () => {
+    expect(WRAPPED_SCRIPT).not.toContain('`');
+    expect(WRAPPED_SCRIPT).not.toContain('</script');
+    expect(() => new Function(WRAPPED_SCRIPT)).not.toThrow();
+    expect(renderWrappedHtml('en')).toContain('<html lang="en">');
+    const html = renderAdminHtml({ principal: { type: 'telegram', username: 'a', telegramId: viewer },
+      wrapped: { year: 2026, season: true } });
+    expect(html).toContain('id="wrappedLink"');
+    expect(html).toContain('id="wrappedBanner"');
+    expect(html).toContain('const WRAPPED_SEASON = true;');
+  });
+});

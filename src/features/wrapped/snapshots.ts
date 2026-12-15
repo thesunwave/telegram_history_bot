@@ -1,0 +1,148 @@
+import type { D1Database } from '@cloudflare/workers-types';
+import type { Env } from '../../core/env';
+import { Logger } from '../../core/logger';
+import type { WrappedTitle, WrappedTitleId } from './titles';
+import {
+  buildChatWrapped, defaultWrappedYear, wrappedThrough, type WrappedData, type WrappedMe,
+} from './wrapped';
+
+/**
+ * Wrapped is served from snapshots. A job rebuilds each eligible group's year once a
+ * day during the season (December and January), up to yesterday and never past
+ * December 31; once a snapshot reaches December 31 it is final and is not rebuilt.
+ */
+
+/** A group needs this much of a year before it gets a Wrapped. */
+export const WRAPPED_MIN = { messages: 1000, members: 3, activeDays: 30 } as const;
+/** Groups rebuilt per job run; the 5-minute cron catches up quickly. */
+const BUILDS_PER_RUN = 2;
+
+const SPICY: Record<string, 'profanity' | 'criminal'> = {
+  shoemaker: 'profanity', intellectual: 'profanity', recidivist: 'criminal', lawful: 'criminal',
+};
+
+export interface WrappedModules {
+  profanity: boolean;
+  criminal: boolean;
+}
+
+/** Snapshots are built in December for the current year and in January for the year just closed. */
+export function wrappedJobYear(now: Date): number | null {
+  const month = now.getUTCMonth();
+  if (month === 11) return now.getUTCFullYear();
+  if (month === 0) return now.getUTCFullYear() - 1;
+  return null;
+}
+
+/** Groups with enough activity in the year, most active first. */
+export async function listEligibleWrappedChats(db: D1Database, year: number, through: string): Promise<number[]> {
+  const { results } = await db.prepare(
+    `SELECT chat_id FROM stats_daily_user
+     WHERE chat_id < 0 AND day >= ? AND day <= ? AND message_count > 0
+     GROUP BY chat_id
+     HAVING SUM(message_count) >= ? AND COUNT(DISTINCT user_id) >= ? AND COUNT(DISTINCT day) >= ?
+     ORDER BY SUM(message_count) DESC`,
+  ).bind(`${year}-01-01`, through, WRAPPED_MIN.messages, WRAPPED_MIN.members, WRAPPED_MIN.activeDays)
+    .all<{ chat_id: number }>();
+  return results.map(row => Number(row.chat_id));
+}
+
+/** Builds and stores one group's snapshot; replaces every personal block of that year. */
+export async function storeWrappedSnapshot(db: D1Database, chatId: number, year: number, through: string, now: Date) {
+  const { data, members } = await buildChatWrapped(db, chatId, { year, through });
+  const statements = [
+    db.prepare('DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ?').bind(chatId, year),
+    db.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json) VALUES (?,?,?,?,?)
+      ON CONFLICT(chat_id, year) DO UPDATE SET built_through = excluded.built_through,
+        built_at = excluded.built_at, data_json = excluded.data_json`)
+      .bind(chatId, year, through, Math.floor(now.getTime() / 1000), JSON.stringify(data)),
+    ...members.map(member => db.prepare(
+      'INSERT INTO wrapped_member_snapshots (chat_id, year, user_id, data_json) VALUES (?,?,?,?)',
+    ).bind(chatId, year, member.userId, JSON.stringify(member.me))),
+  ];
+  await db.batch(statements);
+  return members.length;
+}
+
+/** One job step: refresh the stalest eligible groups whose snapshot is older than `through`. */
+export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit = BUILDS_PER_RUN) {
+  const year = wrappedJobYear(now);
+  if (year === null || !env.DB) return { built: 0 };
+  const through = wrappedThrough(year, now);
+  if (through < `${year}-01-01`) return { built: 0 };
+  const eligible = await listEligibleWrappedChats(env.DB, year, through);
+  if (!eligible.length) return { built: 0 };
+  const { results } = await env.DB.prepare('SELECT chat_id, built_through FROM wrapped_snapshots WHERE year = ?')
+    .bind(year).all<{ chat_id: number; built_through: string }>();
+  const builtThrough = new Map(results.map(row => [Number(row.chat_id), row.built_through]));
+  const due = eligible.filter(chatId => (builtThrough.get(chatId) ?? '') < through).slice(0, limit);
+  let built = 0;
+  for (const chatId of due) {
+    try {
+      await storeWrappedSnapshot(env.DB, chatId, year, through, now);
+      built++;
+    } catch (error) {
+      Logger.warn('Wrapped snapshot failed', { op: 'wrapped', errorName: error instanceof Error ? error.name : 'UnknownError' });
+    }
+  }
+  return { built };
+}
+
+/** Groups among `chatIds` that have a snapshot for `year`. */
+export async function listWrappedChats(db: D1Database, year: number, chatIds: number[]): Promise<number[]> {
+  const groups = chatIds.filter(id => Number.isSafeInteger(id) && id < 0);
+  if (!groups.length) return [];
+  const { results } = await db.prepare(
+    `SELECT chat_id FROM wrapped_snapshots WHERE year = ? AND chat_id IN (${groups.map(() => '?').join(',')})`,
+  ).bind(year, ...groups).all<{ chat_id: number }>();
+  return results.map(row => Number(row.chat_id));
+}
+
+function allowedTitles(titles: WrappedTitle[], modules: WrappedModules): WrappedTitle[] {
+  return titles.filter(title => {
+    const module = SPICY[title.id as WrappedTitleId];
+    return !module || modules[module];
+  });
+}
+
+/** Removes what the chat or the installation has switched off since the build. */
+export function applyWrappedModules(data: WrappedData, me: WrappedMe | null, modules: WrappedModules): WrappedData {
+  let personal: WrappedMe | null = null;
+  if (me) {
+    const titles = allowedTitles(me.titles ?? [], modules);
+    personal = {
+      ...me,
+      profanity: modules.profanity ? me.profanity : null,
+      criminal: modules.criminal ? me.criminal : null,
+      titles,
+      title: titles[0] ?? { id: 'soul', value: me.share },
+      runnerUp: titles[1] ?? null,
+    };
+  }
+  return {
+    ...data,
+    modules: { ...modules },
+    profanity: modules.profanity ? data.profanity : null,
+    criminal: modules.criminal ? data.criminal : null,
+    me: personal,
+  };
+}
+
+/** The stored year for one viewer, or null when the group has no snapshot. */
+export async function readWrapped(
+  db: D1Database, chatId: number, year: number, viewerId: number, modules: WrappedModules,
+): Promise<WrappedData | null> {
+  const [group, member] = await db.batch([
+    db.prepare('SELECT data_json FROM wrapped_snapshots WHERE chat_id = ? AND year = ?').bind(chatId, year),
+    db.prepare('SELECT data_json FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND user_id = ?')
+      .bind(chatId, year, viewerId),
+  ]);
+  const groupRow = group.results?.[0] as { data_json?: string } | undefined;
+  if (!groupRow?.data_json) return null;
+  const memberRow = member.results?.[0] as { data_json?: string } | undefined;
+  const data = JSON.parse(groupRow.data_json) as WrappedData;
+  const me = memberRow?.data_json ? JSON.parse(memberRow.data_json) as WrappedMe : null;
+  return applyWrappedModules(data, me, modules);
+}
+
+export { defaultWrappedYear };

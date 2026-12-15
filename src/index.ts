@@ -1,3 +1,4 @@
+import { runWrappedSnapshots } from './features/wrapped/snapshots';
 import { Env } from "./core/env";
 import { dailySummary } from "./features/stats/stats";
 import { summariseChat, summariseChatMessages } from "./features/summary/summary";
@@ -885,6 +886,11 @@ export default {
         await continueChatErasures(env);
       } catch {
         Logger.warn('Chat erasure continuation unavailable', { op: 'chatErasure' });
+      }
+      try {
+        await runWrappedSnapshots(env, new Date(event.scheduledTime));
+      } catch {
+        Logger.warn('Wrapped snapshots unavailable', { op: 'wrapped' });
       }
       if (env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' && String(env.ENABLE_ACTIVITY_TRACKING) !== 'false') {
         await runAchievementJobs(env, new Date(event.scheduledTime));

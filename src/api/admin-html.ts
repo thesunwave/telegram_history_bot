@@ -5,6 +5,8 @@ interface AdminHtmlOptions {
   botUsername?: string | null; // Legacy caller compatibility; OIDC uses a Client ID instead.
   canAccessSetup?: boolean;
   canAccessInstallations?: boolean;
+  /** Year shown by the Wrapped entry; the banner only appears in December and January. */
+  wrapped?: { year: number; season: boolean };
   principal: {
     type: string;
     username: string;
@@ -26,6 +28,7 @@ const NAV_ICONS = {
   lab: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
   chats: '<path d="M4 5h11v8H8l-4 3z"/><path d="M15 9h5v8l-3-2h-6v-2"/>',
   modules: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  wrapped: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
   setup:
     '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
 } as const;
@@ -42,6 +45,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
   const setupLink = isTelegram && options.canAccessSetup
     ? `<a class="navLink" href="/admin/setup" title="${h('Настройки всего экземпляра бота, доступные владельцу')}">${navIcon('setup')}<span>${h('Настройки бота')}</span></a>`
     : '';
+  const wrappedYear = options.wrapped?.year ?? new Date().getUTCFullYear();
+  const wrappedSeason = Boolean(options.wrapped?.season);
   const installationsLink = isTelegram && options.canAccessInstallations
     ? `<a class="navLink" href="/admin/installations">${navIcon('chats')}<span>${h('Установки бота')}</span></a>`
     : '';
@@ -233,6 +238,33 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     .navLink:hover { background: var(--surface); color: var(--text); }
     .navLink[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
     .navDivider { height: 1px; background: var(--line-soft); }
+    .wrappedLink {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; min-height: 40px;
+      background: #160F2A; color: #C6F432; text-decoration: none; font-weight: 700;
+    }
+    .wrappedLink:hover { background: #231B3D; color: #C6F432; }
+    .wrappedLink span { flex: 1; }
+    .wrappedLink .newPill { flex: none; background: #FF5A36; color: #160F2A; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
+    .wrappedBanner {
+      display: flex; align-items: center; gap: 24px; padding: 24px 28px; border-radius: 18px;
+      background: #160F2A; color: #F4F1FF; text-decoration: none; overflow: hidden;
+    }
+    .wrappedBanner .wbText { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+    .wrappedBanner .wbKicker { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #C6F432; }
+    .wrappedBanner .wbTitle { font-size: 30px; font-weight: 700; line-height: 1.1; }
+    .wrappedBanner .wbSub { font-size: 15px; opacity: .85; }
+    .wrappedBanner .wbBars { display: flex; gap: 8px; align-items: flex-end; height: 110px; }
+    .wrappedBanner .wbBars i { width: 30px; border-radius: 9px; display: block; }
+    .wrappedBanner .wbCta {
+      background: #C6F432; color: #160F2A; border-radius: 999px; padding: 13px 20px; font-weight: 700; white-space: nowrap;
+    }
+    .wrappedBanner:hover .wbCta { background: #d6ff52; }
+    @media (max-width: 860px) {
+      .wrappedBanner { padding: 18px; gap: 14px; flex-wrap: wrap; }
+      .wrappedBanner .wbBars { display: none; }
+      .wrappedBanner .wbTitle { font-size: 22px; }
+      .wrappedBanner .wbCta { width: 100%; text-align: center; }
+    }
     .sidebarFooter {
       margin-top: auto; display: flex; flex-direction: column; gap: 10px;
       padding: 12px 6px 0; border-top: 1px solid var(--line-soft);
@@ -670,6 +702,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           <option value="">${h('Загрузка чатов...')}</option>
         </select>
       </label>
+      <a class="wrappedLink hidden" id="wrappedLink" href="/admin/wrapped">${navIcon('wrapped')}<span>Wrapped ${wrappedYear}</span><b class="newPill">NEW</b></a>
       <nav class="navGroup" aria-label="${h('Разделы')}">
         <a class="navLink" href="#overview" data-view-link="overview">${navIcon('overview')}<span>${h('Обзор')}</span></a>
         <a class="navLink" href="#people" data-view-link="people">${navIcon('people')}<span>${h('Люди')}</span></a>
@@ -761,6 +794,15 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       <div id="views" class="hidden">
         <section class="view" data-view="overview" aria-labelledby="viewTitle">
           <div class="stack">
+            <a class="wrappedBanner hidden" id="wrappedBanner" href="/admin/wrapped">
+              <span class="wbText">
+                <span class="wbKicker">${h('Год закончился. Почти.')}</span>
+                <span class="wbTitle" id="wrappedBannerTitle">Wrapped ${wrappedYear}</span>
+                <span class="wbSub">${h('Кто флудил, кто матерился, кто пропал без вести. И отдельно про тебя.')}</span>
+              </span>
+              <span class="wbBars" aria-hidden="true"><i style="height:80%;background:#FF5A36"></i><i style="height:58%;background:#C6F432"></i><i style="height:100%;background:#FF4FA3"></i><i style="height:44%;background:#2D5BFF"></i></span>
+              <span class="wbCta">${h('Смотреть')} →</span>
+            </a>
             <div class="grid" id="overviewKpis"></div>
             <div class="grid">
               <section class="card span-8">
@@ -3655,6 +3697,21 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       renderChatCards();
     }
 
+    const WRAPPED_SEASON = ${wrappedSeason ? 'true' : 'false'};
+    function updateWrappedLinks(chatId) {
+      const isGroup = Number(chatId) < 0 && (state.wrappedChatIds || []).includes(String(chatId));
+      const chat = (state.chats || []).find(item => String(item.chatId) === String(chatId));
+      const href = '/admin/wrapped?chatId=' + encodeURIComponent(chatId);
+      const link = document.getElementById('wrappedLink');
+      link.href = href;
+      link.classList.toggle('hidden', !isGroup);
+      const banner = document.getElementById('wrappedBanner');
+      banner.href = href;
+      banner.classList.toggle('hidden', !isGroup || !WRAPPED_SEASON);
+      document.getElementById('wrappedBannerTitle').textContent =
+        'Wrapped ${wrappedYear}' + (chat?.title ? ' · ' + chat.title : '');
+    }
+
     function redirectToLogin() {
       window.location.assign('/admin');
     }
@@ -3683,6 +3740,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (!res.ok) throw new Error('chats unavailable');
         const body = await res.json();
         state.modules = body.modules || null;
+        state.wrappedChatIds = (body.wrapped?.chatIds || []).map(String);
         renderChats(body.chats || []);
         finishDashboardLoading();
         if ((body.chats || []).length) {
@@ -3705,6 +3763,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (!chatId) return;
       if (chatId !== state.chatId) state.shadowPayload = null;
       state.chatId = chatId;
+      updateWrappedLinks(chatId);
       if (state.view === 'achievements') void loadAchievements();
 
       try {
