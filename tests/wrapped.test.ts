@@ -11,7 +11,7 @@ import {
   wrappedThrough,
 } from '../src/features/wrapped/wrapped';
 import {
-  listEligibleWrappedChats, readWrapped, runWrappedSnapshots, storeWrappedSnapshot, wrappedJobYear, WRAPPED_MIN,
+  listEligibleWrappedChats, listWrappedChats, readWrapped, runWrappedSnapshots, storeWrappedSnapshot, wrappedJobYear, WRAPPED_MIN,
 } from '../src/features/wrapped/snapshots';
 import { pickWrappedTitles, type TitleFacts } from '../src/features/wrapped/titles';
 import { createRealD1, type RealD1 } from './helpers/real-d1';
@@ -171,6 +171,15 @@ describe('wrapped snapshots', () => {
     expect(await storeWrappedSnapshot(racing, chat, 2026, '2026-12-14', NOW)).toBe(0);
     expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([]);
     expect(d1.rows('SELECT user_id FROM wrapped_member_snapshots')).toEqual([]);
+  });
+
+  it('lists snapshot chats beyond the bound-parameter limit', async () => {
+    const d1 = createRealD1();
+    const insert = d1.sqlite.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json)
+      VALUES (?, 2026, '2026-12-14', 0, '{}')`);
+    const ids = Array.from({ length: 150 }, (_, i) => -1000 - i);
+    for (const id of ids) insert.run(id);
+    expect((await listWrappedChats(d1.db, 2026, ids)).sort()).toEqual([...ids].sort());
   });
 
   it('skips quiet groups', async () => {

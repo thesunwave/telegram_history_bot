@@ -51,19 +51,25 @@ export async function listEligibleWrappedChats(db: D1Database, year: number, thr
  * What a reset or an erasure changes in the year's aggregates. Writes are made conditional
  * on it, so a snapshot built from rows deleted meanwhile is dropped instead of stored.
  */
-const FINGERPRINT_SQL = `(SELECT COUNT(*) || ':' || COALESCE(SUM(message_count), 0) || ':' ||
-    COALESCE(SUM(profanity_count), 0) || ':' || COALESCE(SUM(criminal_count), 0)
-  FROM stats_daily_user WHERE chat_id = ? AND day >= ? AND day <= ?)`;
+const FINGERPRINT_SQL = `(SELECT
+    (SELECT COUNT(*) || ':' || COALESCE(SUM(message_count), 0) || ':' || COALESCE(SUM(profanity_count), 0) || ':' ||
+        COALESCE(SUM(criminal_count), 0)
+      FROM stats_daily_user WHERE chat_id = ? AND day >= ? AND day <= ?) || ':' ||
+    (SELECT COUNT(*) FROM stats_forwards WHERE chat_id = ? AND day >= ? AND day <= ?) || ':' ||
+    (SELECT COALESCE(SUM(count), 0) FROM stats_daily_profanity_word WHERE chat_id = ? AND day >= ? AND day <= ?))`;
+/** Bind values for one FINGERPRINT_SQL: the chat and the range, once per source table. */
+const fingerprintArgs = (chatId: number, from: string, through: string) =>
+  [chatId, from, through, chatId, from, through, chatId, from, through];
 
 /** Builds and stores one group's snapshot, replacing every personal block of that year; returns the members stored. */
 export async function storeWrappedSnapshot(db: D1Database, chatId: number, year: number, through: string, now: Date) {
   const from = `${year}-01-01`;
-  const before = await db.prepare(`SELECT ${FINGERPRINT_SQL} AS fingerprint`).bind(chatId, from, through)
+  const before = await db.prepare(`SELECT ${FINGERPRINT_SQL} AS fingerprint`).bind(...fingerprintArgs(chatId, from, through))
     .first<{ fingerprint: string }>();
   const fingerprint = before?.fingerprint ?? '';
   const { data, members } = await buildChatWrapped(db, chatId, { year, through });
   // Every statement checks the fingerprint inside the same transaction as the write.
-  const guard = [chatId, from, through, fingerprint];
+  const guard = [...fingerprintArgs(chatId, from, through), fingerprint];
   const statements = [
     db.prepare(`DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND ${FINGERPRINT_SQL} = ?`)
       .bind(chatId, year, ...guard),
@@ -132,10 +138,16 @@ export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit
 export async function listWrappedChats(db: D1Database, year: number, chatIds: number[]): Promise<number[]> {
   const groups = chatIds.filter(id => Number.isSafeInteger(id) && id < 0);
   if (!groups.length) return [];
-  const { results } = await db.prepare(
-    `SELECT chat_id FROM wrapped_snapshots WHERE year = ? AND chat_id IN (${groups.map(() => '?').join(',')})`,
-  ).bind(year, ...groups).all<{ chat_id: number }>();
-  return results.map(row => Number(row.chat_id));
+  // D1 allows 100 bound parameters per statement.
+  const found: number[] = [];
+  for (let i = 0; i < groups.length; i += 90) {
+    const chunk = groups.slice(i, i + 90);
+    const { results } = await db.prepare(
+      `SELECT chat_id FROM wrapped_snapshots WHERE year = ? AND chat_id IN (${chunk.map(() => '?').join(',')})`,
+    ).bind(year, ...chunk).all<{ chat_id: number }>();
+    found.push(...results.map(row => Number(row.chat_id)));
+  }
+  return found;
 }
 
 function allowedTitles(titles: WrappedTitle[], modules: WrappedModules): WrappedTitle[] {
