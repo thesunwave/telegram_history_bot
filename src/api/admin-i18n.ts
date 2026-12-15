@@ -32,6 +32,10 @@ const ADMIN_EN: Record<string, string> = {
   'Не удалось проверить или обновить настройки доставки в Telegram.':
     'Could not check or update the Telegram delivery settings.',
   'Установки бота': 'Bot installations',
+  'Год закончился. Почти.': 'The year is over. Almost.',
+  'Кто флудил, кто матерился, кто пропал без вести. И отдельно про тебя.':
+    'Who spammed, who swore, who went missing. And a separate look at you.',
+  'Смотреть': 'Watch',
   // Shell, navigation and sign-in
   'История чатов · админка': 'Chat History · dashboard',
   'И': 'H',

@@ -49,6 +49,8 @@ export const CHAT_SCOPED_TABLES = [
   'conversation_groups',
   'conversation_members',
   'conversation_messages',
+  'wrapped_snapshots',
+  'wrapped_member_snapshots',
 ] as const;
 
 /** Raw history, chat metadata and notification state in HISTORY KV. */

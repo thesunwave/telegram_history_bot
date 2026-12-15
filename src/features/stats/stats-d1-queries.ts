@@ -204,7 +204,11 @@ export type StatsResetScope = 'all' | 'profanity' | 'criminal';
  */
 export async function deleteChatStats(env: Env, chatId: number, scope: StatsResetScope): Promise<void> {
   const db = requireDb(env);
-  const statements: string[] = [];
+  // Any reset makes a built year in review stale; the job rebuilds it from what is left.
+  const statements: string[] = [
+    'DELETE FROM wrapped_snapshots WHERE chat_id = ?',
+    'DELETE FROM wrapped_member_snapshots WHERE chat_id = ?',
+  ];
   if (scope === 'all') {
     statements.push(
       'DELETE FROM stats_daily_user WHERE chat_id = ?',

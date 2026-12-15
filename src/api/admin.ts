@@ -36,6 +36,9 @@ import {
 import { renderAdminHtml } from './admin-html';
 import { enableInstallationAchievements, listBotInstallations, listSelfHostedInstallations } from './admin-installations';
 import { renderInstallationsHtml } from './admin-installations-html';
+import { renderWrappedHtml } from './admin-wrapped-html';
+import { defaultWrappedYear, isWrappedSeason, parseWrappedYear } from '../features/wrapped/wrapped';
+import { listWrappedChats, readWrapped } from '../features/wrapped/snapshots';
 import { resolveAdminLanguage } from './admin-i18n';
 import { canAccessSetupLink, handleSetupRequest, isTelegramBotOwner } from './setup';
 
@@ -326,6 +329,7 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       principal,
       canAccessSetup,
       canAccessInstallations,
+      wrapped: { year: defaultWrappedYear(), season: isWrappedSeason() },
       language: resolveAdminLanguage(req),
     }), {
       headers: {
@@ -374,6 +378,16 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
     }
     return new Response(renderInstallationsHtml(), {
       headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (url.pathname === `${ADMIN_PATH}/wrapped` && req.method === 'GET') {
+    const principal = await authenticateTelegramSession(req, env);
+    if (!principal?.telegramId) {
+      return new Response(null, { status: 302, headers: { Location: '/admin', 'Cache-Control': 'no-store' } });
+    }
+    return new Response(renderWrappedHtml(resolveAdminLanguage(req)), {
+      headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store', Vary: 'Accept-Language, Cookie' },
     });
   }
 
@@ -438,6 +452,18 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       return unauthorizedAdminResponse();
     }
 
+    const chats = await buildChatOverview(
+      env,
+      await listAdminChatsWithRoleForTelegramUser(env, principal.telegramId),
+    );
+    const wrappedYear = defaultWrappedYear();
+    const wrapped = await listWrappedChats(env.DB, wrappedYear, chats.map(chat => chat.chatId)).catch(error => {
+      // Wrapped is optional on this page: log and show the dashboard without it.
+      Logger.warn('Wrapped chat list unavailable', {
+        op: 'admin_wrapped', errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return [] as number[];
+    });
     return Response.json({
       ok: true,
       user: {
@@ -445,12 +471,34 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
         username: principal.username,
         displayName: principal.displayName,
       },
-      chats: await buildChatOverview(
-        env,
-        await listAdminChatsWithRoleForTelegramUser(env, principal.telegramId),
-      ),
+      chats,
       modules: await readInstanceModules(env),
+      wrapped: { year: wrappedYear, chatIds: wrapped },
     });
+  }
+
+  if (url.pathname === `${ADMIN_PATH}/api/wrapped`) {
+    if (req.method !== 'GET') {
+      return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } });
+    }
+    const chatId = parseChatId(url);
+    if (chatId === null || chatId >= 0) return jsonError('a group chatId is required', 400);
+    const year = parseWrappedYear(url.searchParams.get('year'));
+    if (year === null) return jsonError('invalid year', 400);
+    const denied = await requireTelegramChatAccess(env, principal, chatId);
+    if (denied) return denied;
+    const [settings, modules] = await Promise.all([readChatSettings(env, chatId), readInstanceModules(env)]);
+    try {
+      const data = await readWrapped(env.DB, chatId, year, principal.telegramId!, {
+        profanity: settings.profanityEnabled && modules.profanity,
+        criminal: settings.criminalEnabled && modules.criminal,
+      });
+      if (!data) return jsonError('wrapped is not ready for this chat', 404);
+      return Response.json(data, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
+    } catch (error) {
+      Logger.error('Wrapped query failed', { errorName: error instanceof Error ? error.name : 'UnknownError' });
+      return jsonError('wrapped is temporarily unavailable', 503);
+    }
   }
 
   const secretPoster = url.pathname === `${ADMIN_PATH}/api/achievements/secret-poster`;
