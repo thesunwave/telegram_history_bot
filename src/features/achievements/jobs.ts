@@ -4,7 +4,7 @@ import { mondayOf, shiftDay } from './calendar';
 import { sendWeeklyPhoto } from './cards';
 import { announceBadges, liveWeeklyStep } from './announce';
 import { retryComebackReplies } from './comeback';
-import { sendBadgeDigests } from './digest';
+import { dropPendingDigests } from './digest';
 import { evaluatePersonal, evaluateWeek } from './evaluate';
 import { listAwards } from './repository';
 import { questStep } from './quest-job';
@@ -99,7 +99,7 @@ export async function runAchievementJobs(env: Env, time: Date) {
     () => titleStep(env, time),
     () => questStep(env, now),
     () => announceBadges(env, Math.max(now, Math.floor(Date.now() / 1000))),
-    () => sendBadgeDigests(env, now),
+    () => dropPendingDigests(env.DB),
   ];
   let failure: unknown;
   for (const step of steps) {

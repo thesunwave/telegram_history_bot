@@ -210,7 +210,7 @@ describe('badge notes', () => {
     return { store, env: { DB: store.db, TOKEN } as Env };
   }
 
-  it('tells every holder privately and lists them all in the evening digest when the bot is admin', async () => {
+  it('tells every holder privately when the bot is admin', async () => {
     const calls = telegram('administrator');
     const { store, env } = await awards(person, person + 1);
     const now = Math.floor(Date.now() / 1000);
@@ -219,9 +219,9 @@ describe('badge notes', () => {
     expect(notes).toHaveLength(2);
     expect(notes.map(note => note.payload.ephemeral_message_parameters.receiver_user_id).sort())
       .toEqual([person, person + 1]);
-    expect(notes[0].payload.text).toMatch(/^\S+ Вы открыли бейдж «До завтра».*Он попадёт в вечернюю сводку чата\.$/);
+    expect(notes[0].payload.text).toMatch(/^\S+ Вы открыли бейдж «До завтра»[^\n]*\.$/);
     expect(store.rows(`SELECT COUNT(*) AS n FROM achievement_awards
-      WHERE announce_at IS NULL AND digest_at>${now}`)).toEqual([{ n: 2 }]);
+      WHERE announce_at IS NULL AND digest_at=0`)).toEqual([{ n: 2 }]);
   });
 
   it('keeps the public first-finder line when the bot is not admin', async () => {
@@ -237,7 +237,7 @@ describe('badge notes', () => {
 });
 
 describe('comeback note', () => {
-  it('shows the comeback only to the returning member and adds it to the digest', async () => {
+  it('shows the comeback only to the returning member', async () => {
     const calls = telegram('administrator');
     const store = createRealD1();
     const env = {
@@ -263,6 +263,6 @@ describe('comeback note', () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].payload).toMatchObject({ chat_id: group, ephemeral_message_parameters: { receiver_user_id: person } });
     expect(notes[0].payload).not.toHaveProperty('reply_parameters');
-    expect(store.rows("SELECT COUNT(*) AS n FROM achievement_awards WHERE badge_id='comeback' AND digest_at>0")).toEqual([{ n: 1 }]);
+    expect(store.rows("SELECT COUNT(*) AS n FROM achievement_awards WHERE badge_id='comeback' AND digest_at=0")).toEqual([{ n: 1 }]);
   });
 });

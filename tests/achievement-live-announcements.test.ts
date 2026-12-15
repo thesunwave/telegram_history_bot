@@ -5,7 +5,6 @@ import { daysBetween, shiftDay } from '../src/features/achievements/rules';
 import { evaluateWeek, unlockLiveWeekly } from '../src/features/achievements/evaluate';
 import { announceBadges, liveWeeklyStep } from '../src/features/achievements/announce';
 import { setAwardCards, setGroupEnabled } from '../src/features/achievements/repository';
-import { nextDigestAt } from '../src/features/achievements/digest';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 
 const monday = '2026-01-05';
@@ -80,8 +79,8 @@ describe('live group badge announcements', () => {
     expect(body.chat_id).toBe(chat);
     expect(body.text).toMatch(/^🔁 «До завтра» первым в чате открыл\(а\) /);
     expect(body.entities).toEqual([expect.objectContaining({ type: 'text_link', url: 'tg://user?id=' + person })]);
-    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at>0'))
-      .toEqual([{ user_id: person + 1, digest_at: nextDigestAt(now) }]);
+    expect(f.rows('SELECT user_id,digest_at FROM achievement_awards WHERE digest_at IS NOT NULL'))
+      .toEqual([{ user_id: person + 1, digest_at: 0 }]);
     insert.run(chat, person + 2, 'tomorrow');
     await setAwardCards(f.db, chat, false);
     insert.run(chat, person + 3, 'tomorrow');
