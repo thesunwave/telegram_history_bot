@@ -216,6 +216,41 @@ describe('wrapped snapshots', () => {
     expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([{ chat_id: -3 }]);
   });
 
+  it('waits 48 hours after the year ends for pending counts, not longer', async () => {
+    const d1 = createRealD1();
+    const user = d1.sqlite.prepare(
+      'INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count) VALUES (?,?,?,?,?)');
+    for (let i = 0; i < 40; i++) for (const member of [1, 2, 3]) user.run(-7, day(i), member, 10, 50);
+    d1.sqlite.prepare(`INSERT INTO stats_daily_pipeline_progress
+      (chat_id, day, category, accepted_seq, completed_seq, pending_count, failed_count, completed_through_ts, updated_at)
+      VALUES (-7, '2026-12-31', 'profanity', 1, 0, 1, 0, 0, 0)`).run();
+    const run = (at: string) => runWrappedSnapshots({ DB: d1.db } as Env, new Date(at), 1);
+    expect((await run('2027-01-02T23:59:00Z')).built).toBe(0);
+    expect((await run('2027-01-03T00:00:00Z')).built).toBe(1);
+    expect(d1.rows('SELECT built_through FROM wrapped_snapshots')).toEqual([{ built_through: '2026-12-31' }]);
+  });
+
+  it('names no writer when nobody wrote words', async () => {
+    const d1 = createRealD1();
+    seed(d1, [viewer, 502, 503].map(id => ({ user: id, day: day(0), messages: 50, words: 0, voice: 30 })));
+    const { data } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
+    expect(data.writer).toBeNull();
+    expect(data.laconic).toBeNull();
+  });
+
+  it('names a forward-only postman and counts anonymous circles for the group', async () => {
+    const d1 = fixture();
+    const forward = d1.sqlite.prepare(`INSERT INTO stats_forwards
+      (chat_id, message_id, day, user_id, username, source_type, channel_id, channel_title) VALUES (?,?,?,?,?,?,?,?)`);
+    for (let i = 0; i < 5; i++) forward.run(chat, 100 + i, day(3), 506, 'Почтальон', 'other', null, null);
+    d1.sqlite.prepare(`INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count, video_note_count)
+      VALUES (?,?,?,?,?,?)`).run(chat, day(5), 0, 9, 0, 9);
+    const { data, members } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
+    expect(data.forwards?.postman).toMatchObject({ userId: 506, name: 'Почтальон', count: 5 });
+    expect(data.circles).toMatchObject({ count: 18, leader: { name: 'Кот', count: 9 } });
+    expect(members.some(member => member.userId === 0)).toBe(false);
+  });
+
   it('lists snapshot chats beyond the bound-parameter limit', async () => {
     const d1 = createRealD1();
     const insert = d1.sqlite.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json)

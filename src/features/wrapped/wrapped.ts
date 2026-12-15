@@ -152,6 +152,7 @@ interface ForwardRow {
   channel_id: number | null;
   channel_title: string | null;
   channel_username: string | null;
+  username: string | null;
   count: number;
 }
 
@@ -297,7 +298,9 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
     // Group-wide totals keep anonymous admin posts (user_id 0); member rows leave them out.
     totals: db.prepare(
       `SELECT SUM(message_count) AS messages, SUM(word_count) AS words,
-              SUM(profanity_count) AS profanity, SUM(criminal_count) AS criminal
+              SUM(profanity_count) AS profanity, SUM(criminal_count) AS criminal,
+              SUM(voice_count) AS voice_count, SUM(voice_duration_seconds) AS voice_seconds,
+              SUM(video_note_count) AS circles
        FROM stats_daily_user WHERE chat_id = ? AND day >= ? AND day <= ?`,
     ).bind(chatId, from, to),
     daily: db.prepare(
@@ -329,7 +332,7 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
     ).bind(chatId, from, to, from, to),
     forwards: db.prepare(
       `SELECT user_id, source_type, channel_id, MAX(channel_title) AS channel_title,
-              MAX(channel_username) AS channel_username, COUNT(*) AS count
+              MAX(channel_username) AS channel_username, MAX(username) AS username, COUNT(*) AS count
        FROM stats_forwards WHERE chat_id = ? AND day >= ? AND day <= ?
        GROUP BY user_id, source_type, channel_id
        ORDER BY user_id, source_type, channel_id`,
@@ -414,7 +417,10 @@ interface AssembleInput {
   totals: GroupTotals;
 }
 
-interface GroupTotals { messages: number; words: number; profanity: number; criminal: number }
+interface GroupTotals {
+  messages: number; words: number; profanity: number; criminal: number;
+  voice_count?: number; voice_seconds?: number; circles?: number;
+}
 
 function assembleWrapped(input: AssembleInput): WrappedBuild {
   const { users, zone } = input;
@@ -441,14 +447,17 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const ranked = [...users].sort((a, b) => num(b.messages) - num(a.messages) || a.user_id - b.user_id);
   const stylish = users.filter(row => num(row.messages) >= STYLE_MIN_MESSAGES);
   const wpm = (row: UserRow) => num(row.words) / Math.max(1, num(row.messages));
-  const writer = stylish.length >= 2 ? maxBy(stylish, wpm) : null;
-  const laconic = stylish.length >= 2 ? maxBy(stylish, row => -wpm(row)) : null;
+  // Word nominations need someone who wrote words: voice- or circle-only chats get neither.
+  const wordy = stylish.length >= 2 && stylish.some(row => num(row.words) > 0);
+  const writer = wordy ? maxPositive(stylish, wpm) : null;
+  const laconic = wordy ? maxBy(stylish, row => -wpm(row)) : null;
 
-  const voiceSeconds = users.reduce((sum, row) => sum + num(row.voice_seconds), 0);
-  const voiceCount = users.reduce((sum, row) => sum + num(row.voice_count), 0);
+  // Group totals include anonymous admin posts (user_id 0); leaders are chosen among members.
+  const voiceSeconds = num(input.totals.voice_seconds);
+  const voiceCount = num(input.totals.voice_count);
   const voiceLeader = maxPositive(users, row => num(row.voice_seconds));
   const longest = maxPositive(users, row => num(row.voice_max));
-  const circleTotal = users.reduce((sum, row) => sum + num(row.circles), 0);
+  const circleTotal = num(input.totals.circles);
   const circleLeader = maxPositive(users, row => num(row.circles));
 
   const profanityTotal = num(input.totals.profanity);
@@ -469,8 +478,10 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const forwardTotal = input.forwards.reduce((sum, row) => sum + num(row.count), 0);
   const channels = new Map<number, { title: string; count: number }>();
   const postmen = new Map<number, number>();
+  const forwardNames = new Map<number, string>();
   for (const row of input.forwards) {
     if (row.user_id > 0) postmen.set(row.user_id, (postmen.get(row.user_id) ?? 0) + num(row.count));
+    if (row.user_id > 0 && row.username && !forwardNames.has(row.user_id)) forwardNames.set(row.user_id, row.username);
     if (row.source_type !== 'channel' || row.channel_id === null) continue;
     const title = row.channel_title || (row.channel_username ? `@${row.channel_username}` : null);
     if (!title) continue;
@@ -496,7 +507,10 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
     : 0;
 
   const byId = (id: number) => users.find(user => user.user_id === id);
-  const withName = (id: number): WrappedPerson => ({ userId: id, name: byId(id)?.name ?? null });
+  // A member who only forwards has no message rows; the forward log keeps their name.
+  const withName = (id: number): WrappedPerson => ({
+    userId: id, name: byId(id)?.name ?? forwardNames.get(id) ?? null,
+  });
 
   const data: WrappedData = {
     year: input.year,

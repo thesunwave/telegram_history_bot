@@ -104,7 +104,7 @@ const PENDING_GRACE_MS = 2 * DAY_MS;
  * less than the grace period ago is checked; an older stuck day no longer blocks the build.
  */
 async function hasPendingDay(db: D1Database, chatId: number, from: string, through: string, now: Date) {
-  const oldestOpen = new Date(now.getTime() - PENDING_GRACE_MS - DAY_MS).toISOString().slice(0, 10);
+  const oldestOpen = new Date(now.getTime() - PENDING_GRACE_MS).toISOString().slice(0, 10);
   const start = oldestOpen > from ? oldestOpen : from;
   if (start > through) return false;
   const row = await db.prepare(
