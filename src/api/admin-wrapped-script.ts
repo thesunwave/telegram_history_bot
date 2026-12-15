@@ -409,7 +409,7 @@ export const WRAPPED_SCRIPT = String.raw`
         p(esc(T.dCrimeText(me.criminal.count, me.criminal.life ? (LANG === 'ru' ? 'пожизненное' : 'life') : (me.criminal.years ? nf(me.criminal.years, T.years) : ''))), 14), '#E4DFD1'));
       cells.push(card(lab(T.dVoice) + big(esc(nf(me.voiceMinutes, T.mins)), 26) + p(esc(T.dVoiceText), 14), '#E4DFD1'));
       cells.push(card(lab(T.dCircles) + big(n(me.circles), 30) + p(esc(T.dCirclesText), 14), '#E4DFD1'));
-      cells.push(card(lab(T.dReposts) + big(n(me.forwards), 30) + p(esc(T.dRepostsText(me.forwards ? Math.max(1, Math.round(me.messages / me.forwards)) : 0)), 14), '#E4DFD1'));
+      cells.push(card(lab(T.dReposts) + big(n(me.forwards), 30) + p(esc(T.dRepostsText(me.forwards ? Math.max(1, Math.round((me.messages + me.forwards) / me.forwards)) : 0)), 14), '#E4DFD1'));
       if (me.criminal && me.criminal.article) cells.push(card(lab(T.dArticle) + big((LANG === 'ru' ? 'ст. ' : 'art. ') + esc(me.criminal.article), 24) +
         p(me.criminal.title ? '«' + esc(me.criminal.title) + '»' : '', 14), '#E4DFD1'));
       s.push({ id: 'dossier', bg: '#F2EFE6', fg: INK, html:

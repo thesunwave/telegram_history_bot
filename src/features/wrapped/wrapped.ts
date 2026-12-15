@@ -188,6 +188,12 @@ export function maskWord(word: string): string {
   return letters.length <= 1 ? word : letters[0] + '*'.repeat(Math.min(letters.length - 1, 6));
 }
 
+/** Like maxBy, but only a positive score wins: an all-zero field names nobody. */
+function maxPositive<T>(items: T[], score: (item: T) => number): T | null {
+  const best = maxBy(items, score);
+  return best && score(best) > 0 ? best : null;
+}
+
 const person = (row: UserRow): WrappedPerson => ({ userId: row.user_id, name: row.name });
 
 function maxBy<T>(items: T[], score: (item: T) => number): T | null {
@@ -418,7 +424,7 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const firstDay = activeDaily[0]?.day ?? null;
   const days = firstDay ? dayDiff(firstDay, input.to) + 1 : 0;
 
-  const hot = maxBy(activeDaily, row => num(row.count));
+  const hot = maxPositive(activeDaily, row => num(row.count));
   const average = activeDaily.length ? messages / activeDaily.length : 0;
   const months = Array.from({ length: 12 }, () => 0);
   for (const row of activeDaily) months[Number(row.day.slice(5, 7)) - 1] += num(row.count);
@@ -429,7 +435,7 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const peakHour = hours.some(Boolean) ? hours.indexOf(Math.max(...hours)) : null;
 
   const night = input.buckets.filter(row => row.bucket === 'night');
-  const owl = maxBy(night, row => num(row.count));
+  const owl = maxPositive(night, row => num(row.count));
   const owlUser = owl && num(owl.count) > 0 ? users.find(user => user.user_id === owl.user_id) : undefined;
 
   const ranked = [...users].sort((a, b) => num(b.messages) - num(a.messages) || a.user_id - b.user_id);
@@ -440,13 +446,13 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
 
   const voiceSeconds = users.reduce((sum, row) => sum + num(row.voice_seconds), 0);
   const voiceCount = users.reduce((sum, row) => sum + num(row.voice_count), 0);
-  const voiceLeader = maxBy(users, row => num(row.voice_seconds));
-  const longest = maxBy(users, row => num(row.voice_max));
+  const voiceLeader = maxPositive(users, row => num(row.voice_seconds));
+  const longest = maxPositive(users, row => num(row.voice_max));
   const circleTotal = users.reduce((sum, row) => sum + num(row.circles), 0);
-  const circleLeader = maxBy(users, row => num(row.circles));
+  const circleLeader = maxPositive(users, row => num(row.circles));
 
   const profanityTotal = num(input.totals.profanity);
-  const swearer = maxBy(users, row => num(row.profanity));
+  const swearer = maxPositive(users, row => num(row.profanity));
   // Yearly counts come from the daily aggregates: criminal_violations rows expire after the
   // retention window, so they only give the article mix and a sentence rate to scale up.
   const crime = criminalTotals(input.criminal);
@@ -458,13 +464,13 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
       || num(b.criminal) - num(a.criminal) || a.user_id - b.user_id;
   })[0];
   const villainEntry = villain ? [villain.user_id, yearlySentence(crime, villain)] as const : undefined;
-  const topArticle = maxBy([...crime.perArticle.values()], row => row.count);
+  const topArticle = maxPositive([...crime.perArticle.values()], row => row.count);
 
   const forwardTotal = input.forwards.reduce((sum, row) => sum + num(row.count), 0);
   const channels = new Map<number, { title: string; count: number }>();
   const postmen = new Map<number, number>();
   for (const row of input.forwards) {
-    postmen.set(row.user_id, (postmen.get(row.user_id) ?? 0) + num(row.count));
+    if (row.user_id > 0) postmen.set(row.user_id, (postmen.get(row.user_id) ?? 0) + num(row.count));
     if (row.source_type !== 'channel' || row.channel_id === null) continue;
     const title = row.channel_title || (row.channel_username ? `@${row.channel_username}` : null);
     if (!title) continue;
@@ -472,10 +478,10 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
     channel.count += num(row.count);
     channels.set(row.channel_id, channel);
   }
-  const topChannel = maxBy([...channels.values()], row => row.count);
-  const postmanEntry = maxBy([...postmen.entries()], ([, count]) => count);
+  const topChannel = maxPositive([...channels.values()], row => row.count);
+  const postmanEntry = maxPositive([...postmen.entries()], ([, count]) => count);
 
-  const loyal = maxBy(users, row => num(row.active_days));
+  const loyal = maxPositive(users, row => num(row.active_days));
   const missingFloor = Math.max(STYLE_MIN_MESSAGES, messages * 0.01);
   const missing = maxBy(
     users.filter(row => num(row.messages) >= missingFloor && row.last_day
@@ -544,7 +550,8 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
     } : null,
     forwards: forwardTotal > 0 ? {
       total: forwardTotal,
-      share: messages ? forwardTotal / messages : 0,
+      // Forwards are not counted in message_count, so the share is of everything posted.
+      share: forwardTotal / (messages + forwardTotal),
       channel: topChannel,
       postman: postmanEntry ? { ...withName(postmanEntry[0]), count: postmanEntry[1] } : null,
     } : null,
@@ -646,7 +653,7 @@ function buildMe(
   if (restAll) for (const key of Object.keys(restShares) as Bucket[]) restShares[key] = (slots.buckets[key] - own[key]) / restAll;
   const restWeekdayNoon = restAll ? Math.max(0, slots.weekdayNoon - weekdayNoon) / restAll : 0;
   const myDays = ownDays.map(row => row.day);
-  const loud = maxBy(ownDays, row => num(row.count));
+  const loud = maxPositive(ownDays, row => num(row.count));
   const ownCrime = yearlySentence(chat.crime, mine);
   const ownArticles = chat.crime.perUserArticle.get(mine.user_id);
   const favoriteArticle = ownArticles ? maxBy([...ownArticles.values()], row => row.count) : null;
@@ -676,7 +683,7 @@ function buildMe(
     loudShare: loud ? num(loud.count) / num(mine.messages) : 0,
     voiceShare: chat.voiceSeconds ? num(mine.voice_seconds) / chat.voiceSeconds : 0,
     circleShare: chat.circleTotal ? num(mine.circles) / chat.circleTotal : 0,
-    forwardShare: forwards / num(mine.messages),
+    forwardShare: forwards / (num(mine.messages) + forwards),
     profanity: {
       own: num(mine.profanity),
       rate: num(mine.profanity) / Math.max(1, num(mine.words)),

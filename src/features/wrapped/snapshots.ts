@@ -16,6 +16,8 @@ import {
 export const WRAPPED_MIN = { messages: 1000, members: 3, activeDays: 30 } as const;
 /** Groups rebuilt per job run; the 5-minute cron catches up quickly. */
 const BUILDS_PER_RUN = 2;
+/** The cron interval; the queue offset moves by one each run. */
+const RUN_INTERVAL_MS = 5 * 60_000;
 
 const SPICY: Record<string, 'profanity' | 'criminal'> = {
   shoemaker: 'profanity', intellectual: 'profanity', recidivist: 'criminal', lawful: 'criminal',
@@ -68,64 +70,78 @@ export async function storeWrappedSnapshot(db: D1Database, chatId: number, year:
     .first<{ fingerprint: string }>();
   const fingerprint = before?.fingerprint ?? '';
   const { data, members } = await buildChatWrapped(db, chatId, { year, through });
-  // Every statement checks the fingerprint inside the same transaction as the write.
-  const guard = [...fingerprintArgs(chatId, from, through), fingerprint];
+  // The build must still qualify: an erasure that landed before the fingerprint leaves nothing to show.
+  if (data.totals.messages < WRAPPED_MIN.messages || data.totals.members < WRAPPED_MIN.members) return 0;
+  // The fingerprint is checked once, by the group row's write; member rows follow only that build.
+  const buildId = `${now.getTime()}:${crypto.randomUUID()}`;
+  const ownBuild = 'EXISTS (SELECT 1 FROM wrapped_snapshots WHERE chat_id = ? AND year = ? AND build_id = ?)';
   const statements = [
-    db.prepare(`DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND ${FINGERPRINT_SQL} = ?`)
-      .bind(chatId, year, ...guard),
-    db.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, data_json)
-      SELECT ?, ?, ?, ?, ? WHERE ${FINGERPRINT_SQL} = ?
+    db.prepare(`INSERT INTO wrapped_snapshots (chat_id, year, built_through, built_at, build_id, data_json)
+      SELECT ?, ?, ?, ?, ?, ? WHERE ${FINGERPRINT_SQL} = ?
       ON CONFLICT(chat_id, year) DO UPDATE SET built_through = excluded.built_through,
-        built_at = excluded.built_at, data_json = excluded.data_json`)
-      .bind(chatId, year, through, Math.floor(now.getTime() / 1000), JSON.stringify(data), ...guard),
+        built_at = excluded.built_at, build_id = excluded.build_id, data_json = excluded.data_json`)
+      .bind(chatId, year, through, Math.floor(now.getTime() / 1000), buildId, JSON.stringify(data),
+        ...fingerprintArgs(chatId, from, through), fingerprint),
+    db.prepare(`DELETE FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND ${ownBuild}`)
+      .bind(chatId, year, chatId, year, buildId),
     ...members.map(member => db.prepare(
-      `INSERT INTO wrapped_member_snapshots (chat_id, year, user_id, data_json)
-       SELECT ?, ?, ?, ? WHERE ${FINGERPRINT_SQL} = ?`,
-    ).bind(chatId, year, member.userId, JSON.stringify(member.me), ...guard)),
+      `INSERT INTO wrapped_member_snapshots (chat_id, year, user_id, data_json) SELECT ?, ?, ?, ? WHERE ${ownBuild}`,
+    ).bind(chatId, year, member.userId, JSON.stringify(member.me), chatId, year, buildId)),
   ];
   const results = await db.batch(statements);
-  const stored = Number(results[1]?.meta?.changes ?? 0) > 0;
+  const stored = Number(results[0]?.meta?.changes ?? 0) > 0;
   return stored ? members.length : 0;
 }
 
-/** Grace after a day ends for its asynchronous profanity and criminal counts to land. */
-const PENDING_GRACE_MS = 2 * 86_400_000;
+const DAY_MS = 86_400_000;
+/** How long after a day ends its asynchronous profanity and criminal counts may still land. */
+const PENDING_GRACE_MS = 2 * DAY_MS;
 
 /**
- * Whether the last covered day still has accepted messages whose counts are not written.
- * Building then would freeze an undercount, so the job waits; after the grace period a
- * stuck day no longer blocks the build.
+ * Whether a recently ended day in the range still has accepted messages whose counts are not
+ * written. Building then would freeze an undercount, so the job waits. Every day that ended
+ * less than the grace period ago is checked; an older stuck day no longer blocks the build.
  */
-async function hasPendingDay(db: D1Database, chatId: number, through: string, now: Date): Promise<boolean> {
-  if (now.getTime() >= Date.parse(`${through}T00:00:00Z`) + PENDING_GRACE_MS) return false;
+async function hasPendingDay(db: D1Database, chatId: number, from: string, through: string, now: Date) {
+  const oldestOpen = new Date(now.getTime() - PENDING_GRACE_MS - DAY_MS).toISOString().slice(0, 10);
+  const start = oldestOpen > from ? oldestOpen : from;
+  if (start > through) return false;
   const row = await db.prepare(
-    'SELECT 1 AS pending FROM stats_daily_pipeline_progress WHERE chat_id = ? AND day = ? AND pending_count > 0 LIMIT 1',
-  ).bind(chatId, through).first<{ pending: number }>();
+    `SELECT 1 AS pending FROM stats_daily_pipeline_progress
+     WHERE chat_id = ? AND day >= ? AND day <= ? AND pending_count > 0 LIMIT 1`,
+  ).bind(chatId, start, through).first<{ pending: number }>();
   return Boolean(row);
 }
 
-/** One job step: refresh the stalest eligible groups whose snapshot is older than `through`. */
+/**
+ * One job step: refresh eligible groups whose snapshot is older than `through`. Each run starts
+ * at a different place in the stalest-first queue, so groups that keep failing or waiting can
+ * hold at most their own turns and never the whole queue.
+ */
 export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit = BUILDS_PER_RUN) {
   const year = wrappedJobYear(now);
   if (year === null || !env.DB) return { built: 0 };
   const through = wrappedThrough(year, now);
-  if (through < `${year}-01-01`) return { built: 0 };
+  const from = `${year}-01-01`;
+  if (through < from) return { built: 0 };
   const eligible = await listEligibleWrappedChats(env.DB, year, through);
   if (!eligible.length) return { built: 0 };
   const { results } = await env.DB.prepare('SELECT chat_id, built_through FROM wrapped_snapshots WHERE year = ?')
     .bind(year).all<{ chat_id: number; built_through: string }>();
   const builtThrough = new Map(results.map(row => [Number(row.chat_id), row.built_through]));
-  // Stalest first (never built before anything else), so a long tail of groups is not starved.
-  const due = eligible.filter(chatId => (builtThrough.get(chatId) ?? '') < through)
-    .sort((a, b) => (builtThrough.get(a) ?? '').localeCompare(builtThrough.get(b) ?? ''));
+  const stalest = eligible.filter(chatId => (builtThrough.get(chatId) ?? '') < through)
+    .sort((a, b) => (builtThrough.get(a) ?? '').localeCompare(builtThrough.get(b) ?? '') || a - b);
+  if (!stalest.length) return { built: 0 };
+  const offset = Math.floor(now.getTime() / RUN_INTERVAL_MS) % stalest.length;
+  const due = [...stalest.slice(offset), ...stalest.slice(0, offset)].slice(0, limit * 4);
   let built = 0;
   let tried = 0;
   for (const chatId of due) {
     if (tried >= limit) break;
+    tried++;
     try {
-      if (await hasPendingDay(env.DB, chatId, through, now)) continue;
-      tried++;
-      // A skipped write (the aggregates changed under the build) is retried on the next run.
+      if (await hasPendingDay(env.DB, chatId, from, through, now)) continue;
+      // A skipped write (the aggregates changed under the build) is retried on a later run.
       if (await storeWrappedSnapshot(env.DB, chatId, year, through, now)) built++;
     } catch (error) {
       Logger.warn('Wrapped snapshot failed', { op: 'wrapped', errorName: error instanceof Error ? error.name : 'UnknownError' });

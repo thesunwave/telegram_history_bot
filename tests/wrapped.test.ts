@@ -120,6 +120,8 @@ describe('wrapped year reader', () => {
     expect(data.criminal?.leader).toMatchObject({ userId: 502, count: 4, years: 8 });
     expect(data.criminal?.article).toMatchObject({ article: '158', count: 1 });
     expect(data.forwards).toMatchObject({ total: 1, channel: { title: 'Мемы для своих', count: 1 } });
+    // Forwards are not messages: the share is of everything posted.
+    expect(data.forwards?.share).toBeCloseTo(1 / (data.totals.messages + 1));
     // Everyone went quiet after April; the loudest of them is the one we miss.
     expect(data.missing?.name).toBe('Вован');
     // Tracking began on 2025-12-30; Кот arrived within the first week, the March regulars are new.
@@ -177,6 +179,41 @@ describe('wrapped snapshots', () => {
     expect(await storeWrappedSnapshot(racing, chat, 2026, '2026-12-14', NOW)).toBe(0);
     expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([]);
     expect(d1.rows('SELECT user_id FROM wrapped_member_snapshots')).toEqual([]);
+  });
+
+  it('stores nothing when the stats were erased before the build started', async () => {
+    const d1 = fixture();
+    d1.sqlite.prepare('DELETE FROM stats_daily_user WHERE chat_id = ?').run(chat);
+    expect(await storeWrappedSnapshot(d1.db, chat, 2026, '2026-12-14', NOW)).toBe(0);
+    expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([]);
+  });
+
+  it('keeps member rows tied to the build that passed the check', async () => {
+    const d1 = fixture();
+    expect(await storeWrappedSnapshot(d1.db, chat, 2026, '2026-12-14', NOW)).toBe(5);
+    expect(await storeWrappedSnapshot(d1.db, chat, 2026, '2026-12-14', NOW)).toBe(5);
+    expect(d1.rows('SELECT COUNT(*) AS n FROM wrapped_member_snapshots')).toEqual([{ n: 5 }]);
+  });
+
+  it('moves past groups that stay blocked instead of retrying them every run', async () => {
+    const d1 = createRealD1();
+    const user = d1.sqlite.prepare(
+      'INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count) VALUES (?,?,?,?,?)');
+    for (const id of [-1, -2, -3]) {
+      for (let i = 0; i < 40; i++) for (const member of [1, 2, 3]) user.run(id, day(i), member, 10, 50);
+    }
+    // The two busiest groups have a day whose async counts never land.
+    const pending = d1.sqlite.prepare(`INSERT INTO stats_daily_pipeline_progress
+      (chat_id, day, category, accepted_seq, completed_seq, pending_count, failed_count, completed_through_ts, updated_at)
+      VALUES (?, '2026-12-14', 'profanity', 1, 0, 1, 0, 0, 0)`);
+    pending.run(-1);
+    pending.run(-2);
+    let built = 0;
+    for (let run = 0; run < 3; run++) {
+      built += (await runWrappedSnapshots({ DB: d1.db } as Env, new Date(NOW.getTime() + run * 300_000), 1)).built;
+    }
+    expect(built).toBe(1);
+    expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([{ chat_id: -3 }]);
   });
 
   it('lists snapshot chats beyond the bound-parameter limit', async () => {

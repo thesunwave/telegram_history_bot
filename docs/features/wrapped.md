@@ -10,9 +10,10 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
   A group is rebuilt at most once a day; a snapshot through December 31 is final.
 - Only groups with enough activity get one: at least 1000 messages, 3 members and
   30 active days in the year (`WRAPPED_MIN`).
-- Groups are built stalest first. A group whose last covered day still has pending
-  asynchronous counts (`stats_daily_pipeline_progress.pending_count`) waits, for up to two
-  days after that day ends.
+- Groups are taken from a stalest-first queue whose starting point moves every run, so a
+  group that keeps failing or waiting can't hold up the rest. A group waits while any day
+  that ended less than two days ago still has pending asynchronous counts
+  (`stats_daily_pipeline_progress.pending_count`).
 - Data sources (message text is never read):
   - counts: the daily aggregates `stats_daily_user`, `stats_daily_hour`,
     `stats_daily_bucket_user`, `stats_daily_profanity_word` and the `stats_forwards` rows;
@@ -26,9 +27,10 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
   ranking or in a personal block.
 - The group part is stored in `wrapped_snapshots`; every member with 20+ messages gets a
   personal block in `wrapped_member_snapshots`. A stats reset or `/forget_chat` drops both,
-  and a build that overlaps one is discarded: its writes are conditional on a fingerprint
+  and a build that overlaps one is discarded: the group row's write is conditional on a fingerprint
   of the year's `stats_daily_user`, `stats_forwards` and `stats_daily_profanity_word` rows
-  taken before the build.
+  taken before the build, and member rows are written only under that row's `build_id`.
+  A build that no longer meets the thresholds (for example after an erasure) stores nothing.
 
 ## Serving
 

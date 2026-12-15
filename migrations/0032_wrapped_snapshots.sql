@@ -5,6 +5,8 @@ CREATE TABLE wrapped_snapshots (
   year INTEGER NOT NULL,
   built_through TEXT NOT NULL,
   built_at INTEGER NOT NULL,
+  -- Ties the member rows of one build to the group row that passed the consistency check.
+  build_id TEXT NOT NULL DEFAULT '',
   data_json TEXT NOT NULL,
   PRIMARY KEY (chat_id, year)
 );
