@@ -5,7 +5,7 @@ import { autoEnrollParticipant, getEnrollment, getParticipationForActivity } fro
 import { COMEBACK, COMEBACK_DAYS } from './rules';
 import { comebackAvailable, sendText, type Sent } from './settings';
 import { botIsGroupAdmin, ephemeralFields } from '../../core/ephemeral';
-import { nextDigestSql } from './digest';
+import { DIGESTED } from './digest';
 
 const CLOCK_SKEW_SECONDS = 5;
 const MAX_REPLY_AGE = DAY;
@@ -120,14 +120,14 @@ export async function replyWithComebackCard(env: Env, reply: PendingReply, now =
 
 /**
  * When the bot is a group administrator, only the returning member sees the note, and the chat
- * reads about it in the evening digest. Returns nothing when the note must go to the chat instead.
+ * gets no post. Returns nothing when the note must go to the chat instead.
  */
 async function sendPrivately(env: Env, chat: number, user: number, text: string,
   thread: Record<string, unknown>, now: number, guardParams: unknown[]): Promise<Sent | undefined> {
   if (!(await botIsGroupAdmin(env, chat))) return undefined;
   const delivery = await sendText(env, chat, text, [], { ...thread, ...ephemeralFields({ receiverUserId: user }) });
   if (delivery.status === 'sent' || delivery.status === 'unknown') {
-    await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${nextDigestSql(now)}
+    await env.DB.prepare(`UPDATE achievement_awards SET digest_at=${DIGESTED}
       WHERE chat_id=? AND user_id=? AND badge_id=? AND digest_at IS NULL AND ${deliveryGuard}`)
       .bind(chat, user, COMEBACK.id, ...guardParams).run();
   }
