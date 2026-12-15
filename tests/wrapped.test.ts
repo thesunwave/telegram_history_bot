@@ -90,7 +90,13 @@ afterEach(() => vi.unstubAllGlobals());
 describe('wrapped year reader', () => {
   it('builds group nominations and the viewer block from daily aggregates', async () => {
     const d1 = fixture();
+    const totalBefore = (await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW })).data.totals.messages;
+    // An anonymous admin post counts for the group but is nobody's.
+    d1.sqlite.prepare('INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count) VALUES (?,?,?,?,?)')
+      .run(chat, day(5), 0, 7, 30);
     const { data, members } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
+    expect(data.totals.messages).toBe(totalBefore + 7);
+    expect(members.some(member => member.userId === 0)).toBe(false);
     const me = members.find(member => member.userId === viewer)?.me;
 
     expect(data.from).toBe('2026-01-01');

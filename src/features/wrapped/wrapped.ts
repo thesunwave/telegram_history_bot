@@ -288,6 +288,12 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
        GROUP BY u.user_id, p.username
        ORDER BY u.user_id`,
     ).bind(chatId, from, to),
+    // Group-wide totals keep anonymous admin posts (user_id 0); member rows leave them out.
+    totals: db.prepare(
+      `SELECT SUM(message_count) AS messages, SUM(word_count) AS words,
+              SUM(profanity_count) AS profanity, SUM(criminal_count) AS criminal
+       FROM stats_daily_user WHERE chat_id = ? AND day >= ? AND day <= ?`,
+    ).bind(chatId, from, to),
     daily: db.prepare(
       `SELECT day, SUM(message_count) AS count FROM stats_daily_user
        WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day`,
@@ -356,7 +362,7 @@ export async function buildChatWrapped(db: D1Database, chatId: number, options: 
   const to = options.through ?? wrappedThrough(options.year, options.now);
   const s = buildStatements(db, chatId, from, to);
   const order = [s.users, s.daily, s.hours, s.buckets, s.words, s.criminal, s.forwards, s.firstDays, s.zone,
-    s.userDays, s.userBuckets];
+    s.userDays, s.userBuckets, s.totals];
   const results = await db.batch(order);
   // A partial read must fail the build, never be stored as a year of zeros.
   if (results.length !== order.length || results.some(result => !Array.isArray(result?.results))) {
@@ -380,6 +386,7 @@ export async function buildChatWrapped(db: D1Database, chatId: number, options: 
     firstDays: rows<{ user_id: number; first_day: string }>(7),
     userDays: rows<{ user_id: number; day: string; count: number }>(9),
     userBuckets: rows<{ user_id: number; day: string; bucket: Bucket; count: number }>(10),
+    totals: rows<GroupTotals>(11)[0] ?? { messages: 0, words: 0, profanity: 0, criminal: 0 },
   });
 }
 
@@ -398,12 +405,15 @@ interface AssembleInput {
   firstDays: Array<{ user_id: number; first_day: string }>;
   userDays: Array<{ user_id: number; day: string; count: number }>;
   userBuckets: Array<{ user_id: number; day: string; bucket: Bucket; count: number }>;
+  totals: GroupTotals;
 }
+
+interface GroupTotals { messages: number; words: number; profanity: number; criminal: number }
 
 function assembleWrapped(input: AssembleInput): WrappedBuild {
   const { users, zone } = input;
-  const messages = users.reduce((sum, row) => sum + num(row.messages), 0);
-  const words = users.reduce((sum, row) => sum + num(row.words), 0);
+  const messages = num(input.totals.messages);
+  const words = num(input.totals.words);
   const activeDaily = input.daily.filter(row => num(row.count) > 0).sort((a, b) => a.day.localeCompare(b.day));
   const firstDay = activeDaily[0]?.day ?? null;
   const days = firstDay ? dayDiff(firstDay, input.to) + 1 : 0;
@@ -435,12 +445,12 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
   const circleTotal = users.reduce((sum, row) => sum + num(row.circles), 0);
   const circleLeader = maxBy(users, row => num(row.circles));
 
-  const profanityTotal = users.reduce((sum, row) => sum + num(row.profanity), 0);
+  const profanityTotal = num(input.totals.profanity);
   const swearer = maxBy(users, row => num(row.profanity));
   // Yearly counts come from the daily aggregates: criminal_violations rows expire after the
   // retention window, so they only give the article mix and a sentence rate to scale up.
   const crime = criminalTotals(input.criminal);
-  const criminalTotal = users.reduce((sum, row) => sum + num(row.criminal), 0);
+  const criminalTotal = num(input.totals.criminal);
   const villain = [...users].filter(row => num(row.criminal) > 0).sort((a, b) => {
     const left = yearlySentence(crime, a);
     const right = yearlySentence(crime, b);
