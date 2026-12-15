@@ -71,7 +71,8 @@ export async function storeWrappedSnapshot(db: D1Database, chatId: number, year:
   const fingerprint = before?.fingerprint ?? '';
   const { data, members } = await buildChatWrapped(db, chatId, { year, through });
   // The build must still qualify: an erasure that landed before the fingerprint leaves nothing to show.
-  if (data.totals.messages < WRAPPED_MIN.messages || data.totals.members < WRAPPED_MIN.members) return 0;
+  if (data.totals.messages < WRAPPED_MIN.messages || data.totals.members < WRAPPED_MIN.members
+    || data.totals.activeDays < WRAPPED_MIN.activeDays) return 0;
   // The fingerprint is checked once, by the group row's write; member rows follow only that build.
   const buildId = `${now.getTime()}:${crypto.randomUUID()}`;
   const ownBuild = 'EXISTS (SELECT 1 FROM wrapped_snapshots WHERE chat_id = ? AND year = ? AND build_id = ?)';
