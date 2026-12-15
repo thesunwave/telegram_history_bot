@@ -457,7 +457,13 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       await listAdminChatsWithRoleForTelegramUser(env, principal.telegramId),
     );
     const wrappedYear = defaultWrappedYear();
-    const wrapped = await listWrappedChats(env.DB, wrappedYear, chats.map(chat => chat.chatId)).catch(() => []);
+    const wrapped = await listWrappedChats(env.DB, wrappedYear, chats.map(chat => chat.chatId)).catch(error => {
+      // Wrapped is optional on this page: log and show the dashboard without it.
+      Logger.warn('Wrapped chat list unavailable', {
+        op: 'admin_wrapped', errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      return [] as number[];
+    });
     return Response.json({
       ok: true,
       user: {

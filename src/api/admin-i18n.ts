@@ -34,7 +34,7 @@ const ADMIN_EN: Record<string, string> = {
   'Установки бота': 'Bot installations',
   'Год закончился. Почти.': 'The year is over. Almost.',
   'Кто флудил, кто матерился, кто пропал без вести. И отдельно про тебя.':
-    'Who spammed, who swore, who went missing. And a part about you.',
+    'Who spammed, who swore, who went missing. And a separate look at you.',
   'Смотреть': 'Watch',
   // Shell, navigation and sign-in
   'История чатов · админка': 'Chat History · dashboard',

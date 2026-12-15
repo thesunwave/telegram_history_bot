@@ -466,7 +466,7 @@ export const WRAPPED_SCRIPT = String.raw`
   }
   function fitFont(ctx, text, weight, family, size, maxWidth) {
     var s = size;
-    do { ctx.font = weight + ' ' + s + 'px ' + family; s -= 2; } while (ctx.measureText(text).width > maxWidth && s > 20);
+    do { ctx.font = weight + ' ' + s + 'px ' + family; s -= 2; } while (ctx.measureText(text).width > maxWidth && s > 12);
   }
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
@@ -490,42 +490,66 @@ export const WRAPPED_SCRIPT = String.raw`
       var x = gx + (i % 2) * (cw + 30), y = gy + Math.floor(i / 2) * (ch + 30);
       ctx.fillStyle = '#231B3D'; roundRect(ctx, x, y, cw, ch, 44);
       ctx.fillStyle = 'rgba(244,241,255,.7)'; ctx.font = '800 30px ' + B; ctx.fillText(String(c[0]).toUpperCase(), x + 44, y + 76);
-      ctx.fillStyle = c[2]; fitFont(ctx, c[1], '900', D, 64, cw - 88); ctx.fillText(c[1], x + 44, y + 170);
+      ctx.fillStyle = c[2]; fitFont(ctx, c[1], '900', D, 64, cw - 88); ctx.fillText(c[1], x + 44, y + 170, cw - 88);
     });
     var y = gy + Math.ceil(cells.length / 2) * (ch + 30) + 10;
     if (data.me) {
       var title = (T.titles[data.me.title.id] || T.titles.soul)[0];
       ctx.fillStyle = '#FF5A36'; roundRect(ctx, 90, y, W - 180, 200, 44);
       ctx.fillStyle = INK; ctx.font = '800 30px ' + B; ctx.fillText(String(T.yourTitle).toUpperCase(), 134, y + 74);
-      fitFont(ctx, title, '900', D, 60, W - 268); ctx.fillText(title, 134, y + 156);
+      fitFont(ctx, title, '900', D, 60, W - 268); ctx.fillText(title, 134, y + 156, W - 268);
     }
     ctx.fillStyle = 'rgba(244,241,255,.6)'; ctx.font = '600 30px ' + B;
     ctx.fillText('Wrapped ' + data.year, 90, H - 110);
     return canvas;
   }
-  function download(data, chatTitle, button) {
+  // The picture is drawn when the summary slide opens, so the tap can share it at once:
+  // a share started after awaiting fonts and toBlob would lose the tap's user activation.
+  var prepared = null;
+  function prepareShare(data, chatTitle) {
+    if (prepared) return prepared;
     var ready = document.fonts && document.fonts.load
       ? Promise.all([document.fonts.load("900 64px 'Unbounded'"), document.fonts.load("800 30px 'Manrope'")]).catch(function () {})
       : Promise.resolve();
-    ready.then(function () {
-      drawShare(data, chatTitle).toBlob(function (blob) {
-        if (!blob) return;
-        var file = new File([blob], 'wrapped-' + data.year + '.png', { type: 'image/png' });
-        if (navigator.canShare && navigator.canShare({ files: [file] }) && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
-          navigator.share({ files: [file] }).catch(function () {});
-          return;
-        }
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob); a.download = file.name;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-        if (button) { button.textContent = T.saved; }
-      }, 'image/png');
+    prepared = { file: null };
+    prepared.promise = ready.then(function () {
+      return new Promise(function (resolve) {
+        drawShare(data, chatTitle).toBlob(function (blob) {
+          if (blob) prepared.file = new File([blob], 'wrapped-' + data.year + '.png', { type: 'image/png' });
+          resolve(prepared.file);
+        }, 'image/png');
+      });
     });
+    return prepared;
+  }
+  function saveFile(file, button) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    if (button) { button.textContent = T.saved; }
+  }
+  function download(data, chatTitle, button) {
+    var job = prepareShare(data, chatTitle);
+    var file = job.file;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
+      navigator.share({ files: [file] }).catch(function (error) {
+        // A dismissed sheet is a choice; anything else falls back to a plain download.
+        if (!error || error.name !== 'AbortError') saveFile(file, button);
+      });
+      return;
+    }
+    if (file) { saveFile(file, button); return; }
+    job.promise.then(function (ready) { if (ready) saveFile(ready, button); });
   }
 
   // ---- player
   var stage = document.getElementById('stage');
+  function fitStage() {
+    document.documentElement.style.setProperty('--stage-zoom', String(Math.min(1, Math.max(.3, (window.innerHeight - 16) / 844))));
+  }
+  fitStage();
+  window.addEventListener('resize', fitStage);
   var story = { slides: [], index: 0, started: 0, elapsed: 0, paused: false, timer: null };
 
   function renderSlide() {
@@ -539,13 +563,24 @@ export const WRAPPED_SCRIPT = String.raw`
       '<div class="head"><span>' + esc(story.title) + ' · Wrapped ' + story.year + '</span>' +
       '<a class="close" href="/admin" aria-label="' + esc(T.close) + '" style="color:' + slide.fg + '">✕</a></div>' +
       '<div class="body enter">' + slide.html + '</div>';
+    announce(slide);
     animateCounts();
     story.started = performance.now();
     story.elapsed = 0;
     if (slide.final) {
+      prepareShare(story.data, story.title);
       stage.querySelector('[data-action=download]').addEventListener('click', function (e) { e.stopPropagation(); download(story.data, story.title, e.currentTarget); });
       stage.querySelector('[data-action=again]').addEventListener('click', function (e) { e.stopPropagation(); go(0); });
     }
+  }
+  // Screen readers hear one stable line per slide, with final numbers instead of the count-up.
+  function announce() {
+    var live = document.getElementById('announce');
+    if (!live) return;
+    var body = stage.querySelector('.body').cloneNode(true);
+    body.querySelectorAll('[data-count]').forEach(function (el) { el.textContent = n(Number(el.getAttribute('data-count')) || 0); });
+    body.querySelectorAll('*').forEach(function (el) { el.append(' '); });
+    live.textContent = (story.index + 1) + ' / ' + story.slides.length + '. ' + body.textContent.replace(/\s+/g, ' ').trim();
   }
   function animateCounts() {
     stage.querySelectorAll('[data-count]').forEach(function (el) {
@@ -591,6 +626,8 @@ export const WRAPPED_SCRIPT = String.raw`
     });
     stage.addEventListener('pointercancel', resume);
     document.addEventListener('keydown', function (e) {
+      // Space and Enter on a focused button or link activate it, not the story.
+      if ((e.key === ' ' || e.key === 'Enter') && e.target && e.target.closest && e.target.closest('button, a')) return;
       if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(story.index + 1); }
       if (e.key === 'ArrowLeft') go(story.index - 1);
       if (e.key === 'Escape') location.href = '/admin';

@@ -205,7 +205,7 @@ describe('wrapped helpers', () => {
     const base: TitleFacts = {
       messages: 300, rank: 5, members: 10, share: 0.05, words: 1500, wordsPerMessage: 5, chatWordsPerMessage: 5,
       buckets: { night: 0.1, morning: 0.2, noon: 0.4, evening: 0.3 },
-      chatBuckets: { night: 0.1, morning: 0.2, noon: 0.4, evening: 0.3 },
+      chatBuckets: { night: 0.1, morning: 0.2, noon: 0.4, evening: 0.3 }, chatWeekdayNoonShare: 0.3,
       weekdayNoonShare: 0.2, activeDays: 50, days: 300, streak: 5, gap: 10, loudShare: 0.05,
       voiceShare: 0, circleShare: 0, forwardShare: 0,
       profanity: { own: 10, rate: 0.005, chatRate: 0.005 }, criminal: { own: 0, chat: 1 },

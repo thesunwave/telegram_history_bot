@@ -3757,13 +3757,14 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     async function loadDashboard() {
-      if (state.loading) return;
       const chatId = document.getElementById('chatSelect').value;
+      // The Wrapped entry follows the selected chat even while another load is in flight.
+      if (chatId) updateWrappedLinks(chatId);
+      if (state.loading) return;
       const period = document.getElementById('period').value;
       if (!chatId) return;
       if (chatId !== state.chatId) state.shadowPayload = null;
       state.chatId = chatId;
-      updateWrappedLinks(chatId);
       if (state.view === 'achievements') void loadAchievements();
 
       try {

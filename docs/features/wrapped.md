@@ -10,10 +10,23 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
   A group is rebuilt at most once a day; a snapshot through December 31 is final.
 - Only groups with enough activity get one: at least 1000 messages, 3 members and
   30 active days in the year (`WRAPPED_MIN`).
-- Everything comes from the daily D1 aggregates (`stats_daily_*`, `stats_forwards`,
-  `criminal_violations`). Message text is never read.
+- Groups are built stalest first. A group whose last covered day still has pending
+  asynchronous counts (`stats_daily_pipeline_progress.pending_count`) waits, for up to two
+  days after that day ends.
+- Data sources (message text is never read):
+  - counts: the daily aggregates `stats_daily_user`, `stats_daily_hour`,
+    `stats_daily_bucket_user`, `stats_daily_profanity_word` and the `stats_forwards` rows;
+  - criminal-code details: the `criminal_violations` rows still within their 30-day
+    retention, used only for the article mix and a sentence rate scaled to the yearly
+    `criminal_count`;
+  - metadata: member names from `stats_chat_user_profile` and the group time zone from
+    `achievement_groups`.
+- Anonymous admin posts (`user_id = 0`) count toward the group's daily and hourly totals
+  but never as a member.
 - The group part is stored in `wrapped_snapshots`; every member with 20+ messages gets a
-  personal block in `wrapped_member_snapshots`. A stats reset or `/forget_chat` drops both.
+  personal block in `wrapped_member_snapshots`. A stats reset or `/forget_chat` drops both,
+  and a build that overlaps one is discarded: its writes are conditional on a fingerprint
+  of the year's `stats_daily_user` rows taken before the build.
 
 ## Serving
 

@@ -30,6 +30,8 @@ export interface TitleFacts {
   buckets: Record<Bucket, number>;
   chatBuckets: Record<Bucket, number>;
   weekdayNoonShare: number;
+  /** The rest of the chat's weekday-noon share, the baseline for the office title. */
+  chatWeekdayNoonShare: number;
   activeDays: number;
   days: number;
   streak: number;
@@ -62,8 +64,8 @@ export function rankWrappedTitles(f: TitleFacts): Candidate[] {
     timeRatio('evening') * 0.9, f.buckets.evening);
   add('morning', enough && f.buckets.morning >= 0.35 && timeRatio('morning') >= 1.4,
     timeRatio('morning'), f.buckets.morning);
-  add('office', enough && f.weekdayNoonShare >= 0.45 && f.weekdayNoonShare >= f.chatBuckets.noon * 1.3,
-    ratio(f.weekdayNoonShare, f.chatBuckets.noon), f.weekdayNoonShare);
+  add('office', enough && f.weekdayNoonShare >= 0.45 && f.weekdayNoonShare >= f.chatWeekdayNoonShare * 1.3,
+    ratio(f.weekdayNoonShare, f.chatWeekdayNoonShare), f.weekdayNoonShare);
 
   add('flooder', f.members >= 4 && f.rank <= 3 && f.share >= 0.1, 2.6 - f.rank * 0.2, f.share);
   const presence = f.days ? f.activeDays / f.days : 0;

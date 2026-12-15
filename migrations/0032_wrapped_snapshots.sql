@@ -15,3 +15,5 @@ CREATE TABLE wrapped_member_snapshots (
   data_json TEXT NOT NULL,
   PRIMARY KEY (chat_id, year, user_id)
 );
+-- The job and the dashboard look snapshots up by year.
+CREATE INDEX idx_wrapped_snapshots_year ON wrapped_snapshots (year, chat_id);

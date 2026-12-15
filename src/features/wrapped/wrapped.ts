@@ -284,20 +284,21 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
               p.username AS name
        FROM stats_daily_user u
        LEFT JOIN stats_chat_user_profile p ON p.chat_id = u.chat_id AND p.user_id = u.user_id
-       WHERE u.chat_id = ? AND u.day >= ? AND u.day <= ?
-       GROUP BY u.user_id, p.username`,
+       WHERE u.chat_id = ? AND u.day >= ? AND u.day <= ? AND u.user_id > 0
+       GROUP BY u.user_id, p.username
+       ORDER BY u.user_id`,
     ).bind(chatId, from, to),
     daily: db.prepare(
       `SELECT day, SUM(message_count) AS count FROM stats_daily_user
-       WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY day`,
+       WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY day ORDER BY day`,
     ).bind(chatId, from, to),
     hours: db.prepare(
       `SELECT hour, SUM(message_count) AS count FROM stats_daily_hour
-       WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY hour`,
+       WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY hour ORDER BY hour`,
     ).bind(chatId, from, to),
     buckets: db.prepare(
       `SELECT user_id, bucket, SUM(message_count) AS count FROM stats_daily_bucket_user
-       WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY user_id, bucket`,
+       WHERE chat_id = ? AND day >= ? AND day <= ? AND user_id > 0 GROUP BY user_id, bucket`,
     ).bind(chatId, from, to),
     words: db.prepare(
       `SELECT word, SUM(count) AS count FROM stats_daily_profanity_word
@@ -307,30 +308,34 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
       `SELECT user_id, article, subarticle, article_title, punishment,
               COUNT(*) AS count, AVG(severity) AS average_severity
        FROM criminal_violations
-       WHERE chat_id = ? AND (
+       WHERE chat_id = ? AND user_id > 0 AND (
          (violation_day IS NOT NULL AND violation_day >= ? AND violation_day <= ?)
          OR (violation_day IS NULL AND date(created_at) >= ? AND date(created_at) <= ?)
        )
-       GROUP BY user_id, article, subarticle, article_title, punishment`,
+       GROUP BY user_id, article, subarticle, article_title, punishment
+       ORDER BY user_id, article, subarticle`,
     ).bind(chatId, from, to, from, to),
     forwards: db.prepare(
       `SELECT user_id, source_type, channel_id, MAX(channel_title) AS channel_title,
               MAX(channel_username) AS channel_username, COUNT(*) AS count
        FROM stats_forwards WHERE chat_id = ? AND day >= ? AND day <= ?
-       GROUP BY user_id, source_type, channel_id`,
+       GROUP BY user_id, source_type, channel_id
+       ORDER BY user_id, source_type, channel_id`,
     ).bind(chatId, from, to),
     firstDays: db.prepare(
       `SELECT user_id, MIN(day) AS first_day FROM stats_daily_user
-       WHERE chat_id = ? AND message_count > 0 AND day <= ? GROUP BY user_id`,
+       WHERE chat_id = ? AND user_id > 0 AND message_count > 0 AND day <= ? GROUP BY user_id`,
     ).bind(chatId, to),
     zone: db.prepare('SELECT time_zone FROM achievement_groups WHERE chat_id = ?').bind(chatId),
     userDays: db.prepare(
       `SELECT user_id, day, message_count AS count FROM stats_daily_user
-       WHERE chat_id = ? AND day >= ? AND day <= ? AND message_count > 0`,
+       WHERE chat_id = ? AND day >= ? AND day <= ? AND user_id > 0 AND message_count > 0
+       ORDER BY user_id, day`,
     ).bind(chatId, from, to),
     userBuckets: db.prepare(
       `SELECT user_id, day, bucket, message_count AS count FROM stats_daily_bucket_user
-       WHERE chat_id = ? AND day >= ? AND day <= ? AND message_count > 0`,
+       WHERE chat_id = ? AND day >= ? AND day <= ? AND user_id > 0 AND message_count > 0
+       ORDER BY user_id, day, bucket`,
     ).bind(chatId, from, to),
   };
 }
@@ -353,6 +358,10 @@ export async function buildChatWrapped(db: D1Database, chatId: number, options: 
   const order = [s.users, s.daily, s.hours, s.buckets, s.words, s.criminal, s.forwards, s.firstDays, s.zone,
     s.userDays, s.userBuckets];
   const results = await db.batch(order);
+  // A partial read must fail the build, never be stored as a year of zeros.
+  if (results.length !== order.length || results.some(result => !Array.isArray(result?.results))) {
+    throw new Error('Wrapped aggregate read failed');
+  }
   const rows = <T>(index: number) => (results[index]?.results ?? []) as T[];
   const zoneRow = rows<{ time_zone: string | null }>(8)[0];
   const zone = groupZone(zoneRow?.time_zone);
@@ -436,7 +445,7 @@ function assembleWrapped(input: AssembleInput): WrappedBuild {
     const left = yearlySentence(crime, a);
     const right = yearlySentence(crime, b);
     return right.lifeSentences - left.lifeSentences || right.totalYears - left.totalYears
-      || num(b.criminal) - num(a.criminal);
+      || num(b.criminal) - num(a.criminal) || a.user_id - b.user_id;
   })[0];
   const villainEntry = villain ? [villain.user_id, yearlySentence(crime, villain)] as const : undefined;
   const topArticle = maxBy([...crime.perArticle.values()], row => row.count);
@@ -580,6 +589,27 @@ function bucketShares(rows: Array<{ bucket: Bucket; count: number }>): Record<Bu
   return totals;
 }
 
+const isWeekday = (day: string) => ![0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
+
+/** Whole-chat time-of-day totals, computed once per build. */
+const chatTimeTotals = new WeakMap<AssembleInput, { buckets: Record<Bucket, number>; weekdayNoon: number; all: number }>();
+
+function timeTotals(input: AssembleInput) {
+  let totals = chatTimeTotals.get(input);
+  if (!totals) {
+    const buckets: Record<Bucket, number> = { night: 0, morning: 0, noon: 0, evening: 0 };
+    let weekdayNoon = 0;
+    for (const row of input.userBuckets) {
+      if (!(row.bucket in buckets)) continue;
+      buckets[row.bucket] += num(row.count);
+      if (row.bucket === 'noon' && isWeekday(row.day)) weekdayNoon += num(row.count);
+    }
+    totals = { buckets, weekdayNoon, all: Object.values(buckets).reduce((a, b) => a + b, 0) };
+    chatTimeTotals.set(input, totals);
+  }
+  return totals;
+}
+
 function buildMe(
   input: AssembleInput,
   chat: ChatContext,
@@ -591,12 +621,20 @@ function buildMe(
   const wpm = num(mine.words) / num(mine.messages);
   const chatWpm = chat.words / Math.max(1, chat.messages);
   const myShares = bucketShares(ownBuckets);
-  const chatShares = bucketShares(input.buckets);
   const favorite = (Object.keys(myShares) as Bucket[]).reduce<Bucket | null>(
     (best, key) => (myShares[key] > 0 && (!best || myShares[key] > myShares[best]) ? key : best), null);
   const weekdayNoon = ownBuckets
-    .filter(row => row.bucket === 'noon' && ![0, 6].includes(new Date(`${row.day}T00:00:00Z`).getUTCDay()))
+    .filter(row => row.bucket === 'noon' && isWeekday(row.day))
     .reduce((sum, row) => sum + num(row.count), 0);
+  // Titles compare a member with everyone else, so a member who dominates a slot still stands out.
+  const slots = timeTotals(input);
+  const own: Record<Bucket, number> = { night: 0, morning: 0, noon: 0, evening: 0 };
+  for (const row of ownBuckets) if (row.bucket in own) own[row.bucket] += num(row.count);
+  const ownAll = Object.values(own).reduce((a, b) => a + b, 0);
+  const restAll = Math.max(0, slots.all - ownAll);
+  const restShares: Record<Bucket, number> = { night: 0, morning: 0, noon: 0, evening: 0 };
+  if (restAll) for (const key of Object.keys(restShares) as Bucket[]) restShares[key] = (slots.buckets[key] - own[key]) / restAll;
+  const restWeekdayNoon = restAll ? Math.max(0, slots.weekdayNoon - weekdayNoon) / restAll : 0;
   const myDays = ownDays.map(row => row.day);
   const loud = maxBy(ownDays, row => num(row.count));
   const ownCrime = yearlySentence(chat.crime, mine);
@@ -618,8 +656,9 @@ function buildMe(
     chatWordsPerMessage: chatWpm,
     words: num(mine.words),
     buckets: myShares,
-    chatBuckets: chatShares,
+    chatBuckets: restShares,
     weekdayNoonShare: weekdayNoon / num(mine.messages),
+    chatWeekdayNoonShare: restWeekdayNoon,
     activeDays: myDays.length,
     days: chat.days,
     streak,

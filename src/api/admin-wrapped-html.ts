@@ -26,6 +26,11 @@ export function renderWrappedHtml(language: AdminLanguage): string {
       #stage { width: 100vw; height: 100dvh; border-radius: 0; padding-top: max(14px, env(safe-area-inset-top));
         padding-bottom: max(24px, env(safe-area-inset-bottom)); }
     }
+    /* Landscape phones: keep the portrait story and scale it down whole instead of squeezing the type. */
+    @media (orientation: landscape) and (max-height: 600px) {
+      #stage { width: 390px; height: 844px; zoom: var(--stage-zoom, .42); border-radius: 22px; }
+    }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .bars { display: flex; gap: 4px; }
     .seg { flex: 1; height: 3px; border-radius: 2px; overflow: hidden; position: relative; }
     .seg::before { content: ''; position: absolute; inset: 0; background: var(--track); opacity: .28; }
@@ -98,7 +103,8 @@ export function renderWrappedHtml(language: AdminLanguage): string {
   </style>
 </head>
 <body>
-  <main id="stage" aria-live="polite"></main>
+  <main id="stage"></main>
+  <div id="announce" class="sr" aria-live="polite"></div>
   <script>${WRAPPED_SCRIPT}</script>
 </body>
 </html>`;
