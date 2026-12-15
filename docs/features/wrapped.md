@@ -21,12 +21,14 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
     `criminal_count`;
   - metadata: member names from `stats_chat_user_profile` and the group time zone from
     `achievement_groups`.
-- Anonymous admin posts (`user_id = 0`) count toward the group's daily and hourly totals
-  but never as a member.
+- Anonymous admin posts (`user_id = 0`) count toward the group totals (messages, words,
+  profanity and criminal counts, the daily and hourly charts) but never as a member, in a
+  ranking or in a personal block.
 - The group part is stored in `wrapped_snapshots`; every member with 20+ messages gets a
   personal block in `wrapped_member_snapshots`. A stats reset or `/forget_chat` drops both,
   and a build that overlaps one is discarded: its writes are conditional on a fingerprint
-  of the year's `stats_daily_user` rows taken before the build.
+  of the year's `stats_daily_user`, `stats_forwards` and `stats_daily_profanity_word` rows
+  taken before the build.
 
 ## Serving
 
