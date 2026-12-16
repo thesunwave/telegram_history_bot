@@ -18,12 +18,12 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     html, body { margin: 0; height: 100%; background: #0b0816; }
     body { display: flex; align-items: center; justify-content: center; font-family: 'Manrope', system-ui, sans-serif;
       -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
-    #stage { position: relative; width: min(100vw, calc((100dvh - 32px) * 390 / 844), 430px);
-      height: min(100dvh - 32px, 932px); border-radius: 22px; overflow: hidden; padding: 18px 24px 28px;
+    #stage { position: relative; width: 390px; zoom: var(--stage-zoom, 1);
+      height: 844px; border-radius: 22px; overflow: hidden; padding: 18px 24px 28px;
       display: flex; flex-direction: column; gap: 16px; user-select: none; -webkit-user-select: none;
       touch-action: manipulation; transition: background-color .35s ease, color .35s ease; cursor: pointer; }
     @media (max-width: 520px) {
-      #stage { width: 100vw; height: 100dvh; border-radius: 0; padding-top: max(14px, env(safe-area-inset-top));
+      #stage { zoom: 1; width: 100vw; height: 100dvh; border-radius: 0; padding-top: max(14px, env(safe-area-inset-top));
         padding-bottom: max(24px, env(safe-area-inset-bottom)); }
     }
     /* Landscape phones: keep the portrait story and scale it down whole instead of squeezing the type. */
@@ -37,8 +37,24 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .seg i { position: absolute; inset: 0 auto 0 0; display: block; }
     .head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; opacity: .85; }
     .head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .close { font-size: 18px; text-decoration: none; padding: 6px 2px 6px 14px; }
-    .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; }
+    .close { display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin: -4px -10px -4px 0;
+      border-radius: 50%; -webkit-tap-highlight-color: transparent; transition: opacity .12s ease; }
+    .close:active { opacity: .65; }
+    .nav { display: none; }
+    @media (min-width: 521px) {
+      .nav { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 10px;
+        border: 0; border-radius: 50%; background: #ffffff24; color: white; cursor: pointer; }
+      .nav:hover { background: #ffffff40; }
+      .nav:disabled { visibility: hidden; }
+      .nav::before { content: ''; width: 10px; height: 10px; border: solid currentColor;
+        border-width: 2px 2px 0 0; transform: translateX(-2px) rotate(45deg); }
+      #prev::before { transform: translateX(2px) rotate(-135deg); }
+    }
+    .body.compact { gap: 10px; }
+    .compact .grid2 .card, .compact .scell, .compact .mytitle { padding: 10px; gap: 4px; }
+    .compact .protocol { margin-top: 0; padding-bottom: 6px; }
+    .compact .btn { padding: 11px; }
+    .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; }
     .enter > * { animation: rise .55s cubic-bezier(.2, .8, .2, 1) both; }
     .enter > *:nth-child(2) { animation-delay: .08s; } .enter > *:nth-child(3) { animation-delay: .16s; }
     .enter > *:nth-child(4) { animation-delay: .24s; } .enter > *:nth-child(5) { animation-delay: .32s; }
@@ -51,6 +67,7 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     @media (prefers-reduced-motion: reduce) { .enter > *, .enter .bar, .enter .stamp { animation: none; } }
     .big { font-family: 'Unbounded', system-ui, sans-serif; font-weight: 900; line-height: .98; letter-spacing: -.02em;
       overflow-wrap: anywhere; }
+    .body.measuring .big { white-space: nowrap; text-align: left; min-width: 0; }
     .big.cover { letter-spacing: .01em; font-kerning: none; white-space: nowrap; overflow-wrap: normal; }
     p { margin: 0; line-height: 1.35; }
     .lab { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
@@ -59,7 +76,7 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .top { margin-top: 12px; }
     .grow { flex: 1; min-height: 0; }
     .center { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
-    .grow.center { align-items: center; }
+    .grow.center { align-items: center; min-height: min-content; }
     .row { display: flex; justify-content: space-between; align-items: center; font-size: 15px; gap: 12px; }
     .row.small { font-size: 11px; font-weight: 800; opacity: .7; }
     .months { height: 24%; min-height: 120px; display: flex; gap: 6px; align-items: flex-end; }
@@ -77,14 +94,15 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .vs { display: flex; align-items: center; gap: 12px; } .vs span { flex: 1; height: 2px; background: currentColor; }
     .vs b { color: #C93A12; font-size: 28px; }
     .rule { height: 2px; background: currentColor; opacity: .3; }
-    .ring { width: min(250px, 62vw); aspect-ratio: 1; border-radius: 50%; border: 10px solid currentColor; display: flex;
+    .ring { min-width: 0; flex-shrink: 0; width: min(250px, 62vw); aspect-ratio: 1; border-radius: 50%; border: 10px solid currentColor; display: flex;
       flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 18px; }
     .wrow { display: flex; justify-content: space-between; align-items: center; padding: 10px 0;
       border-bottom: 1px solid rgba(255, 255, 255, .15); font-weight: 800; font-size: 15px; }
     .wrow .big { font-size: 18px; }
     .protocol { font-family: 'Courier New', monospace; font-size: 13px; font-weight: 700; letter-spacing: .06em;
       border-bottom: 2px solid currentColor; padding-bottom: 10px; margin-top: 6px; }
-    .stamp { border: 5px solid #C8102E; color: #C8102E; border-radius: 10px; padding: 10px 22px; transform: rotate(-12deg);
+    .ring .big { width: 100%; }
+    .stamp { width: 92%; white-space: nowrap; text-align: center; margin: 32px 0; border: 5px solid #C8102E; color: #C8102E; border-radius: 10px; padding: 10px 22px; transform: rotate(-12deg);
       font-size: 40px; letter-spacing: .04em; }
     .track { height: 14px; border-radius: 7px; background: rgba(22, 15, 42, .15); overflow: hidden; }
     .fill { height: 100%; background: #160F2A; }
@@ -103,7 +121,9 @@ export function renderWrappedHtml(language: AdminLanguage): string {
   </style>
 </head>
 <body>
+  <button class="nav" id="prev" disabled aria-label="${language === 'ru' ? 'Назад' : 'Previous'}"></button>
   <main id="stage"></main>
+  <button class="nav" id="next" disabled aria-label="${language === 'ru' ? 'Далее' : 'Next'}"></button>
   <div id="announce" class="sr" aria-live="polite"></div>
   <script>${WRAPPED_SCRIPT}</script>
 </body>
