@@ -18,12 +18,12 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     html, body { margin: 0; height: 100%; background: #0b0816; }
     body { display: flex; align-items: center; justify-content: center; font-family: 'Manrope', system-ui, sans-serif;
       -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
-    #stage { position: relative; width: min(100vw, calc((100dvh - 32px) * 390 / 844), 430px);
-      height: min(100dvh - 32px, 932px); border-radius: 22px; overflow: hidden; padding: 18px 24px 28px;
+    #stage { position: relative; width: 390px; zoom: var(--stage-zoom, 1);
+      height: 844px; border-radius: 22px; overflow: hidden; padding: 18px 24px 28px;
       display: flex; flex-direction: column; gap: 16px; user-select: none; -webkit-user-select: none;
       touch-action: manipulation; transition: background-color .35s ease, color .35s ease; cursor: pointer; }
     @media (max-width: 520px) {
-      #stage { width: 100vw; height: 100dvh; border-radius: 0; padding-top: max(14px, env(safe-area-inset-top));
+      #stage { zoom: 1; width: 100vw; height: 100dvh; border-radius: 0; padding-top: max(14px, env(safe-area-inset-top));
         padding-bottom: max(24px, env(safe-area-inset-bottom)); }
     }
     /* Landscape phones: keep the portrait story and scale it down whole instead of squeezing the type. */
@@ -40,7 +40,21 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .close { display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin: -4px -10px -4px 0;
       border-radius: 50%; -webkit-tap-highlight-color: transparent; transition: opacity .12s ease; }
     .close:active { opacity: .65; }
-    .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; }
+    .nav { display: none; }
+    @media (min-width: 521px) {
+      .nav { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 10px;
+        border: 0; border-radius: 50%; background: #ffffff24; color: white; cursor: pointer; }
+      .nav:hover { background: #ffffff40; }
+      .nav:disabled { visibility: hidden; }
+      .nav::before { content: ''; width: 10px; height: 10px; border: solid currentColor;
+        border-width: 2px 2px 0 0; transform: translateX(-2px) rotate(45deg); }
+      #prev::before { transform: translateX(2px) rotate(-135deg); }
+    }
+    .body.compact { gap: 10px; }
+    .compact .grid2 .card, .compact .scell, .compact .mytitle { padding: 10px; gap: 4px; }
+    .compact .protocol { margin-top: 0; padding-bottom: 6px; }
+    .compact .btn { padding: 11px; }
+    .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; }
     .enter > * { animation: rise .55s cubic-bezier(.2, .8, .2, 1) both; }
     .enter > *:nth-child(2) { animation-delay: .08s; } .enter > *:nth-child(3) { animation-delay: .16s; }
     .enter > *:nth-child(4) { animation-delay: .24s; } .enter > *:nth-child(5) { animation-delay: .32s; }
@@ -105,7 +119,9 @@ export function renderWrappedHtml(language: AdminLanguage): string {
   </style>
 </head>
 <body>
+  <button class="nav" id="prev" disabled aria-label="${language === 'ru' ? 'Назад' : 'Previous'}"></button>
   <main id="stage"></main>
+  <button class="nav" id="next" disabled aria-label="${language === 'ru' ? 'Далее' : 'Next'}"></button>
   <div id="announce" class="sr" aria-live="polite"></div>
   <script>${WRAPPED_SCRIPT}</script>
 </body>

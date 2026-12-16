@@ -545,11 +545,32 @@ export const WRAPPED_SCRIPT = String.raw`
 
   // ---- player
   var stage = document.getElementById('stage');
+  var prev = document.getElementById('prev');
+  var next = document.getElementById('next');
+
+  function fitContent() {
+    var body = stage.querySelector('.body');
+    if (!body) return;
+    // Layout offsets ignore the temporary translation during the entrance animation.
+    var last = body.lastElementChild;
+    function overflow() { return last.offsetTop + last.offsetHeight > body.clientHeight + 1; }
+    body.style.zoom = '';
+    body.classList.remove('compact');
+    if (!overflow()) return;
+    body.classList.add('compact');
+    for (var percent = 95; percent >= 50 && overflow(); percent -= 5) {
+      body.style.zoom = percent + '%';
+    }
+  }
+
   function fitStage() {
-    document.documentElement.style.setProperty('--stage-zoom', String(Math.min(1, Math.max(.3, (window.innerHeight - 16) / 844))));
+    document.documentElement.style.setProperty('--stage-zoom', String(Math.min(1, Math.max(.3, (window.innerHeight - 24) / 844))));
+    fitContent();
   }
   fitStage();
   window.addEventListener('resize', fitStage);
+  new ResizeObserver(fitContent).observe(stage);
+  document.fonts.addEventListener('loadingdone', fitContent);
   var story = { slides: [], index: 0, started: 0, elapsed: 0, paused: false, timer: null };
 
   function renderSlide() {
@@ -565,6 +586,9 @@ export const WRAPPED_SCRIPT = String.raw`
       '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25" stroke-linecap="round">' +
       '<path d="M5 5L19 19M19 5L5 19"/></svg></a></div>' +
       '<div class="body enter">' + slide.html + '</div>';
+    prev.disabled = story.index === 0;
+    next.disabled = story.index === story.slides.length - 1;
+    fitContent();
     announce(slide);
     animateCounts();
     story.started = performance.now();
@@ -613,6 +637,8 @@ export const WRAPPED_SCRIPT = String.raw`
   function resume() { if (story.paused) { story.paused = false; story.started = performance.now(); } }
 
   function bindControls() {
+    prev.addEventListener('click', function () { go(story.index - 1); });
+    next.addEventListener('click', function () { go(story.index + 1); });
     var downAt = 0;
     stage.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button, a')) return;
