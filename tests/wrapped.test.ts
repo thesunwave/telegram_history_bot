@@ -503,6 +503,8 @@ describe('wrapped routes and page', () => {
       .find(html => html.includes('досье')) ?? '';
     expect(await dossier(viewer)).toContain('Ни одного. Бережёшь уши чата.');
     expect(await dossier(503)).toContain('голосовых. 60 минут. Кто-то это слушал.');
+    expect(await dossier(503)).toContain('твоё сообщение — пересланное.');
+    expect(await dossier(viewer)).toContain('Ни одной пересылки. Только своё.');
     const villain = await dossier(502);
     expect(villain).toContain('4 эпизода');
     expect(villain).toContain('Если сложить сроки, выходит 8 лет.');
