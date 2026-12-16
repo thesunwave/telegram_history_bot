@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { sendQueuedWrappedAnnouncements } from '../src/features/wrapped/announcements';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleAdminRequest } from '../src/api/admin';
 import { createTelegramSessionCookie } from '../src/api/admin-auth';
@@ -313,6 +315,75 @@ describe('wrapped routes and page', () => {
     return { value, cookie };
   }
 
+  it('only sends a queued group once across concurrent ticks and daily refreshes', async () => {
+    const d1 = fixture();
+    const { value } = await env(d1);
+    value.PUBLIC_URL = 'https://example.test';
+    const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', send);
+    await runWrappedSnapshots(value, NOW);
+    await sendQueuedWrappedAnnouncements(value);
+    expect(send).not.toHaveBeenCalled();
+    d1.sqlite.exec("UPDATE wrapped_snapshots SET announcement_state = 'queued'");
+    await Promise.all([sendQueuedWrappedAnnouncements(value), sendQueuedWrappedAnnouncements(value)]);
+    await runWrappedSnapshots(value, new Date('2026-12-16T12:00:00Z'));
+    await sendQueuedWrappedAnnouncements(value);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(send.mock.calls[0][1].body))).toMatchObject({
+      chat_id: chat, reply_markup: { inline_keyboard: [[{
+        url: 'https://example.test/admin/wrapped?chatId=-2001&year=2026&utm_source=telegram&utm_medium=bot&utm_campaign=wrapped_2026',
+      }]] },
+    });
+    expect(d1.rows('SELECT announcement_state FROM wrapped_snapshots')).toEqual([{ announcement_state: 'sent' }]);
+  });
+
+  it('does not retry a rejected notification or send during a dry run', async () => {
+    const d1 = fixture();
+    const { value } = await env(d1);
+    value.PUBLIC_URL = 'https://example.test';
+    await runWrappedSnapshots(value, NOW);
+    d1.sqlite.exec("UPDATE wrapped_snapshots SET announcement_state = 'queued'");
+    const send = vi.fn(async () => Response.json({ ok: false }, { status: 403 }));
+    vi.stubGlobal('fetch', send);
+    await sendQueuedWrappedAnnouncements({ ...value, DRY_RUN: 'true' });
+    expect(send).not.toHaveBeenCalled();
+    await sendQueuedWrappedAnnouncements(value);
+    await sendQueuedWrappedAnnouncements(value);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(d1.rows('SELECT announcement_state FROM wrapped_snapshots')).toEqual([{ announcement_state: 'failed' }]);
+  });
+
+  it('keeps Telegram attribution through login and deduplicates authorized viewers', async () => {
+    const d1 = fixture();
+    const { value, cookie } = await env(d1);
+    await runWrappedSnapshots(value, NOW);
+    d1.sqlite.exec("UPDATE wrapped_snapshots SET announcement_state = 'sent'");
+    const base = 'https://example.test/admin';
+    const query = '?chatId=' + chat + '&year=2026';
+    const landing = await handleAdminRequest(new Request(base + '/wrapped' + query +
+      '&utm_source=telegram&utm_medium=bot&utm_campaign=wrapped_2026'), value);
+    const login = await handleAdminRequest(new Request(new URL(landing.headers.get('Location')!, base)), value);
+    expect(await login.text()).toContain('/admin/wrapped' + query + '&via=telegram');
+    expect(d1.rows('SELECT telegram_landings, login_landings FROM wrapped_snapshots'))
+      .toEqual([{ telegram_landings: 1, login_landings: 1 }]);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, result: { status: 'member' } })));
+    const recap = await handleAdminRequest(new Request(base + '/api/wrapped' + query, { headers: { Cookie: cookie } }), value);
+    const proof = recap.headers.get('X-Wrapped')!;
+    const record = (event: string, receipt = proof) => handleAdminRequest(new Request(
+      base + '/api/wrapped/event' + query + '&source=telegram&event=' + event, {
+        method: 'POST', headers: { Origin: 'https://example.test', Cookie: cookie, 'X-Wrapped': receipt },
+      }), value);
+    expect((await record('cover', 'invalid')).status).toBe(403);
+    expect((await record('invalid')).status).toBe(400);
+    expect((await record('cover')).status).toBe(204);
+    expect((await record('cover')).status).toBe(204);
+    expect(d1.rows('SELECT source,event,hits,active_author FROM wrapped_engagement'))
+      .toEqual([{ source: 'telegram', event: 'cover', hits: 2, active_author: 1 }]);
+    const report = d1.rows(readFileSync('scripts/wrapped-report.sql', 'utf8'));
+    expect(report).toHaveLength(2);
+    expect(report[0]).toMatchObject({ source: 'all', viewers: 1, authors_viewed: 1, reached_final: 0 });
+  });
+
   it('serves the year to a chat member and refuses outsiders and bad input', async () => {
     const d1 = fixture();
     const { value, cookie } = await env(d1);
@@ -339,6 +410,16 @@ describe('wrapped routes and page', () => {
     const { value, cookie } = await env(d1);
     const out = await handleAdminRequest(new Request('https://example.test/admin/wrapped?chatId=' + chat), value);
     expect(out.status).toBe(302);
+    const target = out.headers.get('Location')!;
+    const year = defaultWrappedYear();
+    expect(target).toBe('/admin?open=wrapped&chatId=' + chat + '&year=' + year);
+    const login = await handleAdminRequest(new Request('https://example.test' + target), value);
+    const path = '/admin/wrapped?chatId=' + chat + '&year=' + year;
+    expect(await login.text()).toContain('window.location.replace("' + path + '")');
+    const signedIn = await handleAdminRequest(new Request('https://example.test' + target, {
+      headers: { Cookie: cookie },
+    }), value);
+    expect(signedIn.headers.get('Location')).toBe(path);
     const page = await handleAdminRequest(
       new Request('https://example.test/admin/wrapped?chatId=' + chat, { headers: { Cookie: cookie } }), value);
     expect(page.status).toBe(200);

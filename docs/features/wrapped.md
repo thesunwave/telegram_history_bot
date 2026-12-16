@@ -47,3 +47,41 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
 `src/features/wrapped/titles.ts` compares the member with the chat and ranks every title
 the member qualifies for; the strongest is the title, the next one the runner-up.
 "Душа компании" is the fallback.
+
+## Announcing a recap
+
+With HTTPS PUBLIC_URL configured, an operator can queue a ready group explicitly in D1.
+Use bound parameters for the reviewed group ID and year.
+
+```sql
+UPDATE wrapped_snapshots SET announcement_state = 'queued'
+WHERE chat_id = ? AND chat_id < 0 AND year = ? AND announcement_state IS NULL;
+```
+
+The five-minute job claims up to five queued groups per run. Telegram gets a Russian message
+and a link to the group stories. After Telegram login, the same chat and year open with the
+usual membership check. Daily refreshes preserve the state. Check for sent or failed after
+delivery. A request with an unknown outcome stays in sending to avoid duplicate posts.
+Deleting a snapshot also removes its delivery state. New snapshots start unqueued.
+
+## Measuring reach
+
+Run `npx wrangler d1 execute DB --remote --config wrangler.production.jsonc --command "$(cat scripts/wrapped-report.sql)"`
+to read the owner report. Telegram links use utm_source=telegram, utm_medium=bot and
+utm_campaign=wrapped_YEAR. The login redirect preserves attribution. Telegram landings are
+tagged HTTP requests, including repeats and potentially previews. Login landings are their
+signed-out subset. Both counters are per group/year and repeated across source rows.
+
+An open means authorized data rendered. Each visible second on a new slide qualifies as a
+view (once per continuous slide display). The all row deduplicates across sources. Author
+reach divides distinct viewers who posted in the snapshot period by active authors in the
+latest snapshot. Silent readers count as viewers too. Membership and activity can change.
+The final slide can be reached without viewing every slide. Complete requires a visible
+second on each available slide within one playback. Automatic advances are excluded from
+manual navigation. A share click records intent only. These client metrics are best effort.
+Telegram group impressions and a true impression-based CTR are unavailable.
+
+D1 holds a keyed pseudonym per chat/year and counters per event and source, without names,
+raw viewer IDs or message content. Stats reset and chat erasure remove these metrics.
+For the per-slide breakdown group wrapped_engagement by chat_id, year, source and event,
+using count(distinct viewer_key) for people and sum(hits) for events.

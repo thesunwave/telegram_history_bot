@@ -110,6 +110,7 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0017_forward_stats.sql',
     '0025_directory_name_sort.sql',
     '0032_wrapped_snapshots.sql',
+    '0033_wrapped_announcement.sql',
   ]) {
     sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
   }

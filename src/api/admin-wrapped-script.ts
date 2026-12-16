@@ -599,6 +599,38 @@ export const WRAPPED_SCRIPT = String.raw`
   }
   var story = { slides: [], index: 0, started: 0, elapsed: 0, paused: false, timer: null };
 
+  var receipt = '', seen = new Set(), viewTimer = null;
+  var source = params.get('utm_source') === 'telegram' && params.get('utm_medium') === 'bot' &&
+    params.get('utm_campaign') === 'wrapped_' + year ? 'telegram' : params.get('via');
+  if (['telegram', 'banner', 'sidebar'].indexOf(source) < 0) source = 'direct';
+
+  function track(event) {
+    if (!receipt || !story.year) return;
+    var query = new URLSearchParams({ chatId: chatId, year: story.year, source: source, event: event });
+    fetch('/admin/api/wrapped/event?' + query, {
+      method: 'POST', headers: { 'X-Wrapped': receipt }, keepalive: true
+    }).catch(function () { /* Analytics must never interrupt playback. */ });
+  }
+
+  function measureView() {
+    clearTimeout(viewTimer);
+    var slide = story.slides[story.index];
+    if (!slide || document.hidden) return;
+    viewTimer = setTimeout(function () {
+      if (document.hidden || slide !== story.slides[story.index]) return;
+      track(slide.id);
+      if (seen.has(slide.id)) return;
+      seen.add(slide.id);
+      if (seen.size === story.slides.length) track('complete');
+    }, 1000);
+  }
+
+  function navigate(delta) {
+    if (story.index + delta < 0 || story.index + delta >= story.slides.length) return;
+    track(delta > 0 ? 'next' : 'back');
+    go(story.index + delta);
+  }
+
   function renderSlide() {
     var slide = story.slides[story.index];
     var bars = story.slides.map(function (_s, i) {
@@ -616,14 +648,15 @@ export const WRAPPED_SCRIPT = String.raw`
     next.disabled = story.index === story.slides.length - 1;
     fitContent();
     if (document.fonts && document.fonts.ready && document.fonts.status === 'loading') document.fonts.ready.then(fitContent);
+    measureView();
     announce(slide);
     animateCounts();
     story.started = performance.now();
     story.elapsed = 0;
     if (slide.final) {
       prepareShare(story.data, story.title);
-      stage.querySelector('[data-action=download]').addEventListener('click', function (e) { e.stopPropagation(); download(story.data, story.title, e.currentTarget); });
-      stage.querySelector('[data-action=again]').addEventListener('click', function (e) { e.stopPropagation(); go(0); });
+      stage.querySelector('[data-action=download]').addEventListener('click', function (e) { e.stopPropagation(); track('share_click'); download(story.data, story.title, e.currentTarget); });
+      stage.querySelector('[data-action=again]').addEventListener('click', function (e) { e.stopPropagation(); track('again'); seen.clear(); go(0); });
     }
   }
   // Screen readers hear one stable line per slide, with final numbers instead of the count-up.
@@ -664,8 +697,11 @@ export const WRAPPED_SCRIPT = String.raw`
   function resume() { if (story.paused) { story.paused = false; story.started = performance.now(); } }
 
   function bindControls() {
-    prev.addEventListener('click', function () { go(story.index - 1); });
-    next.addEventListener('click', function () { go(story.index + 1); });
+    prev.addEventListener('click', function () { navigate(-1); });
+    next.addEventListener('click', function () { navigate(1); });
+    stage.addEventListener('click', function (e) {
+      if (e.target.closest('.close')) track('close');
+    });
     var downAt = 0;
     stage.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button, a')) return;
@@ -677,17 +713,17 @@ export const WRAPPED_SCRIPT = String.raw`
       resume();
       if (held) return;
       var rect = stage.getBoundingClientRect();
-      go(story.index + (e.clientX - rect.left < rect.width * 0.3 ? -1 : 1));
+      navigate(e.clientX - rect.left < rect.width * 0.3 ? -1 : 1);
     });
     stage.addEventListener('pointercancel', resume);
     document.addEventListener('keydown', function (e) {
       // Space and Enter on a focused button or link activate it, not the story.
       if ((e.key === ' ' || e.key === 'Enter') && e.target && e.target.closest && e.target.closest('button, a')) return;
-      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(story.index + 1); }
-      if (e.key === 'ArrowLeft') go(story.index - 1);
-      if (e.key === 'Escape') location.href = '/admin';
+      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); navigate(1); }
+      if (e.key === 'ArrowLeft') navigate(-1);
+      if (e.key === 'Escape') { track('close'); location.href = '/admin'; }
     });
-    document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); else resume(); });
+    document.addEventListener('visibilitychange', function () { measureView(); if (document.hidden) pause(); else resume(); });
   }
 
   function message(title, text, retry) {
@@ -707,6 +743,7 @@ export const WRAPPED_SCRIPT = String.raw`
         if (r.status === 404) return null;
         if (r.status === 401) { location.href = '/admin'; return null; }
         if (!r.ok) throw new Error(String(r.status));
+        receipt = r.headers.get('X-Wrapped') || '';
         return r.json();
       }),
       fetch('/admin/api/chats', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
@@ -721,6 +758,7 @@ export const WRAPPED_SCRIPT = String.raw`
       if (!data.totals.messages) { message(T.emptyTitle, T.emptyText, false); return; }
       story.slides = slidesFor(data, story.title);
       go(0);
+      track('open');
     }).catch(function () { message(T.errorTitle, T.errorText, true); });
   }
 

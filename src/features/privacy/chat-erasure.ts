@@ -49,6 +49,7 @@ export const CHAT_SCOPED_TABLES = [
   'conversation_groups',
   'conversation_members',
   'conversation_messages',
+  'wrapped_engagement',
   'wrapped_snapshots',
   'wrapped_member_snapshots',
 ] as const;

@@ -6,6 +6,7 @@ interface AdminHtmlOptions {
   canAccessSetup?: boolean;
   canAccessInstallations?: boolean;
   /** Year shown by the Wrapped entry; the banner only appears in December and January. */
+  wrappedTarget?: { chatId: number; year: number; telegram: boolean };
   wrapped?: { year: number; season: boolean };
   principal: {
     type: string;
@@ -1694,7 +1695,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
               if (!response.ok) throw new Error('Telegram login rejected');
               const payload = await response.json();
               if (!payload.ok || payload.redirectTo !== '/admin') throw new Error('Unexpected login response');
-              window.location.assign('/admin');
+              window.location.${options.wrappedTarget ? 'replace' : 'assign'}(${JSON.stringify(options.wrappedTarget
+                ? `/admin/wrapped?chatId=${options.wrappedTarget.chatId}&year=${options.wrappedTarget.year}` + (options.wrappedTarget.telegram ? '&via=telegram' : '')
+                : '/admin')});
             } catch (_error) {
               hint.textContent = ${js('Не удалось подтвердить вход. Попробуйте ещё раз.')};
               try { await refreshChallenge(); }
@@ -3703,10 +3706,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const chat = (state.chats || []).find(item => String(item.chatId) === String(chatId));
       const href = '/admin/wrapped?chatId=' + encodeURIComponent(chatId);
       const link = document.getElementById('wrappedLink');
-      link.href = href;
+      link.href = href + '&via=sidebar';
       link.classList.toggle('hidden', !isGroup);
       const banner = document.getElementById('wrappedBanner');
-      banner.href = href;
+      banner.href = href + '&via=banner';
       banner.classList.toggle('hidden', !isGroup || !WRAPPED_SEASON);
       document.getElementById('wrappedBannerTitle').textContent =
         'Wrapped ${wrappedYear}' + (chat?.title ? ' · ' + chat.title : '');

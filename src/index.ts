@@ -1,3 +1,4 @@
+import { sendQueuedWrappedAnnouncements } from './features/wrapped/announcements';
 import { runWrappedSnapshots } from './features/wrapped/snapshots';
 import { Env } from "./core/env";
 import { dailySummary } from "./features/stats/stats";
@@ -891,6 +892,11 @@ export default {
         await runWrappedSnapshots(env, new Date(event.scheduledTime));
       } catch {
         Logger.warn('Wrapped snapshots unavailable', { op: 'wrapped' });
+      }
+      try {
+        await sendQueuedWrappedAnnouncements(env);
+      } catch {
+        Logger.warn('Wrapped announcement unavailable', { op: 'wrapped_announcement' });
       }
       if (env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' && String(env.ENABLE_ACTIVITY_TRACKING) !== 'false') {
         await runAchievementJobs(env, new Date(event.scheduledTime));
