@@ -112,7 +112,7 @@ export const WRAPPED_SCRIPT = String.raw`
     dossierHead: 'ЛИЧНОЕ ДЕЛО · СОВЕРШЕННО СЕКРЕТНО', dossier: 'Твоё<br>досье',
     // Dossier cards are small: the label names the unit, the line under the number stays short.
     dSwear: 'Матерных слов', dSwearText: function (c, r) { return c ? r + '-е место в чате' : 'Святой'; },
-    dCrime: 'Статей УК',
+    dCrime: 'Эпизодов по УК',
     dCrimeText: function (c, y, life) {
       if (!c) return 'Чист. Пока что';
       if (life) return 'Итого: ' + (life > 1 ? life + ' ' + plural(life, ['пожизненное', 'пожизненных', 'пожизненных']) : 'пожизненное');
@@ -219,7 +219,7 @@ export const WRAPPED_SCRIPT = String.raw`
     loudLabel: 'Your loudest day', loud: function (c) { return '<b>' + c + '</b> in one day. Something really got to you.'; },
     dossierHead: 'PERSONAL FILE · TOP SECRET', dossier: 'Your<br>file',
     dSwear: 'Swear words', dSwearText: function (c, r) { return c ? '#' + r + ' in the chat' : 'A saint'; },
-    dCrime: 'Crimes',
+    dCrime: 'Offences',
     dCrimeText: function (c, y, life) {
       if (!c) return 'Clean. For now';
       if (life) return 'Total: ' + (life > 1 ? life + ' life sentences' : 'a life sentence');
@@ -438,7 +438,7 @@ export const WRAPPED_SCRIPT = String.raw`
 
       var cells = [];
       if (me.profanity) cells.push(card(lab(T.dSwear) + big(n(me.profanity.count), 30) + p(esc(T.dSwearText(me.profanity.count, me.profanity.rank)), 14), '#E4DFD1'));
-      // The label says these are articles found; the summed sentence goes underneath.
+      // Episodes, not distinct articles: one article found twice counts twice.
       if (me.criminal) cells.push(card(lab(T.dCrime) + big(n(me.criminal.count), 30) +
         p(esc(T.dCrimeText(me.criminal.count, me.criminal.years ? nf(me.criminal.years, T.years) : '', me.criminal.life)), 14), '#E4DFD1'));
       // Snapshots built before voiceCount existed only know the minutes.

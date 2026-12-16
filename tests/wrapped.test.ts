@@ -501,18 +501,29 @@ describe('wrapped routes and page', () => {
     const modules = { profanity: true, criminal: true };
     const dossier = async (user: number) => (await playWrapped('ru', await readWrapped(d1.db, chat, 2026, user, modules)))
       .find(html => html.includes('досье')) ?? '';
-    expect(await dossier(viewer)).toContain('Бережёшь уши чата');
-    expect(await dossier(viewer)).toContain('Только своё');
+    // The number under a card's label, as rendered.
+    const value = (html: string, label: string) =>
+      html.match(new RegExp('<div class="lab">' + label + '</div><div class="big"[^>]*>([^<]+)<'))?.[1];
+    const mine = await dossier(viewer);
+    expect(value(mine, 'Голосовых')).toBe('0');
+    expect(mine).toContain('Бережёшь уши чата');
+    expect(value(mine, 'Пересылок')).toBe('0');
+    expect(mine).toContain('Только своё');
     const voiced = await dossier(503);
-    expect(voiced).toContain('Голосовых');
+    expect(value(voiced, 'Голосовых')).toBe('30');
     expect(voiced).toContain('60 минут');
+    expect(value(voiced, 'Пересылок')).toBe('1');
     expect(voiced).toMatch(/Каждое \d+-е сообщение/);
     const villain = await dossier(502);
-    expect(villain).toContain('Статей УК');
+    expect(value(villain, 'Эпизодов по УК')).toBe('4');
     expect(villain).toContain('Итого: 8 лет');
+    expect(value(villain, 'Матерных слов')).toBe('190');
     expect(villain).toContain('1-е место в чате');
+    expect(value(villain, 'Кружочков')).toBe('0');
     expect(villain).toContain('Лицо под защитой');
-    expect(await dossier(504)).toContain('Лицо примелькалось');
+    const circles = await dossier(504);
+    expect(value(circles, 'Кружочков')).toBe('9');
+    expect(circles).toContain('Лицо примелькалось');
   });
 
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
