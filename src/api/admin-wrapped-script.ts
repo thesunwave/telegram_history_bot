@@ -561,7 +561,9 @@ export const WRAPPED_SCRIPT = String.raw`
     stage.style.color = slide.fg;
     stage.innerHTML = '<div class="bars" style="--track:' + slide.fg + '">' + bars + '</div>' +
       '<div class="head"><span>' + esc(story.title) + ' · Wrapped ' + story.year + '</span>' +
-      '<a class="close" href="/admin" aria-label="' + esc(T.close) + '" style="color:' + slide.fg + '">✕</a></div>' +
+      '<a class="close" href="/admin" aria-label="' + esc(T.close) + '" style="color:' + slide.fg + '">' +
+      '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25" stroke-linecap="round">' +
+      '<path d="M5 5L19 19M19 5L5 19"/></svg></a></div>' +
       '<div class="body enter">' + slide.html + '</div>';
     announce(slide);
     animateCounts();

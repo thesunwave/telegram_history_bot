@@ -37,7 +37,9 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .seg i { position: absolute; inset: 0 auto 0 0; display: block; }
     .head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; opacity: .85; }
     .head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .close { font-size: 18px; text-decoration: none; padding: 6px 2px 6px 14px; }
+    .close { display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin: -4px -10px -4px 0;
+      border-radius: 50%; -webkit-tap-highlight-color: transparent; transition: opacity .12s ease; }
+    .close:active { opacity: .65; }
     .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 18px; }
     .enter > * { animation: rise .55s cubic-bezier(.2, .8, .2, 1) both; }
     .enter > *:nth-child(2) { animation-delay: .08s; } .enter > *:nth-child(3) { animation-delay: .16s; }
