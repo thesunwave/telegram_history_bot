@@ -456,7 +456,10 @@ describe('wrapped routes and page', () => {
     // Divider slides and a scope pill keep group numbers apart from the viewer's own.
     expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
     expect(WRAPPED_SCRIPT).toContain("id: 'part-me'");
-    expect(WRAPPED_SCRIPT).toContain('scope-');
+    expect(WRAPPED_SCRIPT).toContain("scopeChat: 'Весь чат', scopeMe: 'Только ты'");
+    expect(WRAPPED_SCRIPT).toContain("scopeChat: 'Whole chat', scopeMe: 'Just you'");
+    expect(WRAPPED_SCRIPT).toContain("var personal = { 'part-me': 1, you: 1, rhythm: 1, dossier: 1, title: 1 };");
+    expect(WRAPPED_SCRIPT).toContain("slide.scope = personal[slide.id] ? 'me' : 'chat'");
     expect(WRAPPED_SCRIPT).not.toContain('`');
     expect(WRAPPED_SCRIPT).not.toContain('</script');
     expect(() => new Function(WRAPPED_SCRIPT)).not.toThrow();

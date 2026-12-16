@@ -51,7 +51,7 @@ export const WRAPPED_SCRIPT = String.raw`
     months: ['Я', 'Ф', 'М', 'А', 'М', 'И', 'И', 'А', 'С', 'О', 'Н', 'Д'],
     monthNames: ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'],
     tap: 'Нажми, чтобы начать',
-    coverText: 'Мы посчитали всё, что вы тут понаписали за год. Читать будет неловко.',
+    coverText: 'Мы посчитали всё, что чат понаписал за год. А потом отдельно тебя. Читать будет неловко.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Ещё собираем', notReadyText: 'Wrapped для этого чата пока не готов. Мы собираем его раз в день, и только для чатов, где за год набралось достаточно сообщений.',
     youWrote: 'Весь чат за год написал', andWords: function (w) { return 'сообщений. И ' + w + '.'; },
@@ -155,7 +155,7 @@ export const WRAPPED_SCRIPT = String.raw`
     months: ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'],
     monthNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
     tap: 'Tap to start',
-    coverText: 'We counted everything you wrote here this year. This will be awkward.',
+    coverText: 'We counted everything this chat wrote this year, and then you on your own. This will be awkward.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Still cooking', notReadyText: 'Wrapped for this chat is not ready yet. We build it once a day, and only for chats with enough messages this year.',
     youWrote: 'Together, the chat wrote', andWords: function (w) { return 'messages. And ' + w + '.'; },
@@ -507,6 +507,10 @@ export const WRAPPED_SCRIPT = String.raw`
     ctx.font = '900 132px ' + D;
     heading.forEach(function (line, i) { ctx.fillText(line, 84, 360 + i * 140); });
     var cells = summaryCells(data);
+    if (data.me) {
+      ctx.fillStyle = 'rgba(244,241,255,.75)'; ctx.font = '800 30px ' + B;
+      ctx.fillText(String(T.summaryChat).toUpperCase(), 90, 735);
+    }
     var gx = 90, gy = 760, cw = (W - 180 - 30) / 2, ch = 230;
     cells.forEach(function (c, i) {
       var x = gx + (i % 2) * (cw + 30), y = gy + Math.floor(i / 2) * (ch + 30);
