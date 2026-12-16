@@ -548,6 +548,29 @@ export const WRAPPED_SCRIPT = String.raw`
   var prev = document.getElementById('prev');
   var next = document.getElementById('next');
 
+  // Measure unbroken words with the loaded font. Character counts miss wide digits and Cyrillic.
+  function fitHeadings(body) {
+    var headings = body.querySelectorAll('div.big, .scell .big');
+    body.classList.add('measuring');
+    headings.forEach(function (el) {
+      if (el.dataset.size === undefined) el.dataset.size = el.style.fontSize;
+      el.style.fontSize = el.dataset.size;
+      var counter = el.querySelector('[data-count]');
+      var current = counter && counter.textContent;
+      if (counter) counter.textContent = n(Number(counter.dataset.count)).replace(/[0-9]/g, '8');
+      var style = getComputedStyle(el);
+      var padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      var width = el.clientWidth - padding;
+      var needed = el.scrollWidth - padding;
+      if (width > 0 && needed > width) {
+        var size = Math.floor(parseFloat(style.fontSize) * (width - 2) / needed);
+        el.style.fontSize = Math.max(14, size) + 'px';
+      }
+      if (counter) counter.textContent = current;
+    });
+    body.classList.remove('measuring');
+  }
+
   function fitContent() {
     var body = stage.querySelector('.body');
     if (!body) return;
@@ -556,6 +579,7 @@ export const WRAPPED_SCRIPT = String.raw`
     function overflow() { return last.offsetTop + last.offsetHeight > body.clientHeight + 1; }
     body.style.zoom = '';
     body.classList.remove('compact');
+    fitHeadings(body);
     if (!overflow()) return;
     body.classList.add('compact');
     for (var percent = 95; percent >= 50 && overflow(); percent -= 5) {
@@ -589,6 +613,7 @@ export const WRAPPED_SCRIPT = String.raw`
     prev.disabled = story.index === 0;
     next.disabled = story.index === story.slides.length - 1;
     fitContent();
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fitContent);
     announce(slide);
     animateCounts();
     story.started = performance.now();
