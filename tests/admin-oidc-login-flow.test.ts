@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import { renderAdminHtml } from '../src/api/admin-html';
 
-function loginHarness(options: { clientId?: number | null; sdkAvailable?: boolean; authAccepted?: boolean } = {}) {
-  const html = renderAdminHtml({ botUsername: 'stats_bot', principal: null });
+function loginHarness(options: { wrapped?: boolean; clientId?: number | null; sdkAvailable?: boolean; authAccepted?: boolean } = {}) {
+  const html = renderAdminHtml({ botUsername: 'stats_bot', principal: null,
+    wrappedTarget: options.wrapped ? { chatId: -2001, year: 2026, source: 'telegram' } : undefined });
   const match = html.match(/    async function showLogin\(\) \{[\s\S]*?\n    \}\n\n    function showDashboardShell/);
   if (!match) throw new Error('Unable to find login handler');
   const functionSource = match[0].replace(/\n\n    function showDashboardShell$/, '');
@@ -20,7 +21,7 @@ function loginHarness(options: { clientId?: number | null; sdkAvailable?: boolea
   let sdk: any;
   let authCallback: (result: any) => Promise<void>;
   const auth = vi.fn((_options, cb: typeof authCallback) => { authCallback = cb; });
-  const location = { assign: vi.fn() };
+  const location = { assign: vi.fn(), replace: vi.fn() };
   const fetchMock = vi.fn(async (path: string, request?: RequestInit) => {
     if (path === '/auth/telegram/config') {
       return Response.json({ clientId: options.clientId === undefined ? 7807841637 : options.clientId,
@@ -50,6 +51,14 @@ function loginHarness(options: { clientId?: number | null; sdkAvailable?: boolea
 }
 
 describe('Telegram login browser flow', () => {
+  it('returns to the tagged group recap after login', async () => {
+    const h = loginHarness({ wrapped: true });
+    await h.showLogin();
+    h.elements.get('telegramLoginButton').handlers.get('click')();
+    await h.callback({ id_token: 'signed-oidc-jwt' });
+    expect(h.location.replace).toHaveBeenCalledWith('/admin/wrapped?chatId=-2001&year=2026&via=telegram');
+  });
+
   it('uses the new SDK and completes OIDC login from button click to session', async () => {
     const h = loginHarness();
     await h.showLogin();

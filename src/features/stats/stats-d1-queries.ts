@@ -206,6 +206,7 @@ export async function deleteChatStats(env: Env, chatId: number, scope: StatsRese
   const db = requireDb(env);
   // Any reset makes a built year in review stale; the job rebuilds it from what is left.
   const statements: string[] = [
+    'DELETE FROM wrapped_engagement WHERE chat_id = ?',
     'DELETE FROM wrapped_snapshots WHERE chat_id = ?',
     'DELETE FROM wrapped_member_snapshots WHERE chat_id = ?',
   ];
