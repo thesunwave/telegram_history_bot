@@ -528,6 +528,8 @@ describe('wrapped routes and page', () => {
 
   it('never shows zero minutes to a member who sent short voice messages', async () => {
     const d1 = fixture();
+    d1.sqlite.prepare(`UPDATE stats_daily_user SET voice_count = 1, voice_duration_seconds = 45
+      WHERE chat_id = ? AND user_id = ? AND day = ?`).run(chat, viewer, day(3));
     await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
     const data = await readWrapped(d1.db, chat, 2026, 503, { profanity: true, criminal: true });
     const voiceCard = async (lang: string, voiceMinutes: number, voiceCount?: number) => {
@@ -542,6 +544,10 @@ describe('wrapped routes and page', () => {
     // Snapshots built before voiceCount only know the minutes.
     expect(await voiceCard('ru', 5)).toEqual(['5 минут', 'Кто-то это слушал.']);
     expect(await voiceCard('ru', 0)).toEqual(['0 минут', 'Ни одного. Бережём уши.']);
+
+    // 45 seconds must not round up to «1 минута» in the snapshot.
+    const mine = await readWrapped(d1.db, chat, 2026, viewer, { profanity: true, criminal: true });
+    expect(mine!.me).toMatchObject({ voiceMinutes: 0, voiceCount: 1 });
   });
 
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {

@@ -736,7 +736,7 @@ function buildMe(
       article: favoriteArticle?.article ?? null,
       title: favoriteArticle?.title ?? null,
     },
-    voiceMinutes: Math.round(num(mine.voice_seconds) / 60),
+    voiceMinutes: Math.floor(num(mine.voice_seconds) / 60), // whole minutes, so under 60 s reads «меньше минуты»
     voiceCount: num(mine.voice_count),
     circles: num(mine.circles),
     forwards,
