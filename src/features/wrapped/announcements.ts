@@ -32,6 +32,7 @@ export async function sendQueuedWrappedAnnouncements(env: Env): Promise<void> {
         reply_markup: { inline_keyboard: [[{ text: `Открыть итоги ${year}`, url: url.href }]] },
       }),
     });
+    if (response.status >= 500) continue;
     const result = await response.json<{ ok: boolean }>();
     await env.DB.prepare(
       `UPDATE wrapped_snapshots SET announcement_state = ?

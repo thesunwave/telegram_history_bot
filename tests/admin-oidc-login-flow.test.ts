@@ -4,7 +4,7 @@ import { renderAdminHtml } from '../src/api/admin-html';
 
 function loginHarness(options: { wrapped?: boolean; clientId?: number | null; sdkAvailable?: boolean; authAccepted?: boolean } = {}) {
   const html = renderAdminHtml({ botUsername: 'stats_bot', principal: null,
-    wrappedTarget: options.wrapped ? { chatId: -2001, year: 2026, telegram: true } : undefined });
+    wrappedTarget: options.wrapped ? { chatId: -2001, year: 2026, source: 'telegram' } : undefined });
   const match = html.match(/    async function showLogin\(\) \{[\s\S]*?\n    \}\n\n    function showDashboardShell/);
   if (!match) throw new Error('Unable to find login handler');
   const functionSource = match[0].replace(/\n\n    function showDashboardShell$/, '');

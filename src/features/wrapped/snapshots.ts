@@ -200,18 +200,18 @@ export function applyWrappedModules(data: WrappedData, me: WrappedMe | null, mod
 /** The stored year for one viewer, or null when the group has no snapshot. */
 export async function readWrapped(
   db: D1Database, chatId: number, year: number, viewerId: number, modules: WrappedModules,
-): Promise<WrappedData | null> {
+): Promise<(WrappedData & { buildId: string }) | null> {
   const [group, member] = await db.batch([
-    db.prepare('SELECT data_json FROM wrapped_snapshots WHERE chat_id = ? AND year = ?').bind(chatId, year),
+    db.prepare('SELECT data_json, build_id FROM wrapped_snapshots WHERE chat_id = ? AND year = ?').bind(chatId, year),
     db.prepare('SELECT data_json FROM wrapped_member_snapshots WHERE chat_id = ? AND year = ? AND user_id = ?')
       .bind(chatId, year, viewerId),
   ]);
-  const groupRow = group.results?.[0] as { data_json?: string } | undefined;
+  const groupRow = group.results?.[0] as { data_json?: string; build_id: string } | undefined;
   if (!groupRow?.data_json) return null;
   const memberRow = member.results?.[0] as { data_json?: string } | undefined;
   const data = JSON.parse(groupRow.data_json) as WrappedData;
   const me = memberRow?.data_json ? JSON.parse(memberRow.data_json) as WrappedMe : null;
-  return applyWrappedModules(data, me, modules);
+  return { ...applyWrappedModules(data, me, modules), buildId: groupRow.build_id };
 }
 
 export { defaultWrappedYear };

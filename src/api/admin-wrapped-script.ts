@@ -739,7 +739,7 @@ export const WRAPPED_SCRIPT = String.raw`
     message(T.loading, '', false);
     var query = 'chatId=' + encodeURIComponent(chatId) + (year ? '&year=' + encodeURIComponent(year) : '');
     Promise.all([
-      fetch('/admin/api/wrapped?' + query, { credentials: 'same-origin' }).then(function (r) {
+      fetch('/admin/api/wrapped?' + query + '&via=' + source, { credentials: 'same-origin' }).then(function (r) {
         if (r.status === 404) return null;
         if (r.status === 401) { location.href = '/admin'; return null; }
         if (!r.ok) throw new Error(String(r.status));

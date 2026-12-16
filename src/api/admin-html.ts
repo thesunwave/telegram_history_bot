@@ -6,7 +6,7 @@ interface AdminHtmlOptions {
   canAccessSetup?: boolean;
   canAccessInstallations?: boolean;
   /** Year shown by the Wrapped entry; the banner only appears in December and January. */
-  wrappedTarget?: { chatId: number; year: number; telegram: boolean };
+  wrappedTarget?: { chatId: number; year: number; source: string };
   wrapped?: { year: number; season: boolean };
   principal: {
     type: string;
@@ -1696,7 +1696,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
               const payload = await response.json();
               if (!payload.ok || payload.redirectTo !== '/admin') throw new Error('Unexpected login response');
               window.location.${options.wrappedTarget ? 'replace' : 'assign'}(${JSON.stringify(options.wrappedTarget
-                ? `/admin/wrapped?chatId=${options.wrappedTarget.chatId}&year=${options.wrappedTarget.year}` + (options.wrappedTarget.telegram ? '&via=telegram' : '')
+                ? `/admin/wrapped?chatId=${options.wrappedTarget.chatId}&year=${options.wrappedTarget.year}` + (options.wrappedTarget.source === 'direct' ? '' : '&via=' + options.wrappedTarget.source)
                 : '/admin')});
             } catch (_error) {
               hint.textContent = ${js('Не удалось подтвердить вход. Попробуйте ещё раз.')};

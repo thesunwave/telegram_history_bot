@@ -367,13 +367,14 @@ describe('wrapped routes and page', () => {
     expect(d1.rows('SELECT telegram_landings, login_landings FROM wrapped_snapshots'))
       .toEqual([{ telegram_landings: 1, login_landings: 1 }]);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, result: { status: 'member' } })));
-    const recap = await handleAdminRequest(new Request(base + '/api/wrapped' + query, { headers: { Cookie: cookie } }), value);
+    const recap = await handleAdminRequest(new Request(base + '/api/wrapped' + query + '&via=telegram', { headers: { Cookie: cookie } }), value);
     const proof = recap.headers.get('X-Wrapped')!;
-    const record = (event: string, receipt = proof) => handleAdminRequest(new Request(
-      base + '/api/wrapped/event' + query + '&source=telegram&event=' + event, {
+    const record = (event: string, receipt = proof, source = 'telegram') => handleAdminRequest(new Request(
+      base + '/api/wrapped/event' + query + '&source=' + source + '&event=' + event, {
         method: 'POST', headers: { Origin: 'https://example.test', Cookie: cookie, 'X-Wrapped': receipt },
       }), value);
     expect((await record('cover', 'invalid')).status).toBe(403);
+    expect((await record('cover', proof, 'banner')).status).toBe(403);
     expect((await record('invalid')).status).toBe(400);
     expect((await record('cover')).status).toBe(204);
     expect((await record('cover')).status).toBe(204);
@@ -382,6 +383,11 @@ describe('wrapped routes and page', () => {
     const report = d1.rows(readFileSync('scripts/wrapped-report.sql', 'utf8'));
     expect(report).toHaveLength(2);
     expect(report[0]).toMatchObject({ source: 'all', viewers: 1, authors_viewed: 1, reached_final: 0 });
+    d1.sqlite.exec("DELETE FROM wrapped_engagement; UPDATE wrapped_snapshots SET build_id = 'new'");
+    await record('cover');
+    expect(d1.rows('SELECT * FROM wrapped_engagement')).toEqual([]);
+    const banner = await handleAdminRequest(new Request(base + '/wrapped' + query + '&via=banner'), value);
+    expect(banner.headers.get('Location')).toContain('&via=banner');
   });
 
   it('serves the year to a chat member and refuses outsiders and bad input', async () => {

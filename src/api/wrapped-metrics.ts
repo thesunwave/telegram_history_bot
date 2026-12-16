@@ -9,6 +9,11 @@ const events = new Set([
 ]);
 const sources = new Set(['telegram', 'sidebar', 'banner', 'direct']);
 
+export function wrappedSource(url: URL): string {
+  const source = url.searchParams.get('via') || '';
+  return sources.has(source) ? source : 'direct';
+}
+
 /** Count tagged requests before login separately from authenticated viewers. */
 export async function countWrappedLanding(env: Env, chat: number, year: number, login: boolean) {
   try {
@@ -34,9 +39,11 @@ export async function recordWrappedEvent(
   }
   const viewer = await wrappedSignature(env, chat, year, user);
   const receipt = req.headers.get('X-Wrapped') || '';
-  const expiry = Number(receipt.split('.')[0]);
+  const [expires, build] = receipt.split('.');
+  const expiry = Number(expires);
+  const scope = [expiry, source, build].join('.');
   if (!viewer || !Number.isSafeInteger(expiry) || expiry < Date.now() ||
-      receipt !== expiry + '.' + await wrappedSignature(env, chat, year, user, expiry)) {
+      receipt !== expiry + '.' + build + '.' + await wrappedSignature(env, chat, year, user, scope)) {
     return new Response(null, { status: 403 });
   }
   await env.DB.prepare(
@@ -44,9 +51,9 @@ export async function recordWrappedEvent(
      SELECT chat_id, year, ?, ?, ?, EXISTS (
        SELECT 1 FROM stats_daily_user u WHERE u.chat_id = w.chat_id AND u.user_id = ?
        AND u.day BETWEEN ? AND w.built_through AND u.message_count > 0
-     ) FROM wrapped_snapshots w WHERE chat_id = ? AND year = ?
+     ) FROM wrapped_snapshots w WHERE chat_id = ? AND year = ? AND build_id = ?
      ON CONFLICT(chat_id, year, viewer_key, source, event) DO UPDATE SET
        hits = hits + 1, active_author = excluded.active_author`,
-  ).bind(viewer, source, event, user, year + '-01-01', chat, year).run();
+  ).bind(viewer, source, event, user, year + '-01-01', chat, year, build).run();
   return new Response(null, { status: 204 });
 }

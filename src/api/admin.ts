@@ -1,4 +1,4 @@
-import { countWrappedLanding, recordWrappedEvent } from './wrapped-metrics';
+import { countWrappedLanding, recordWrappedEvent, wrappedSource } from './wrapped-metrics';
 import type { Env } from '../core/env';
 import { Logger } from '../core/logger';
 import { NotificationService } from '../core/services/notification-service';
@@ -320,10 +320,10 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
     const chatId = parseChatId(url);
     const year = parseWrappedYear(url.searchParams.get('year'));
     const wrappedTarget = url.searchParams.get('open') === 'wrapped' && chatId && chatId < 0 && year
-      ? { chatId, year, telegram: url.searchParams.get('via') === 'telegram' } : undefined;
+      ? { chatId, year, source: wrappedSource(url) } : undefined;
     if (wrappedTarget && principal?.telegramId) {
       return new Response(null, { status: 302, headers: {
-        Location: `/admin/wrapped?chatId=${chatId}&year=${year}` + (wrappedTarget.telegram ? '&via=telegram' : ''), 'Cache-Control': 'no-store',
+        Location: `/admin/wrapped?chatId=${chatId}&year=${year}` + (wrappedTarget.source === 'direct' ? '' : '&via=' + wrappedTarget.source), 'Cache-Control': 'no-store',
       } });
     }
     let canAccessSetup = false;
@@ -403,8 +403,9 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       await countWrappedLanding(env, chatId, year, !principal?.telegramId);
     }
     if (!principal?.telegramId) {
+      const source = tagged ? 'telegram' : wrappedSource(url);
       const location = chatId && chatId < 0 && year
-        ? `/admin?open=wrapped&chatId=${chatId}&year=${year}` + (tagged ? '&via=telegram' : '') : '/admin';
+        ? `/admin?open=wrapped&chatId=${chatId}&year=${year}` + (source === 'direct' ? '' : '&via=' + source) : '/admin';
       return new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store' } });
     }
     return new Response(renderWrappedHtml(resolveAdminLanguage(req)), {
@@ -525,9 +526,10 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       });
       if (!data) return jsonError('wrapped is not ready for this chat', 404);
       const expiry = Date.now() + 30 * 60_000;
-      const signature = await wrappedSignature(env, chatId, year, principal.telegramId!, expiry);
+      const scope = [expiry, wrappedSource(url), data.buildId].join('.');
+      const signature = await wrappedSignature(env, chatId, year, principal.telegramId!, scope);
       return Response.json(data, { headers: {
-        'Cache-Control': 'private, no-store', Vary: 'Cookie', 'X-Wrapped': expiry + '.' + signature,
+        'Cache-Control': 'private, no-store', Vary: 'Cookie', 'X-Wrapped': expiry + '.' + data.buildId + '.' + signature,
       } });
     } catch (error) {
       Logger.error('Wrapped query failed', { errorName: error instanceof Error ? error.name : 'UnknownError' });

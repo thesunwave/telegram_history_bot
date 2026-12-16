@@ -161,8 +161,8 @@ async function signSessionPayload(env: Env, encodedPayload: string): Promise<str
 }
 
 /** Domain-separated viewer pseudonym or short-lived proof of authorized recap access. */
-export function wrappedSignature(env: Env, chat: number, year: number, user: number, expiry?: number) {
-  return signSessionPayload(env, ['wrapped', chat, year, user, expiry ?? 'viewer'].join(':'));
+export function wrappedSignature(env: Env, chat: number, year: number, user: number, scope = 'viewer') {
+  return signSessionPayload(env, ['wrapped', chat, year, user, scope].join(':'));
 }
 
 export async function createTelegramSessionCookie(env: Env, user: TelegramLoginPayload): Promise<string> {
