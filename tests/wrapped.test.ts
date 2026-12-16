@@ -505,25 +505,24 @@ describe('wrapped routes and page', () => {
     const value = (html: string, label: string) =>
       html.match(new RegExp('<div class="lab">' + label + '</div><div class="big"[^>]*>([^<]+)<'))?.[1];
     const mine = await dossier(viewer);
-    expect(value(mine, 'Голосовых')).toBe('0');
-    expect(mine).toContain('Бережёшь уши чата');
-    expect(value(mine, 'Пересылок')).toBe('0');
-    expect(mine).toContain('Только своё');
+    expect(value(mine, 'Голосовые')).toBe('0 минут');
+    expect(mine).toContain('Ни одного. Бережём уши.');
+    expect(value(mine, 'Репосты')).toBe('0');
+    expect(mine).toContain('Только своё. Уважаем.');
     const voiced = await dossier(503);
-    expect(value(voiced, 'Голосовых')).toBe('30');
-    expect(voiced).toContain('60 минут');
-    expect(value(voiced, 'Пересылок')).toBe('1');
-    expect(voiced).toMatch(/Каждое \d+-е сообщение/);
+    expect(value(voiced, 'Голосовые')).toBe('60 минут');
+    expect(voiced).toContain('Кто-то это слушал.');
+    expect(value(voiced, 'Репосты')).toBe('1');
+    expect(voiced).toMatch(/Каждое \d+-е сообщение — чужое\./);
     const villain = await dossier(502);
-    expect(value(villain, 'Эпизодов по УК')).toBe('4');
-    expect(villain).toContain('Итого: 8 лет');
-    expect(value(villain, 'Матерных слов')).toBe('190');
-    expect(villain).toContain('1-е место в чате');
-    expect(value(villain, 'Кружочков')).toBe('0');
-    expect(villain).toContain('Лицо под защитой');
+    expect(value(villain, 'УК РФ, эпизоды')).toBe('4');
+    expect(villain).toContain('8 лет. Адвоката уже вызвали.');
+    expect(value(villain, 'Мат')).toBe('190');
+    expect(villain).toContain('1-е место в чате.');
+    expect(value(villain, 'Кружочки')).toBe('0');
     const circles = await dossier(504);
-    expect(value(circles, 'Кружочков')).toBe('9');
-    expect(circles).toContain('Лицо примелькалось');
+    expect(value(circles, 'Кружочки')).toBe('9');
+    expect(circles).toContain('Лицо примелькалось.');
   });
 
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
