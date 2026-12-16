@@ -84,7 +84,7 @@ export const WRAPPED_SCRIPT = String.raw`
     protocol: function (title, y) { return 'ПРОТОКОЛ № ' + y + ' · ' + title.toUpperCase(); },
     villainLabel: 'Особо опасный года',
     villain: function (c, y, life) {
-      return '<b>' + c + '</b>' + (life ? ', <b>пожизненное</b>' : (y ? ', в сумме <b>' + y + '</b>' : '')) + '. Следователь уже здоровается по имени.';
+      return '<b>' + c + '</b>' + (life ? ', <b>' + (life > 1 ? life + ' ' + plural(life, ['пожизненное', 'пожизненных', 'пожизненных']) : 'пожизненное') + '</b>' : (y ? ', в сумме <b>' + y + '</b>' : '')) + '. Следователь уже здоровается по имени.';
     },
     guilty: 'ВИНОВЕН', articleLabel: 'Статья года',
     article: function (a, t, c) { return '<b>Ст. ' + a + ' УК РФ' + (t ? ', «' + t + '»' : '') + '.</b> ' + c + ' на весь чат.'; },
@@ -110,10 +110,16 @@ export const WRAPPED_SCRIPT = String.raw`
     inChat: 'В чате', ofDays: function (t) { return 'из ' + t; }, streakLabel: 'Серия', streakText: 'подряд без пропусков',
     loudLabel: 'Твой самый громкий день', loud: function (c) { return '<b>' + c + '</b> за сутки. Что-то тебя тогда сильно задело.'; },
     dossierHead: 'ЛИЧНОЕ ДЕЛО · СОВЕРШЕННО СЕКРЕТНО', dossier: 'Твоё<br>досье',
-    dSwear: 'Мат', dSwearText: function (r) { return r ? r + '-е место в чате.' : 'Ни одного. Святой.'; },
-    dCrime: 'УК РФ', dCrimeText: function (c, y) { return c ? (y ? y + '. Адвоката уже вызвали.' : 'Адвоката уже вызвали.') : 'Чист. Пока что.'; },
-    dVoice: 'Голосовые', dVoiceText: 'Кто-то это слушал.', dCircles: 'Кружочки', dCirclesText: 'Лицо примелькалось.',
-    dReposts: 'Репосты', dRepostsText: function (k) { return k ? 'Каждое ' + k + '-е — чужое.' : 'Только своё. Уважаем.'; },
+    dSwear: 'Мат', dSwearText: function (c, r) { return c ? r + '-е место в чате.' : 'Ни одного. Святой.'; },
+    dCrime: 'УК РФ, эпизоды',
+    dCrimeText: function (c, y, life) {
+      if (!c) return 'Чист. Пока что.';
+      var sum = life ? (life > 1 ? life + ' ' + plural(life, ['пожизненное', 'пожизненных', 'пожизненных']) : 'Пожизненное') : y;
+      return (sum ? sum + '. ' : '') + 'Адвоката уже вызвали.';
+    },
+    dVoice: 'Голосовые', dVoiceShort: 'Меньше минуты', dVoiceText: function (c) { return c ? 'Кто-то это слушал.' : 'Ни одного. Бережём уши.'; },
+    dCircles: 'Кружочки', dCirclesText: function (c) { return c ? 'Лицо примелькалось.' : 'Ни одного.'; },
+    dReposts: 'Репосты', dRepostsText: function (k) { return k ? 'Каждое ' + k + '-е сообщение — чужое.' : 'Только своё. Уважаем.'; },
     dArticle: 'Любимая статья',
     titleLabel: 'Твой титул года', runnerUp: 'Почётное второе место',
     summaryLabel: function (t) { return t + ' · итоги'; },
@@ -186,7 +192,7 @@ export const WRAPPED_SCRIPT = String.raw`
     swearWords: 'Words of the year',
     protocol: function (title, y) { return 'CASE FILE № ' + y + ' · ' + title.toUpperCase(); },
     villainLabel: 'Most wanted of the year',
-    villain: function (c, y, life) { return '<b>' + c + '</b>' + (life ? ', <b>a life sentence</b>' : (y ? ', <b>' + y + '</b> in total' : '')) + '. The investigator knows them by name.'; },
+    villain: function (c, y, life) { return '<b>' + c + '</b>' + (life ? ', <b>' + (life > 1 ? life + ' life sentences' : 'a life sentence') + '</b>' : (y ? ', <b>' + y + '</b> in total' : '')) + '. The investigator knows them by name.'; },
     guilty: 'GUILTY', articleLabel: 'Article of the year',
     article: function (a, t, c) { return '<b>Art. ' + a + ' of the Russian Criminal Code' + (t ? ', "' + t + '"' : '') + '.</b> ' + c + ' across the chat.'; },
     repostsText: function (s) { return s + ' of the chat is other people’s content.'; },
@@ -211,10 +217,16 @@ export const WRAPPED_SCRIPT = String.raw`
     inChat: 'In the chat', ofDays: function (t) { return 'out of ' + t; }, streakLabel: 'Streak', streakText: 'in a row',
     loudLabel: 'Your loudest day', loud: function (c) { return '<b>' + c + '</b> in one day. Something really got to you.'; },
     dossierHead: 'PERSONAL FILE · TOP SECRET', dossier: 'Your<br>file',
-    dSwear: 'Swearing', dSwearText: function (r) { return r ? '#' + r + ' in the chat.' : 'None. A saint.'; },
-    dCrime: 'Criminal code', dCrimeText: function (c, y) { return c ? (y ? y + '. Lawyer is on the way.' : 'Lawyer is on the way.') : 'Clean. For now.'; },
-    dVoice: 'Voice', dVoiceText: 'Someone listened to this.', dCircles: 'Video notes', dCirclesText: 'Familiar face.',
-    dReposts: 'Forwards', dRepostsText: function (k) { return k ? 'One in ' + k + ' is someone else’s.' : 'All original. Respect.'; },
+    dSwear: 'Swearing', dSwearText: function (c, r) { return c ? '#' + r + ' in the chat.' : 'None. A saint.'; },
+    dCrime: 'Criminal code, offences',
+    dCrimeText: function (c, y, life) {
+      if (!c) return 'Clean. For now.';
+      var sum = life ? (life > 1 ? life + ' life sentences' : 'Life') : y;
+      return (sum ? sum + '. ' : '') + 'Lawyer is on the way.';
+    },
+    dVoice: 'Voice', dVoiceShort: 'Under a minute', dVoiceText: function (c) { return c ? 'Someone listened to this.' : 'Not one. Saving ears.'; },
+    dCircles: 'Video notes', dCirclesText: function (c) { return c ? 'Familiar face.' : 'Not one.'; },
+    dReposts: 'Forwards', dRepostsText: function (k) { return k ? 'One in ' + k + ' messages is someone else’s.' : 'All original. Respect.'; },
     dArticle: 'Favorite article',
     titleLabel: 'Your title of the year', runnerUp: 'Honorable runner-up',
     summaryLabel: function (t) { return t + ' · recap'; },
@@ -424,11 +436,14 @@ export const WRAPPED_SCRIPT = String.raw`
         (me.loudDay ? card(lab(T.loudLabel) + big(esc(date(me.loudDay.day)), 30, MINT) + p(T.loud(nf(me.loudDay.count, T.msgs)), 16), '#11513D') : '') });
 
       var cells = [];
-      if (me.profanity) cells.push(card(lab(T.dSwear) + big(n(me.profanity.count), 30) + p(esc(T.dSwearText(me.profanity.rank)), 14), '#E4DFD1'));
+      if (me.profanity) cells.push(card(lab(T.dSwear) + big(n(me.profanity.count), 30) + p(esc(T.dSwearText(me.profanity.count, me.profanity.rank)), 14), '#E4DFD1'));
+      // Episodes, not distinct articles: one article found twice counts twice.
       if (me.criminal) cells.push(card(lab(T.dCrime) + big(n(me.criminal.count), 30) +
-        p(esc(T.dCrimeText(me.criminal.count, me.criminal.life ? (LANG === 'ru' ? 'пожизненное' : 'life') : (me.criminal.years ? nf(me.criminal.years, T.years) : ''))), 14), '#E4DFD1'));
-      cells.push(card(lab(T.dVoice) + big(esc(nf(me.voiceMinutes, T.mins)), 26) + p(esc(T.dVoiceText), 14), '#E4DFD1'));
-      cells.push(card(lab(T.dCircles) + big(n(me.circles), 30) + p(esc(T.dCirclesText), 14), '#E4DFD1'));
+        p(esc(T.dCrimeText(me.criminal.count, me.criminal.years ? nf(me.criminal.years, T.years) : '', me.criminal.life)), 14), '#E4DFD1'));
+      // voiceCount tells «none» from «under a minute»; older snapshots only know the minutes.
+      var voices = me.voiceCount !== undefined ? me.voiceCount : me.voiceMinutes;
+      cells.push(card(lab(T.dVoice) + big(esc(voices && !me.voiceMinutes ? T.dVoiceShort : nf(me.voiceMinutes, T.mins)), 26) + p(esc(T.dVoiceText(voices)), 14), '#E4DFD1'));
+      cells.push(card(lab(T.dCircles) + big(n(me.circles), 30) + p(esc(T.dCirclesText(me.circles)), 14), '#E4DFD1'));
       cells.push(card(lab(T.dReposts) + big(n(me.forwards), 30) + p(esc(T.dRepostsText(me.forwards ? Math.max(1, Math.round((me.messages + me.forwards) / me.forwards)) : 0)), 14), '#E4DFD1'));
       if (me.criminal && me.criminal.article) cells.push(card(lab(T.dArticle) + big((LANG === 'ru' ? 'ст. ' : 'art. ') + esc(me.criminal.article), 24) +
         p(me.criminal.title ? '«' + esc(me.criminal.title) + '»' : '', 14), '#E4DFD1'));

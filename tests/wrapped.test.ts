@@ -495,6 +495,61 @@ describe('wrapped routes and page', () => {
     expect(withMe.join('')).not.toMatch(/видишь только ты|only you see/i);
   });
 
+  it('spells out what the dossier numbers count', async () => {
+    const d1 = fixture();
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    const modules = { profanity: true, criminal: true };
+    const dossier = async (user: number) => (await playWrapped('ru', await readWrapped(d1.db, chat, 2026, user, modules)))
+      .find(html => html.includes('досье')) ?? '';
+    // The number under a card's label, as rendered.
+    const value = (html: string, label: string) =>
+      html.match(new RegExp('<div class="lab">' + label + '</div><div class="big"[^>]*>([^<]+)<'))?.[1];
+    const mine = await dossier(viewer);
+    expect(value(mine, 'Голосовые')).toBe('0 минут');
+    expect(mine).toContain('Ни одного. Бережём уши.');
+    expect(value(mine, 'Репосты')).toBe('0');
+    expect(mine).toContain('Только своё. Уважаем.');
+    const voiced = await dossier(503);
+    expect(value(voiced, 'Голосовые')).toBe('60 минут');
+    expect(voiced).toContain('Кто-то это слушал.');
+    expect(value(voiced, 'Репосты')).toBe('1');
+    expect(voiced).toMatch(/Каждое \d+-е сообщение — чужое\./);
+    const villain = await dossier(502);
+    expect(value(villain, 'УК РФ, эпизоды')).toBe('4');
+    expect(villain).toContain('8 лет. Адвоката уже вызвали.');
+    expect(value(villain, 'Мат')).toBe('190');
+    expect(villain).toContain('1-е место в чате.');
+    expect(value(villain, 'Кружочки')).toBe('0');
+    expect(villain).toMatch(/Кружочки<\/div><div class="big"[^>]*>0<\/div><p[^>]*>Ни одного\.<\/p>/);
+    const circles = await dossier(504);
+    expect(value(circles, 'Кружочки')).toBe('9');
+    expect(circles).toContain('Лицо примелькалось.');
+  });
+
+  it('never shows zero minutes to a member who sent short voice messages', async () => {
+    const d1 = fixture();
+    d1.sqlite.prepare(`UPDATE stats_daily_user SET voice_count = 1, voice_duration_seconds = 45
+      WHERE chat_id = ? AND user_id = ? AND day = ?`).run(chat, viewer, day(3));
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    const data = await readWrapped(d1.db, chat, 2026, 503, { profanity: true, criminal: true });
+    const voiceCard = async (lang: string, voiceMinutes: number, voiceCount?: number) => {
+      const slides = await playWrapped(lang, { ...data, me: { ...data!.me, voiceMinutes, voiceCount } });
+      const label = lang === 'ru' ? 'Голосовые' : 'Voice';
+      return slides.join('').match(new RegExp(
+        '<div class="lab">' + label + '</div><div class="big"[^>]*>([^<]+)</div><p[^>]*>([^<]+)</p>'))?.slice(1);
+    };
+    expect(await voiceCard('ru', 0, 2)).toEqual(['Меньше минуты', 'Кто-то это слушал.']);
+    expect(await voiceCard('en', 0, 2)).toEqual(['Under a minute', 'Someone listened to this.']);
+    expect(await voiceCard('ru', 0, 0)).toEqual(['0 минут', 'Ни одного. Бережём уши.']);
+    // Snapshots built before voiceCount only know the minutes.
+    expect(await voiceCard('ru', 5)).toEqual(['5 минут', 'Кто-то это слушал.']);
+    expect(await voiceCard('ru', 0)).toEqual(['0 минут', 'Ни одного. Бережём уши.']);
+
+    // 45 seconds must not round up to «1 минута» in the snapshot.
+    const mine = await readWrapped(d1.db, chat, 2026, viewer, { profanity: true, criminal: true });
+    expect(mine!.me).toMatchObject({ voiceMinutes: 0, voiceCount: 1 });
+  });
+
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
     // Divider slides and a scope pill keep group numbers apart from the viewer's own.
     expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
