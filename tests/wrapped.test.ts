@@ -337,6 +337,26 @@ describe('wrapped routes and page', () => {
     expect(d1.rows('SELECT announcement_state FROM wrapped_snapshots')).toEqual([{ announcement_state: 'sent' }]);
   });
 
+  it.each(['admins', 'erasing'])('skips queued groups with restricted access: %s', async reason => {
+    const d1 = fixture();
+    const { value } = await env(d1);
+    value.PUBLIC_URL = 'https://example.test';
+    await runWrappedSnapshots(value, NOW);
+    d1.sqlite.exec("UPDATE wrapped_snapshots SET announcement_state = 'queued'");
+    if (reason === 'admins') {
+      d1.sqlite.prepare('INSERT INTO app_settings(scope, settings_json) VALUES (?, ?)')
+        .run('chat:' + chat, JSON.stringify({ version: 1, dashboardAccess: 'admins' }));
+    } else {
+      d1.sqlite.prepare('INSERT INTO chat_erasure_jobs(chat_id,generation,requested_at,updated_at) VALUES (?,?,1,1)')
+        .run(chat, 'test');
+    }
+    const send = vi.fn();
+    vi.stubGlobal('fetch', send);
+    await sendQueuedWrappedAnnouncements(value);
+    expect(send).not.toHaveBeenCalled();
+    expect(d1.rows('SELECT announcement_state FROM wrapped_snapshots')).toEqual([{ announcement_state: 'skipped' }]);
+  });
+
   it('does not retry a rejected notification or send during a dry run', async () => {
     const d1 = fixture();
     const { value } = await env(d1);

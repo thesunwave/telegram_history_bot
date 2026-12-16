@@ -60,7 +60,7 @@ WHERE chat_id = ? AND chat_id < 0 AND year = ? AND announcement_state IS NULL;
 
 The five-minute job claims up to five queued groups per run. Telegram gets a Russian message
 and a link to the group stories. After Telegram login, the same chat and year open with the
-usual membership check. Daily refreshes preserve the state. Check for sent or failed after
+usual membership check. Daily refreshes preserve the state. Admin-only groups and pending chat erasures are skipped. Check for sent or failed after
 delivery. A request with an unknown outcome stays in sending to avoid duplicate posts.
 Deleting a snapshot also removes its delivery state. New snapshots start unqueued.
 

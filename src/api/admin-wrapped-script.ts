@@ -738,21 +738,15 @@ export const WRAPPED_SCRIPT = String.raw`
   function load() {
     message(T.loading, '', false);
     var query = 'chatId=' + encodeURIComponent(chatId) + (year ? '&year=' + encodeURIComponent(year) : '');
-    Promise.all([
-      fetch('/admin/api/wrapped?' + query + '&via=' + source, { credentials: 'same-origin' }).then(function (r) {
-        if (r.status === 404) return null;
-        if (r.status === 401) { location.href = '/admin'; return null; }
-        if (!r.ok) throw new Error(String(r.status));
-        receipt = r.headers.get('X-Wrapped') || '';
-        return r.json();
-      }),
-      fetch('/admin/api/chats', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-    ]).then(function (results) {
-      var data = results[0];
+    fetch('/admin/api/wrapped?' + query + '&via=' + source, { credentials: 'same-origin' }).then(function (r) {
+      if (r.status === 404) return null;
+      if (r.status === 401) { location.href = '/admin'; return null; }
+      if (!r.ok) throw new Error(String(r.status));
+      receipt = r.headers.get('X-Wrapped') || '';
+      return r.json();
+    }).then(function (data) {
       if (!data) { message(T.notReadyTitle, T.notReadyText, false); return; }
-      var chats = results[1] && results[1].chats ? results[1].chats : [];
-      var chat = chats.find(function (c) { return String(c.chatId) === String(chatId); });
-      story.title = chat && chat.title ? chat.title : 'Wrapped';
+      story.title = data.chatTitle || 'Wrapped';
       story.year = data.year;
       story.data = data;
       if (!data.totals.messages) { message(T.emptyTitle, T.emptyText, false); return; }

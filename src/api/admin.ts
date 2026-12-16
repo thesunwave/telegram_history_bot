@@ -17,6 +17,7 @@ import {
   type AdminPrincipal,
 } from './admin-auth';
 import {
+  readAdminChatTitle,
   isTelegramUserChatAdmin,
   isTelegramUserInChat,
   listAdminChatsWithRoleForTelegramUser,
@@ -528,7 +529,8 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
       const expiry = Date.now() + 30 * 60_000;
       const scope = [expiry, wrappedSource(url), data.buildId].join('.');
       const signature = await wrappedSignature(env, chatId, year, principal.telegramId!, scope);
-      return Response.json(data, { headers: {
+      const chatTitle = await readAdminChatTitle(env, chatId);
+      return Response.json({ ...data, chatTitle }, { headers: {
         'Cache-Control': 'private, no-store', Vary: 'Cookie', 'X-Wrapped': expiry + '.' + data.buildId + '.' + signature,
       } });
     } catch (error) {

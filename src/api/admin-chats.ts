@@ -60,6 +60,17 @@ export async function saveAdminChatMeta(env: Env, chat: any, seenAt: number): Pr
   }
 }
 
+/** Read one authorized group's title without listing the viewer's other chats. */
+export async function readAdminChatTitle(env: Env, chatId: number): Promise<string | null> {
+  try {
+    const meta = await env.HISTORY.get(CHAT_META_PREFIX + chatId, 'json');
+    return isAdminChatMeta(meta) && meta.chatId === chatId ? meta.title : null;
+  } catch {
+    Logger.warn('Chat title unavailable', { op: 'admin_chat_title' });
+    return null;
+  }
+}
+
 async function listStoredChatMeta(env: Env): Promise<AdminChatMeta[]> {
   const chats: AdminChatMeta[] = [];
   let cursor: string | undefined;
