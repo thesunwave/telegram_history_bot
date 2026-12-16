@@ -54,7 +54,7 @@ export const WRAPPED_SCRIPT = String.raw`
     coverText: 'Мы посчитали всё, что вы тут понаписали за год. Читать будет неловко.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Ещё собираем', notReadyText: 'Wrapped для этого чата пока не готов. Мы собираем его раз в день, и только для чатов, где за год набралось достаточно сообщений.',
-    youWrote: 'В этом году вы написали', andWords: function (w) { return 'сообщений. И ' + w + '.'; },
+    youWrote: 'Весь чат за год написал', andWords: function (w) { return 'сообщений. И ' + w + '.'; },
     booksLabel: 'В переводе на книги',
     books: function (p) { return '<b>' + p + '.</b> Толстая книга, которую ни одно издательство не взяло бы.'; },
     lifeLabel: 'В переводе на жизнь',
@@ -71,7 +71,7 @@ export const WRAPPED_SCRIPT = String.raw`
     flooder: function (c, s) { return '<b>' + c + '.</b> ' + s + ' всех сообщений чата. Работа, видимо, подождёт до следующего года.'; },
     writerLabel: 'Писатель года', writer: function (w) { return '<b>' + w + '</b> на сообщение. Пишет так, будто платят за знаки. Никто не дочитал ни одного.'; },
     laconicLabel: 'Лаконик года', laconic: function (w) { return '<b>' + w + '</b> на сообщение. «ок». «да». «+». Хемингуэй бы прослезился.'; },
-    voiceTalked: 'Вы наговорили', voiceText: function (m) { return 'голосовых. Это ' + m + ', которые кто-то честно слушал на 2×.'; },
+    voiceTalked: 'Весь чат наговорил', voiceText: function (m) { return 'голосовых. Это ' + m + ', которые кто-то честно слушал на 2×.'; },
     podcasterLabel: 'Подкастер-террорист года', podcaster: function (m, s) { return '<b>' + m + '</b> голосовых. ' + s + ' всего, что звучало в чате.'; },
     longestLabel: 'Самое длинное голосовое', longest: 'Это не голосовое. Это подкаст без подписчиков.',
     circlesYear: 'за год', circlesKing: 'Король кружочков',
@@ -93,7 +93,12 @@ export const WRAPPED_SCRIPT = String.raw`
     loyalLabel: 'Ни дня без строчки', loyal: function (a, t) { return 'В чате <b>' + a + ' из ' + t + '</b>. Отпуск? Не слышали.'; },
     missingLabel: 'Пропал без вести', missing: function (d) { return 'Последнее сообщение — <b>' + d + '</b>. Мы скучаем. Нет.'; },
     newcomers: function (c) { return '<b>' + c + '</b> за год. Добро пожаловать, назад дороги нет.'; },
-    youLabel: 'А теперь про тебя',
+    youLabel: 'Твои сообщения',
+    scopeChat: 'Весь чат', scopeMe: 'Только ты',
+    partLabel: function (i) { return 'Часть ' + i + ' из 2'; },
+    partChat: 'Весь<br>чат', partChatText: function (t) { return 'Сначала общее: что все участники «' + t + '» натворили вместе. Тут не только про тебя.'; },
+    partMe: 'Теперь<br>ты', partMeText: 'Дальше только твоя статистика. Её видишь только ты, у остальных своя.',
+    summaryChat: 'Весь чат',
     youText: function (r, m) { return 'за год. Это <b>' + r + '-е место</b> из ' + m + '.'; },
     yourShare: 'Твоя доля чата',
     shareJoke: function (s) { return 'Без тебя в чате было бы на ' + s + ' тише. Не факт, что хуже.'; },
@@ -153,7 +158,7 @@ export const WRAPPED_SCRIPT = String.raw`
     coverText: 'We counted everything you wrote here this year. This will be awkward.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Still cooking', notReadyText: 'Wrapped for this chat is not ready yet. We build it once a day, and only for chats with enough messages this year.',
-    youWrote: 'This year you wrote', andWords: function (w) { return 'messages. And ' + w + '.'; },
+    youWrote: 'Together, the chat wrote', andWords: function (w) { return 'messages. And ' + w + '.'; },
     booksLabel: 'In books', books: function (p) { return '<b>' + p + '.</b> A fat book no publisher would ever touch.'; },
     lifeLabel: 'In real life', lifeDays: function (t) { return 'Typing non-stop, that is <b>' + t + '</b>. No sleep, no food, no work. Oh wait, you did exactly that.'; },
     hotLabel: 'Hottest day of the year',
@@ -168,7 +173,7 @@ export const WRAPPED_SCRIPT = String.raw`
     flooder: function (c, s) { return '<b>' + c + '.</b> ' + s + ' of the whole chat. Work can wait until next year.'; },
     writerLabel: 'Novelist of the year', writer: function (w) { return '<b>' + w + '</b> per message. Writes like it pays per letter. Nobody finished a single one.'; },
     laconicLabel: 'Minimalist of the year', laconic: function (w) { return '<b>' + w + '</b> per message. "ok". "yes". "+". Hemingway would cry.'; },
-    voiceTalked: 'You talked for', voiceText: function (m) { return 'of voice messages. ' + m + ' that someone dutifully played at 2×.'; },
+    voiceTalked: 'The whole chat talked for', voiceText: function (m) { return 'of voice messages. ' + m + ' that someone dutifully played at 2×.'; },
     podcasterLabel: 'Podcast menace of the year', podcaster: function (m, s) { return '<b>' + m + '</b> of voice. ' + s + ' of everything said out loud.'; },
     longestLabel: 'Longest voice message', longest: 'That is not a voice message. That is a podcast with zero subscribers.',
     circlesYear: 'this year', circlesKing: 'Video note royalty',
@@ -188,7 +193,12 @@ export const WRAPPED_SCRIPT = String.raw`
     loyalLabel: 'Never missed a day', loyal: function (a, t) { return 'Here <b>' + a + ' out of ' + t + '</b>. Holidays? Never heard of them.'; },
     missingLabel: 'Missing in action', missing: function (d) { return 'Last message: <b>' + d + '</b>. We miss them. Not.'; },
     newcomers: function (c) { return '<b>' + c + '</b> this year. Welcome, there is no way back.'; },
-    youLabel: 'And now, about you',
+    youLabel: 'Your messages',
+    scopeChat: 'Whole chat', scopeMe: 'Just you',
+    partLabel: function (i) { return 'Part ' + i + ' of 2'; },
+    partChat: 'The whole<br>chat', partChatText: function (t) { return 'First, the group: what everyone in "' + t + '" did together. Not only about you.'; },
+    partMe: 'Now,<br>you', partMeText: 'From here on it is only your stats. Only you see them; everyone else gets their own.',
+    summaryChat: 'Whole chat',
     youText: function (r, m) { return 'this year. That is <b>#' + r + '</b> of ' + m + '.'; },
     yourShare: 'Your share of the chat',
     shareJoke: function (s) { return 'Without you the chat would be ' + s + ' quieter. Not necessarily worse.'; },
@@ -260,6 +270,12 @@ export const WRAPPED_SCRIPT = String.raw`
       '<div class="big cover" style="font-size:80px">WRAP<br>PED</div>' + big(String(data.year), 84, '#FFFFFF') +
       p(esc(T.coverText), 19, 600) + '</div>' +
       '<div class="row"><b>' + esc(T.tap) + '</b><span class="big" style="font-size:22px">→</span></div>' });
+
+    // With a personal part, two divider slides make it plain which numbers are whose.
+    if (data.me) {
+      s.push({ id: 'part-chat', bg: '#FFFFFF', fg: INK, html:
+        '<div class="center">' + lab(T.partLabel(1)) + big(T.partChat, 64) + p(esc(T.partChatText(chatTitle)), 19, 600) + '</div>' });
+    }
 
     var pages = Math.max(1, Math.round(tot.words / 250));
     var hoursTyping = tot.words / 40 / 60;
@@ -384,6 +400,8 @@ export const WRAPPED_SCRIPT = String.raw`
 
     var me = data.me;
     if (me) {
+      s.push({ id: 'part-me', scope: 'me', bg: INK, fg: MINT, html:
+        '<div class="center">' + lab(T.partLabel(2)) + big(T.partMe, 72) + p(esc(T.partMeText), 19, 600) + '</div>' });
       var moreWords = me.wordsPerMessage >= me.chatWordsPerMessage;
       s.push({ id: 'you', bg: MINT, fg: INK, html:
         '<div class="stack top">' + lab(T.youLabel) + big(count(me.messages, n(me.messages)), fit(n(me.messages), 88)) +
@@ -425,6 +443,10 @@ export const WRAPPED_SCRIPT = String.raw`
     }
 
     s.push(summarySlide(data, chatTitle));
+    var personal = { 'part-me': 1, you: 1, rhythm: 1, dossier: 1, title: 1 };
+    s.forEach(function (slide) {
+      if (slide.id !== 'cover' && slide.id !== 'summary') slide.scope = personal[slide.id] ? 'me' : 'chat';
+    });
     return s;
   }
 
@@ -448,7 +470,7 @@ export const WRAPPED_SCRIPT = String.raw`
     var title = me ? (T.titles[me.title.id] || T.titles.soul)[0] : '';
     return { id: 'summary', bg: INK, fg: '#F4F1FF', final: true, html:
       '<div class="stack">' + lab(T.summaryLabel(chatTitle)) + big(LANG === 'ru' ? data.year + '<br>в одной<br>картинке' : data.year + '<br>in one<br>picture', 40, '#FF5A36') + '</div>' +
-      '<div class="grid2">' + grid + '</div>' +
+      (me ? lab(T.summaryChat) : '') + '<div class="grid2">' + grid + '</div>' +
       (me ? '<div class="mytitle"><span class="lab">' + esc(T.yourTitle) + '</span><span class="big">' + esc(title) + '</span></div>' : '') +
       spacer + '<div class="stack"><button type="button" class="btn primary" data-action="download">' + esc(T.download) + '</button>' +
       '<button type="button" class="btn ghost" data-action="again">' + esc(T.again) + '</button></div>' };
@@ -639,7 +661,10 @@ export const WRAPPED_SCRIPT = String.raw`
     stage.style.background = slide.bg;
     stage.style.color = slide.fg;
     stage.innerHTML = '<div class="bars" style="--track:' + slide.fg + '">' + bars + '</div>' +
-      '<div class="head"><span>' + esc(story.title) + ' · Wrapped ' + story.year + '</span>' +
+      '<div class="head">' + (slide.scope ? '<b class="scope scope-' + slide.scope + '"' +
+        (slide.scope === 'me' ? ' style="background:' + slide.fg + ';color:' + slide.bg + ';border-color:' + slide.fg + '"' : '') + '>' +
+        esc(slide.scope === 'me' ? T.scopeMe : T.scopeChat) + '</b>' : '') +
+      '<span>' + esc(story.title) + ' · Wrapped ' + story.year + '</span>' +
       '<a class="close" href="/admin" aria-label="' + esc(T.close) + '" style="color:' + slide.fg + '">' +
       '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25" stroke-linecap="round">' +
       '<path d="M5 5L19 19M19 5L5 19"/></svg></a></div>' +

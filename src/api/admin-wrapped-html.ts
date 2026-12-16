@@ -37,6 +37,10 @@ export function renderWrappedHtml(language: AdminLanguage): string {
     .seg i { position: absolute; inset: 0 auto 0 0; display: block; }
     .head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; opacity: .85; }
     .head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .head span { flex: 1; min-width: 0; }
+    .scope { flex: 0 0 auto; margin-right: 8px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 800;
+      letter-spacing: .06em; text-transform: uppercase; border: 1.5px solid currentColor; }
+
     .close { display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin: -4px -10px -4px 0;
       border-radius: 50%; -webkit-tap-highlight-color: transparent; transition: opacity .12s ease; }
     .close:active { opacity: .65; }

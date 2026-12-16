@@ -453,6 +453,10 @@ describe('wrapped routes and page', () => {
   });
 
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
+    // Divider slides and a scope pill keep group numbers apart from the viewer's own.
+    expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
+    expect(WRAPPED_SCRIPT).toContain("id: 'part-me'");
+    expect(WRAPPED_SCRIPT).toContain('scope-');
     expect(WRAPPED_SCRIPT).not.toContain('`');
     expect(WRAPPED_SCRIPT).not.toContain('</script');
     expect(() => new Function(WRAPPED_SCRIPT)).not.toThrow();
