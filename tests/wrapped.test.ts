@@ -520,6 +520,7 @@ describe('wrapped routes and page', () => {
     expect(value(villain, 'Мат')).toBe('190');
     expect(villain).toContain('1-е место в чате.');
     expect(value(villain, 'Кружочки')).toBe('0');
+    expect(villain).toMatch(/Кружочки<\/div><div class="big"[^>]*>0<\/div><p[^>]*>Ни одного\.<\/p>/);
     const circles = await dossier(504);
     expect(value(circles, 'Кружочки')).toBe('9');
     expect(circles).toContain('Лицо примелькалось.');
