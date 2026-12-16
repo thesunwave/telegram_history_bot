@@ -593,8 +593,10 @@ export const WRAPPED_SCRIPT = String.raw`
   }
   fitStage();
   window.addEventListener('resize', fitStage);
-  new ResizeObserver(fitContent).observe(stage);
-  document.fonts.addEventListener('loadingdone', fitContent);
+  if (window.ResizeObserver) new ResizeObserver(fitContent).observe(stage);
+  if (document.fonts && document.fonts.addEventListener) {
+    document.fonts.addEventListener('loadingdone', fitContent);
+  }
   var story = { slides: [], index: 0, started: 0, elapsed: 0, paused: false, timer: null };
 
   function renderSlide() {
@@ -613,7 +615,7 @@ export const WRAPPED_SCRIPT = String.raw`
     prev.disabled = story.index === 0;
     next.disabled = story.index === story.slides.length - 1;
     fitContent();
-    if (document.fonts.status === 'loading') document.fonts.ready.then(fitContent);
+    if (document.fonts && document.fonts.ready && document.fonts.status === 'loading') document.fonts.ready.then(fitContent);
     announce(slide);
     animateCounts();
     story.started = performance.now();
