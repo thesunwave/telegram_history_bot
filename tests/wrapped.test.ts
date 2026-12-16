@@ -501,16 +501,18 @@ describe('wrapped routes and page', () => {
     const modules = { profanity: true, criminal: true };
     const dossier = async (user: number) => (await playWrapped('ru', await readWrapped(d1.db, chat, 2026, user, modules)))
       .find(html => html.includes('досье')) ?? '';
-    expect(await dossier(viewer)).toContain('Ни одного. Бережёшь уши чата.');
-    expect(await dossier(503)).toContain('голосовых. 60 минут. Кто-то это слушал.');
-    expect(await dossier(503)).toContain('твоё сообщение — пересланное.');
-    expect(await dossier(viewer)).toContain('Ни одной пересылки. Только своё.');
+    expect(await dossier(viewer)).toContain('Бережёшь уши чата');
+    expect(await dossier(viewer)).toContain('Только своё');
+    const voiced = await dossier(503);
+    expect(voiced).toContain('Голосовых');
+    expect(voiced).toContain('60 минут');
+    expect(voiced).toMatch(/Каждое \d+-е сообщение/);
     const villain = await dossier(502);
-    expect(villain).toContain('4 эпизода');
-    expect(villain).toContain('Если сложить сроки, выходит 8 лет.');
-    expect(villain).toContain('матерных слов. 1-е место в чате.');
-    expect(villain).toContain('Ни одного. Лицо под защитой.');
-    expect(await dossier(504)).toContain('кружочков. Лицо примелькалось.');
+    expect(villain).toContain('Статей УК');
+    expect(villain).toContain('Итого: 8 лет');
+    expect(villain).toContain('1-е место в чате');
+    expect(villain).toContain('Лицо под защитой');
+    expect(await dossier(504)).toContain('Лицо примелькалось');
   });
 
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
