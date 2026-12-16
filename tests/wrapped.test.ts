@@ -308,6 +308,31 @@ describe('wrapped helpers', () => {
   });
 });
 
+/** Plays the client script against a minimal DOM and returns the HTML of every slide. */
+async function playWrapped(lang: string, data: unknown): Promise<string[]> {
+  const element = (): any => ({
+    style: { setProperty() {} }, classList: { add() {}, remove() {} }, listeners: {},
+    addEventListener(type: string, run: () => void) { this.listeners[type] = run; },
+    append() {}, cloneNode: element, querySelector: element, querySelectorAll: () => [],
+    lastElementChild: { offsetTop: 0, offsetHeight: 0 }, clientHeight: 0, textContent: '', innerHTML: '',
+  });
+  const ids: Record<string, any> = { stage: element(), prev: element(), next: element() };
+  const document = { ...element(), documentElement: { ...element(), lang }, getElementById: (id: string) => ids[id] ?? null };
+  const window = { innerHeight: 844, addEventListener() {} };
+  const fetch = async () => Response.json(data);
+  // Fonts never load here, so the summary slide does not try to draw its canvas picture.
+  Object.assign(document, { fonts: { load: () => new Promise(() => {}), ready: new Promise(() => {}) } });
+  new Function('document', 'window', 'location', 'fetch', 'requestAnimationFrame', WRAPPED_SCRIPT)(
+    document, window, { search: '?chatId=' + chat + '&year=2026' }, fetch, () => 0);
+  await vi.waitFor(() => expect(ids.stage.innerHTML).toContain('class="bars"'));
+  const slides = [ids.stage.innerHTML];
+  while (!ids.next.disabled) {
+    ids.next.listeners.click();
+    slides.push(ids.stage.innerHTML);
+  }
+  return slides;
+}
+
 describe('wrapped routes and page', () => {
   async function env(d1: RealD1) {
     const value = { DB: d1.db, HISTORY: { get: async () => null }, TOKEN: 'test', SECRET: 'test-secret' } as unknown as Env;
@@ -452,7 +477,32 @@ describe('wrapped routes and page', () => {
     expect(await page.text()).toContain('/admin/api/wrapped');
   });
 
+  it.each([
+    ['ru', 'А потом отдельно тебя', 'Теперь<br>ты'],
+    ['en', 'and then you on your own', 'Now,<br>you'],
+  ])('promises a personal part only to a viewer who has one (%s)', async (lang, promise, divider) => {
+    const d1 = fixture();
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    const modules = { profanity: true, criminal: true };
+    const withMe = await playWrapped(lang, await readWrapped(d1.db, chat, 2026, viewer, modules));
+    const withoutMe = await playWrapped(lang, await readWrapped(d1.db, chat, 2026, 999, modules));
+    expect(withMe[0]).toContain(promise);
+    expect(withMe.join('')).toContain(divider);
+    expect(withoutMe[0]).toContain('PED');
+    expect(withoutMe[0]).not.toContain(promise);
+    expect(withoutMe.join('')).not.toContain(divider);
+    // Other chat members can look these numbers up in the dashboard.
+    expect(withMe.join('')).not.toMatch(/видишь только ты|only you see/i);
+  });
+
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
+    // Divider slides and a scope pill keep group numbers apart from the viewer's own.
+    expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
+    expect(WRAPPED_SCRIPT).toContain("id: 'part-me'");
+    expect(WRAPPED_SCRIPT).toContain("scopeChat: 'Весь чат', scopeMe: 'Только ты'");
+    expect(WRAPPED_SCRIPT).toContain("scopeChat: 'Whole chat', scopeMe: 'Just you'");
+    expect(WRAPPED_SCRIPT).toContain("var personal = { 'part-me': 1, you: 1, rhythm: 1, dossier: 1, title: 1 };");
+    expect(WRAPPED_SCRIPT).toContain("slide.scope = personal[slide.id] ? 'me' : 'chat'");
     expect(WRAPPED_SCRIPT).not.toContain('`');
     expect(WRAPPED_SCRIPT).not.toContain('</script');
     expect(() => new Function(WRAPPED_SCRIPT)).not.toThrow();

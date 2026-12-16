@@ -4,8 +4,8 @@ import { wrappedSignature } from './admin-auth';
 
 const events = new Set([
   'open', 'next', 'back', 'again', 'share_click', 'close', 'complete',
-  'cover', 'volume', 'hot', 'hours', 'flooder', 'style', 'voice', 'circles', 'swear',
-  'crime', 'forwards', 'loyal', 'you', 'rhythm', 'dossier', 'title', 'summary',
+  'cover', 'part-chat', 'volume', 'hot', 'hours', 'flooder', 'style', 'voice', 'circles', 'swear',
+  'crime', 'forwards', 'loyal', 'part-me', 'you', 'rhythm', 'dossier', 'title', 'summary',
 ]);
 const sources = new Set(['telegram', 'sidebar', 'banner', 'direct']);
 
