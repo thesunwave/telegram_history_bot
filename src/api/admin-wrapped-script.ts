@@ -52,6 +52,7 @@ export const WRAPPED_SCRIPT = String.raw`
     monthNames: ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'],
     tap: 'Нажми, чтобы начать',
     coverText: 'Мы посчитали всё, что чат понаписал за год. А потом отдельно тебя. Читать будет неловко.',
+    coverTextChat: 'Мы посчитали всё, что чат понаписал за год. Читать будет неловко.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Ещё собираем', notReadyText: 'Wrapped для этого чата пока не готов. Мы собираем его раз в день, и только для чатов, где за год набралось достаточно сообщений.',
     youWrote: 'Весь чат за год написал', andWords: function (w) { return 'сообщений. И ' + w + '.'; },
@@ -97,7 +98,7 @@ export const WRAPPED_SCRIPT = String.raw`
     scopeChat: 'Весь чат', scopeMe: 'Только ты',
     partLabel: function (i) { return 'Часть ' + i + ' из 2'; },
     partChat: 'Весь<br>чат', partChatText: function (t) { return 'Сначала общее: что все участники «' + t + '» натворили вместе. Тут не только про тебя.'; },
-    partMe: 'Теперь<br>ты', partMeText: 'Дальше только твоя статистика. Её видишь только ты, у остальных своя.',
+    partMe: 'Теперь<br>ты', partMeText: 'Дальше только твоя статистика. У остальных своя.',
     summaryChat: 'Весь чат',
     youText: function (r, m) { return 'за год. Это <b>' + r + '-е место</b> из ' + m + '.'; },
     yourShare: 'Твоя доля чата',
@@ -156,6 +157,7 @@ export const WRAPPED_SCRIPT = String.raw`
     monthNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
     tap: 'Tap to start',
     coverText: 'We counted everything this chat wrote this year, and then you on your own. This will be awkward.',
+    coverTextChat: 'We counted everything this chat wrote this year. This will be awkward.',
     range: function (a, b) { return a + ' — ' + b; },
     notReadyTitle: 'Still cooking', notReadyText: 'Wrapped for this chat is not ready yet. We build it once a day, and only for chats with enough messages this year.',
     youWrote: 'Together, the chat wrote', andWords: function (w) { return 'messages. And ' + w + '.'; },
@@ -197,7 +199,7 @@ export const WRAPPED_SCRIPT = String.raw`
     scopeChat: 'Whole chat', scopeMe: 'Just you',
     partLabel: function (i) { return 'Part ' + i + ' of 2'; },
     partChat: 'The whole<br>chat', partChatText: function (t) { return 'First, the group: what everyone in "' + t + '" did together. Not only about you.'; },
-    partMe: 'Now,<br>you', partMeText: 'From here on it is only your stats. Only you see them; everyone else gets their own.',
+    partMe: 'Now,<br>you', partMeText: 'From here on it is only your stats. Everyone else gets their own.',
     summaryChat: 'Whole chat',
     youText: function (r, m) { return 'this year. That is <b>#' + r + '</b> of ' + m + '.'; },
     yourShare: 'Your share of the chat',
@@ -268,7 +270,7 @@ export const WRAPPED_SCRIPT = String.raw`
     s.push({ id: 'cover', bg: '#E8461F', fg: INK, html:
       '<div class="center">' + lab(T.range(date(data.firstDay && data.firstDay > data.from ? data.firstDay : data.from), date(data.to))) +
       '<div class="big cover" style="font-size:80px">WRAP<br>PED</div>' + big(String(data.year), 84, '#FFFFFF') +
-      p(esc(T.coverText), 19, 600) + '</div>' +
+      p(esc(data.me ? T.coverText : T.coverTextChat), 19, 600) + '</div>' +
       '<div class="row"><b>' + esc(T.tap) + '</b><span class="big" style="font-size:22px">→</span></div>' });
 
     // With a personal part, two divider slides make it plain which numbers are whose.
