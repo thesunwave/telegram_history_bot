@@ -117,7 +117,7 @@ export const WRAPPED_SCRIPT = String.raw`
       var sum = life ? (life > 1 ? life + ' ' + plural(life, ['пожизненное', 'пожизненных', 'пожизненных']) : 'Пожизненное') : y;
       return (sum ? sum + '. ' : '') + 'Адвоката уже вызвали.';
     },
-    dVoice: 'Голосовые', dVoiceText: function (c) { return c ? 'Кто-то это слушал.' : 'Ни одного. Бережём уши.'; },
+    dVoice: 'Голосовые', dVoiceShort: 'Меньше минуты', dVoiceText: function (c) { return c ? 'Кто-то это слушал.' : 'Ни одного. Бережём уши.'; },
     dCircles: 'Кружочки', dCirclesText: function (c) { return c ? 'Лицо примелькалось.' : 'Ни одного.'; },
     dReposts: 'Репосты', dRepostsText: function (k) { return k ? 'Каждое ' + k + '-е сообщение — чужое.' : 'Только своё. Уважаем.'; },
     dArticle: 'Любимая статья',
@@ -224,7 +224,7 @@ export const WRAPPED_SCRIPT = String.raw`
       var sum = life ? (life > 1 ? life + ' life sentences' : 'Life') : y;
       return (sum ? sum + '. ' : '') + 'Lawyer is on the way.';
     },
-    dVoice: 'Voice', dVoiceText: function (c) { return c ? 'Someone listened to this.' : 'Not one. Saving ears.'; },
+    dVoice: 'Voice', dVoiceShort: 'Under a minute', dVoiceText: function (c) { return c ? 'Someone listened to this.' : 'Not one. Saving ears.'; },
     dCircles: 'Video notes', dCirclesText: function (c) { return c ? 'Familiar face.' : 'Not one.'; },
     dReposts: 'Forwards', dRepostsText: function (k) { return k ? 'One in ' + k + ' messages is someone else’s.' : 'All original. Respect.'; },
     dArticle: 'Favorite article',
@@ -442,7 +442,7 @@ export const WRAPPED_SCRIPT = String.raw`
         p(esc(T.dCrimeText(me.criminal.count, me.criminal.years ? nf(me.criminal.years, T.years) : '', me.criminal.life)), 14), '#E4DFD1'));
       // voiceCount tells «none» from «under a minute»; older snapshots only know the minutes.
       var voices = me.voiceCount !== undefined ? me.voiceCount : me.voiceMinutes;
-      cells.push(card(lab(T.dVoice) + big(esc(nf(me.voiceMinutes, T.mins)), 26) + p(esc(T.dVoiceText(voices)), 14), '#E4DFD1'));
+      cells.push(card(lab(T.dVoice) + big(esc(voices && !me.voiceMinutes ? T.dVoiceShort : nf(me.voiceMinutes, T.mins)), 26) + p(esc(T.dVoiceText(voices)), 14), '#E4DFD1'));
       cells.push(card(lab(T.dCircles) + big(n(me.circles), 30) + p(esc(T.dCirclesText(me.circles)), 14), '#E4DFD1'));
       cells.push(card(lab(T.dReposts) + big(n(me.forwards), 30) + p(esc(T.dRepostsText(me.forwards ? Math.max(1, Math.round((me.messages + me.forwards) / me.forwards)) : 0)), 14), '#E4DFD1'));
       if (me.criminal && me.criminal.article) cells.push(card(lab(T.dArticle) + big((LANG === 'ru' ? 'ст. ' : 'art. ') + esc(me.criminal.article), 24) +

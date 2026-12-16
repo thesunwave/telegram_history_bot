@@ -526,6 +526,24 @@ describe('wrapped routes and page', () => {
     expect(circles).toContain('Лицо примелькалось.');
   });
 
+  it('never shows zero minutes to a member who sent short voice messages', async () => {
+    const d1 = fixture();
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    const data = await readWrapped(d1.db, chat, 2026, 503, { profanity: true, criminal: true });
+    const voiceCard = async (lang: string, voiceMinutes: number, voiceCount?: number) => {
+      const slides = await playWrapped(lang, { ...data, me: { ...data!.me, voiceMinutes, voiceCount } });
+      const label = lang === 'ru' ? 'Голосовые' : 'Voice';
+      return slides.join('').match(new RegExp(
+        '<div class="lab">' + label + '</div><div class="big"[^>]*>([^<]+)</div><p[^>]*>([^<]+)</p>'))?.slice(1);
+    };
+    expect(await voiceCard('ru', 0, 2)).toEqual(['Меньше минуты', 'Кто-то это слушал.']);
+    expect(await voiceCard('en', 0, 2)).toEqual(['Under a minute', 'Someone listened to this.']);
+    expect(await voiceCard('ru', 0, 0)).toEqual(['0 минут', 'Ни одного. Бережём уши.']);
+    // Snapshots built before voiceCount only know the minutes.
+    expect(await voiceCard('ru', 5)).toEqual(['5 минут', 'Кто-то это слушал.']);
+    expect(await voiceCard('ru', 0)).toEqual(['0 минут', 'Ни одного. Бережём уши.']);
+  });
+
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
     // Divider slides and a scope pill keep group numbers apart from the viewer's own.
     expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
