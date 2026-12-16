@@ -108,6 +108,8 @@ export interface WrappedMe {
   profanity: { count: number; rank: number | null } | null;
   criminal: { count: number; years: number; life: number; article: string | null; title: string | null } | null;
   voiceMinutes: number;
+  /** Missing in snapshots built before it was added. */
+  voiceCount?: number;
   circles: number;
   forwards: number;
   /** Strongest first; the reader drops titles whose module is off. */
@@ -735,6 +737,7 @@ function buildMe(
       title: favoriteArticle?.title ?? null,
     },
     voiceMinutes: Math.round(num(mine.voice_seconds) / 60),
+    voiceCount: num(mine.voice_count),
     circles: num(mine.circles),
     forwards,
     titles,

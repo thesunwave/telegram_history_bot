@@ -495,6 +495,22 @@ describe('wrapped routes and page', () => {
     expect(withMe.join('')).not.toMatch(/видишь только ты|only you see/i);
   });
 
+  it('spells out what the dossier numbers count', async () => {
+    const d1 = fixture();
+    await runWrappedSnapshots({ DB: d1.db } as Env, NOW);
+    const modules = { profanity: true, criminal: true };
+    const dossier = async (user: number) => (await playWrapped('ru', await readWrapped(d1.db, chat, 2026, user, modules)))
+      .find(html => html.includes('досье')) ?? '';
+    expect(await dossier(viewer)).toContain('Ни одного. Бережёшь уши чата.');
+    expect(await dossier(503)).toContain('голосовых. 60 минут. Кто-то это слушал.');
+    const villain = await dossier(502);
+    expect(villain).toContain('4 эпизода');
+    expect(villain).toContain('Если сложить сроки, выходит 8 лет.');
+    expect(villain).toContain('матерных слов. 1-е место в чате.');
+    expect(villain).toContain('Ни одного. Лицо под защитой.');
+    expect(await dossier(504)).toContain('кружочков. Лицо примелькалось.');
+  });
+
   it('keeps the client script inside one raw template and the dashboard entry wired', () => {
     // Divider slides and a scope pill keep group numbers apart from the viewer's own.
     expect(WRAPPED_SCRIPT).toContain("id: 'part-chat'");
