@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ViolationRepository } from '../../src/core/repositories/violation-repository';
 import type { Env } from '../../src/core/env';
 import type { Violation } from '../../src/core/models/statistics';
+import { createRealD1 } from '../helpers/real-d1';
 
 // Mock D1 Database
 const mockDB = {
@@ -469,6 +470,43 @@ describe('ViolationRepository Integration Tests', () => {
       expect(result.topViolations).toHaveLength(0);
       expect(result.topUsers).toHaveLength(0);
       expect(result.criticalViolations).toHaveLength(0);
+    });
+  });
+
+  describe('anonymous violation visibility', () => {
+    it('keeps anonymous rows in chat totals but excludes them from per-user views', async () => {
+      const d1 = createRealD1();
+      try {
+        const insert = d1.sqlite.prepare(`
+          INSERT INTO criminal_violations (
+            chat_id, user_id, article, subarticle, article_title, quote, punishment,
+            severity, confidence
+          ) VALUES (?, ?, ?, NULL, ?, 'quote', 'punishment', ?, 0.9)
+        `);
+        insert.run(-100, 0, '119', 'Угроза убийством', 7);
+        insert.run(-100, 42, '130', 'Оскорбление', 4);
+        const repository = new ViolationRepository({ DB: d1.db } as Env);
+        const chatId = '-100';
+
+        expect(await repository.getPeriodViolations(chatId, 30)).toHaveLength(2);
+        const period = await repository.getPeriodStats(chatId, 30);
+        expect(period.totalViolations).toBe(2);
+        expect(period.violationsByArticle.reduce((sum, article) => sum + article.count, 0)).toBe(2);
+        expect(period.uniqueUsers).toBe(1);
+
+        const general = await repository.getGeneralStats(chatId);
+        expect(general.totalViolations).toBe(2);
+        expect(general.topViolations.reduce((sum, article) => sum + article.count, 0)).toBe(2);
+        expect(general.topUsers.map(user => user.userId)).toEqual(['42']);
+
+        const bySentence = await repository.getTopUsersBySentenceStats(chatId, 30, 5);
+        expect(bySentence.map(user => user.userId)).toEqual(['42']);
+
+        expect(await repository.getUserViolations('0', chatId)).toEqual([]);
+        expect((await repository.getUserStats('0', chatId)).totalViolations).toBe(0);
+      } finally {
+        d1.sqlite.close();
+      }
     });
   });
 

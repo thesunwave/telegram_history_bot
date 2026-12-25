@@ -1,5 +1,5 @@
-import { insertViolationEvents, type ViolationEvents } from '../features/criminal/violation-events';
-import type { DurableObjectState } from '@cloudflare/workers-types';
+import { violationEventStatements, type ViolationEvents } from '../features/criminal/violation-events';
+import type { D1PreparedStatement, DurableObjectState } from '@cloudflare/workers-types';
 import { Env } from '../core/env';
 import { Logger } from '../core/logger';
 import { normalizeProfanityWord } from '../features/profanity/local-detector';
@@ -697,21 +697,63 @@ export class CountersDO {
       return new Response('Bad request', { status: 400 });
     }
     const { chatId, messageId, userId, violations } = result;
+    const finishCommitted = async () => {
+      // The result's D1 batch already committed rows, aggregates and progress.
+      // Only a transient DO-storage failure can leave the marker behind; sync
+      // the cached totals from the authoritative aggregate instead of adding
+      // the same violation count to them a second time.
+      if (userId) {
+        const totals = await readCriminalCounterTotals(this.env.DB, {
+          chatId, day: result.day, userId,
+        });
+        await this.storage().put(this.totCriminalKey(result.day, userId), totals);
+      }
+      await this.storage().put(this.criminalDoneKey(result.day, messageId), 1);
+    };
     try {
       return await this.state.blockConcurrencyWhile(async () => {
         if (!await this.matchesAcceptance(result)) return new Response('Stale result', { status: 409 });
         const done = this.criminalDoneKey(result.day, messageId);
         if (await this.storage().get(done) !== undefined) return new Response('ok');
-        await insertViolationEvents(this.env.DB, result);
-        if (userId) {
-          await this.incrementCriminalCounters({
-            chatId, userId, day: result.day, messageId: result.messageId, sequence: result.sequence,
-            username: result.username || 'unknown',
-            totalSeverity: violations.reduce((sum, item) => sum + item.severity, 0),
-            violations: violations.map(({ article, severity }) => ({ article, severity, count: 1 })),
-          });
-        } else {
-          await this.storage().put(done, 1);
+        if (await this.hasViolationRows(chatId, messageId)) {
+          await finishCommitted();
+          return new Response('ok');
+        }
+        // Capture the pre-write totals so an aggregate failure rolls back this
+        // attempt's cached increment. A retry then adds the result exactly once.
+        const priorTotals = userId
+          ? await this.readCriminalTotals(chatId, userId, result.day)
+          : null;
+        const statements = violationEventStatements(this.env.DB, result);
+        try {
+          if (userId) {
+            await this.incrementCriminalCounters({
+              chatId, userId, day: result.day, messageId, sequence: result.sequence,
+              username: result.username || 'unknown',
+              totalSeverity: violations.reduce((sum, item) => sum + item.severity, 0),
+              violations: violations.map(({ article, severity }) => ({ article, severity, count: 1 })),
+            }, { violationStatements: statements, strict: true });
+          } else {
+            // Anonymous violations still need durable rows, but no user aggregate.
+            await this.env.DB.batch(statements);
+            await this.storage().put(done, 1);
+          }
+        } catch (error) {
+          if (priorTotals) {
+            await this.storage().put(this.totCriminalKey(result.day, userId as number), priorTotals);
+          }
+          let committed = false;
+          try {
+            committed = await this.hasViolationRows(chatId, messageId);
+          } catch {
+            // A D1 outage also makes the batch failure unrecoverable now; the
+            // restored totals keep the retry from counting it twice.
+          }
+          if (committed) {
+            await finishCommitted();
+            return new Response('ok');
+          }
+          throw error;
         }
         return new Response('ok');
       });
@@ -719,6 +761,15 @@ export class CountersDO {
       logCounterOperationError('criminal', error);
       return new Response('error', { status: 500 });
     }
+  }
+
+  /** True when a previous attempt committed this message's violation rows. */
+  private async hasViolationRows(chatId: number, messageId: number): Promise<boolean> {
+    const { results } = await this.env.DB.prepare(
+      `SELECT 1 AS present FROM criminal_violations
+       WHERE chat_id = ? AND message_id = ? LIMIT 1`
+    ).bind(chatId, messageId).all();
+    return Array.isArray(results) && results.length > 0;
   }
 
   private validateProfanity(p: ProfanityIncrementPayload) {
@@ -1187,7 +1238,10 @@ export class CountersDO {
     return normalizeProfanityWord(rawWord);
   }
 
-  private async incrementCriminalCounters(payload: CriminalIncrementPayload) {
+  private async incrementCriminalCounters(
+    payload: CriminalIncrementPayload,
+    options: { violationStatements?: D1PreparedStatement[]; strict?: boolean } = {},
+  ) {
     const { chatId, userId, username, day, violations, totalSeverity, sequence, messageId } = payload;
     const hasMessageId = Number.isInteger(messageId) && (messageId as number) > 0;
     if (hasMessageId) {
@@ -1225,6 +1279,7 @@ export class CountersDO {
               day,
               violationCount: nextUserCount,
               totalSeverity: nextSeverity,
+              violationStatements: options.violationStatements,
               progress,
             });
             await this.saveProgressState(day, 'criminal', progress.nextState);
@@ -1238,7 +1293,7 @@ export class CountersDO {
             throw new AggregateWriteFailure();
           }
         } catch (e: unknown) {
-          if (e instanceof AggregateWriteFailure) throw e;
+          if (e instanceof AggregateWriteFailure || options.strict) throw e;
           logD1AggregateWriteError('criminal', chatId, e);
         }
       } else {
@@ -1250,8 +1305,10 @@ export class CountersDO {
             day,
             violationCount: nextUserCount,
             totalSeverity: nextSeverity,
+            violationStatements: options.violationStatements,
           });
         } catch (e: unknown) {
+          if (options.strict) throw e;
           logD1AggregateWriteError('criminal', chatId, e);
         }
       }

@@ -4012,7 +4012,11 @@ describe("CriminalCodeAnalyzerDO", () => {
       // Anonymous events also require the CountersDO erasure lock, without a user increment.
       const writes = counterFetch.mock.calls.filter(([url]) => url.endsWith('/criminal-result'));
       expect(writes).toHaveLength(1);
-      expect(JSON.parse(writes[0][1].body)).toMatchObject({ userId: 0, sequence: 82 });
+      expect(JSON.parse(writes[0][1].body)).toMatchObject({
+        userId: 0,
+        sequence: 82,
+        generation: "legacy",
+      });
       expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(
         expect.stringContaining("INSERT INTO criminal_violations")
       );

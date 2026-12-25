@@ -88,6 +88,11 @@ export interface CriminalAggregateWrite {
   violationCount: number;
   /** Exact post-KV user/day severity total. */
   totalSeverity: number;
+  /**
+   * Prepared criminal_violations inserts. Keeping them in this batch makes the
+   * durable rows atomic with the aggregate and progress outcome.
+   */
+  violationStatements?: D1PreparedStatement[];
   /** Present → the write also acks the category as completed. */
   progress?: ProgressResolveInput;
 }
@@ -423,7 +428,7 @@ export async function writeCriminalAggregates(
   input: CriminalAggregateWrite,
 ): Promise<D1Result<unknown>[]> {
   const { chatId, day, userId, username, violationCount, totalSeverity } = input;
-  const statements: D1PreparedStatement[] = [];
+  const statements: D1PreparedStatement[] = [...(input.violationStatements ?? [])];
 
   statements.push(
     db.prepare(USER_DAILY_UPSERT_CRIMINAL).bind(chatId, day, userId, violationCount, totalSeverity),

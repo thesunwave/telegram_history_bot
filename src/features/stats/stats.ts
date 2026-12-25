@@ -1072,7 +1072,7 @@ export async function getTopCriminalUsers(
   const rows = await queryUserTotals(env, chatId, startStr, endStr);
   const sorted = [...rows.entries()]
     .map(([userId, stat]) => [userId, stat.criminal] as [string, number])
-    .filter(([, count]) => count > 0)
+    .filter(([userId, count]) => Number(userId) > 0 && count > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit);
   const names = await queryUsernames(env, chatId, sorted.map(([userId]) => userId));

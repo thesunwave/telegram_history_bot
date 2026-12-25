@@ -1024,6 +1024,98 @@ describe('CountersDO D1 aggregate writes', () => {
       .toEqual([{ user_id: 456 }]);
   });
 
+  it('commits violation rows with the replay aggregate and retries without duplicates or double counts', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 41 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 41, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [
+        { article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+          severity: 3, confidence: 0.9 },
+        { article: '130', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+          severity: 2, confidence: 0.8 },
+      ],
+    };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id, article FROM criminal_violations WHERE chat_id = 123 AND message_id = 41 ORDER BY article');
+    const user = () => rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456');
+
+    harness.failNextBatch = true;
+    expect((await post(counters, '/criminal-result', body)).status).toBe(500);
+    expect(events()).toEqual([]);
+    expect(user()).toEqual([{ criminal_count: 0, criminal_severity: 0 }]);
+
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([
+      { user_id: 456, article: '119' },
+      { user_id: 456, article: '130' },
+    ]);
+    expect(user()).toEqual([{ criminal_count: 2, criminal_severity: 5 }]);
+
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toHaveLength(2);
+    expect(user()).toEqual([{ criminal_count: 2, criminal_severity: 5 }]);
+    expect(rows(harness.sqlite, `SELECT accepted_seq, completed_seq, pending_count
+      FROM stats_daily_pipeline_progress WHERE category='criminal'`))
+      .toEqual([{ accepted_seq: 1, completed_seq: 1, pending_count: 0 }]);
+  });
+
+  it('does not duplicate anonymous violation rows when an insert batch is retried', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 42 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 0, messageId: 42, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 42');
+
+    harness.failNextBatch = true;
+    expect((await post(counters, '/criminal-result', body)).status).toBe(500);
+    expect(events()).toEqual([]);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([{ user_id: 0 }]);
+  });
+
+  it('recovers a committed criminal result whose done marker write failed without counting it twice', async () => {
+    const stateMap = new Map<string, unknown>();
+    const state = makeState(stateMap);
+    const put = state.storage.put.getMockImplementation();
+    let failDonePut = true;
+    state.storage.put.mockImplementation(async (key: string, value: unknown) => {
+      if (failDonePut && key.startsWith('crimDone:')) {
+        failDonePut = false;
+        throw new Error('temporary storage failure');
+      }
+      return put?.(key, value);
+    });
+    const target = new CountersDO(state, doEnv);
+    const response = await post(target, '/inc', basePayload({ messageId: 43 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 43, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+    const user = () => rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456');
+
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(user()).toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 43'))
+      .toEqual([{ user_id: 456 }]);
+    expect(user()).toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+  });
+
   it('refuses a stale replay and resolves only the matching message once', async () => {
     const ack = { chatId: 123, day: '2026-05-07', category: 'criminal', sequence: 1,
       messageId: 31, outcome: 'skipped' };

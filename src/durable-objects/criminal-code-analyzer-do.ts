@@ -1795,7 +1795,7 @@ export class CriminalCodeAnalyzerDO {
         WITH events AS (
           SELECT article, severity, COALESCE(violation_ts, unixepoch(created_at)) AS event_ts
           FROM criminal_violations WHERE chat_id = ?
-          ${userId === null ? '' : 'AND user_id = ?'}
+          ${userId === null ? '' : 'AND user_id = ? AND user_id > 0'}
         )
         SELECT article, COUNT(*) AS violation_count, COUNT(severity) AS rated,
           AVG(severity) AS avg_severity, MAX(severity) AS max_severity,

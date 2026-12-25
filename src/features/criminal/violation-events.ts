@@ -1,4 +1,4 @@
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import type { CriminalViolation } from '../../core/env';
 
 export interface ViolationEvents {
@@ -11,20 +11,27 @@ export interface ViolationEvents {
   textPreview: string | null;
 }
 
-/** Persist the original event time. User zero denotes an anonymous sender. */
-export async function insertViolationEvents(db: D1Database, events: ViolationEvents) {
-  const { chatId, messageId, userId, violations, day: canonicalDay, ts: canonicalTs, textPreview } = events;
-  for (const violation of violations) {
-    const stmt = db.prepare(`
-      INSERT INTO criminal_violations (
-        chat_id, message_id, user_id, article, subarticle, article_title, quote, punishment,
-        severity, confidence, text_preview, decision, evidence_json, target_message_id,
-        context_before, context_after, context_total_messages, created_at, violation_day, violation_ts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), ?, ?)
-    `);
-    const contextWindow = violation.contextWindow;
+const INSERT_VIOLATION_EVENT = `
+  INSERT INTO criminal_violations (
+    chat_id, message_id, user_id, article, subarticle, article_title, quote, punishment,
+    severity, confidence, text_preview, decision, evidence_json, target_message_id,
+    context_before, context_after, context_total_messages, created_at, violation_day, violation_ts
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), ?, ?)
+`;
 
-    await stmt.bind(
+/**
+ * Build one prepared INSERT per violation. User zero denotes an anonymous sender.
+ * Callers that need an atomic durable result append these statements to the same
+ * D1 batch as the aggregate and progress writes.
+ */
+export function violationEventStatements(
+  db: D1Database,
+  events: ViolationEvents,
+): D1PreparedStatement[] {
+  const { chatId, messageId, userId, violations, day: canonicalDay, ts: canonicalTs, textPreview } = events;
+  return violations.map((violation) => {
+    const contextWindow = violation.contextWindow;
+    return db.prepare(INSERT_VIOLATION_EVENT).bind(
       chatId || null,
       messageId || null,
       userId ?? 0,
@@ -45,6 +52,13 @@ export async function insertViolationEvents(db: D1Database, events: ViolationEve
       canonicalTs,
       canonicalDay,
       canonicalTs
-    ).run();
+    );
+  });
+}
+
+/** Persist the original event time. User zero denotes an anonymous sender. */
+export async function insertViolationEvents(db: D1Database, events: ViolationEvents) {
+  for (const statement of violationEventStatements(db, events)) {
+    await statement.run();
   }
 }

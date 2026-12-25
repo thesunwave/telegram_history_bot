@@ -374,7 +374,7 @@ function createAdminStatsD1QueryPlan(
           `SELECT user_id, article, subarticle, article_title, punishment,
                   COUNT(*) AS count, AVG(severity) AS average_severity
            FROM criminal_violations
-           WHERE chat_id = ? AND (
+           WHERE chat_id = ? AND user_id > 0 AND (
              (violation_day IS NOT NULL AND violation_day >= ? AND violation_day <= ?)
              OR (violation_day IS NULL AND date(created_at) >= ? AND date(created_at) <= ?)
            )
@@ -811,7 +811,7 @@ function mapAdminChatStatsFromD1Results(
   let criminalTopUsers: AdminChatStats['criminal']['topUsers'];
   if (range.period === 'custom') {
     criminalTopUsers = users
-      .filter((user) => user.criminal_count > 0)
+      .filter((user) => user.user_id > 0 && user.criminal_count > 0)
       .sort((a, b) => b.criminal_count - a.criminal_count || byIdAsc(a, b))
       .slice(0, TOP_LIMIT)
       .map((user) => ({
@@ -830,7 +830,10 @@ function mapAdminChatStatsFromD1Results(
         lifeSentences: user.lifeSentences,
       }));
     } else {
-      const totalCriminal = users.reduce((sum, user) => sum + user.criminal_count, 0);
+      const totalCriminal = users.reduce(
+        (sum, user) => sum + (user.user_id > 0 ? user.criminal_count : 0),
+        0,
+      );
       if (totalCriminal > 0) {
         // Legacy would fall back to KV count-only here; D1 must not, so surface a
         // safe unavailable instead of silently changing the sentence schema.

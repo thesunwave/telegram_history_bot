@@ -136,6 +136,21 @@ describe('wrapped year reader', () => {
     // Саня wrote 63 messages, everyone above the floor gets a personal block.
     expect(members.map(member => member.userId).sort()).toEqual([501, 502, 503, 504, 505]);
   });
+
+  it('counts anonymous violation details in the group article mix but not as a member', async () => {
+    const d1 = fixture();
+    const insert = d1.sqlite.prepare(`INSERT INTO criminal_violations
+      (user_id, chat_id, article, quote, punishment, severity, confidence, violation_day)
+      VALUES (?,?,?,?,?,?,?,?)`);
+    insert.run(0, chat, '105', 'q', 'пожизненное лишение свободы', 10, 0.9, day(4));
+    insert.run(0, chat, '105', 'q', 'пожизненное лишение свободы', 10, 0.9, day(5));
+
+    const { data, members } = await buildChatWrapped(d1.db, chat, { year: 2026, now: NOW });
+
+    expect(members.some(member => member.userId === 0)).toBe(false);
+    expect(data.criminal?.leader).toMatchObject({ userId: 502, count: 4, years: 8 });
+    expect(data.criminal?.article).toEqual({ article: '105', title: null, count: 2 });
+  });
 });
 
 describe('wrapped snapshots', () => {
