@@ -163,7 +163,7 @@ describe('live achievement progress', () => {
 
     const wednesday = new Date(shiftDay(tuesday, 1) + 'T00:00:00Z');
     expect((await groupProgress(env, chat, group, wednesday)).podcast).toMatchObject({
-      status: 'confirmed', day: monday, conditions: [{ current: 1200 }],
+      status: 'provisional', day: shiftDay(tuesday, 1), conditions: [{ current: 3600 }],
     });
     const nextMonday = new Date(shiftDay(monday, 7) + 'T00:00:00Z');
     expect((await groupProgress(env, chat, group, nextMonday)).podcast.conditions[0].current).toBe(0);
@@ -315,6 +315,40 @@ describe('achievement persistence and calibration', () => {
     expect(await getEnrollment(f.db, chat, person)).toBeNull();
     expect(await listAwards(f.db, chat, person)).toEqual([]);
   });
+  it('advances closed albums with pending or failed language analysis but requires exact base proof', async () => {
+    const f = fixture();
+    const env = withRealCountersDO(f.env);
+    const stub = env.COUNTERS_DO.get(env.COUNTERS_DO.idFromName(String(chat)));
+    const post = (path: string, payload: object) => stub.fetch('https://do/' + path, {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+    const yesterday = shiftDay(new Date().toISOString().slice(0, 10), -1);
+    const first = shiftDay(yesterday, -1);
+    const start = new Date(first + 'T00:00:00Z');
+    await setGroupEnabled(f.db, chat, true, start);
+    await setEnrolled(f.db, chat, person, true, start);
+    for (const [messageId, day] of [[1, first], [2, yesterday]] as const) {
+      expect((await post('inc', { chatId: chat, userId: person, username: 'fixture', day, hour: 6, messageId })).ok).toBe(true);
+    }
+    await post('ack', { chatId: chat, day: yesterday, category: 'criminal', sequence: 1,
+      messageId: 2, outcome: 'failed' });
+    await evaluatePersonal(env, chat, person, first);
+    expect((await getEnrollment(f.db, chat, person))?.last_day).toBe(first);
+    const base = f.sqlite.prepare(`UPDATE stats_daily_pipeline_progress SET completed_seq=?
+      WHERE day=? AND category='base'`);
+    base.run(0, yesterday);
+    expect(await evaluatePersonal(env, chat, person, yesterday)).toBe('waiting');
+    expect((await getEnrollment(f.db, chat, person))?.last_day).toBe(first);
+    base.run(1, yesterday);
+    await evaluatePersonal(env, chat, person, yesterday);
+    expect((await getEnrollment(f.db, chat, person))?.last_day).toBe(yesterday);
+    expect((await listAwards(f.db, chat, person)).map(row => row.badge_id)).toContain('tomorrow');
+    expect(f.rows(`SELECT pending_count,failed_count FROM stats_daily_pipeline_progress
+      WHERE category='criminal' ORDER BY day`)).toEqual([
+      { pending_count: 1, failed_count: 0 }, { pending_count: 0, failed_count: 1 },
+    ]);
+  });
+
   it('checks a complete 42-day live album in two bounded DO calls', async () => {
     const f = fixture();
     const env = withRealCountersDO(f.env);

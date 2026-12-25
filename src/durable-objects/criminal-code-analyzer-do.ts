@@ -24,6 +24,8 @@ import {
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { ProviderFactory } from '../core/providers/provider-factory';
 import type { AIProvider } from '../core/providers/ai-provider';
+import { sendProgressAck } from '../features/stats/progress-ack';
+import type { ProgressOutcome } from '../features/stats/pipeline-progress';
 import { criminalPrefilter } from '../features/criminal/prefilter';
 import {
   detectLocalProfanity,
@@ -164,6 +166,11 @@ export class CriminalCodeAnalyzerDO {
         });
       }
 
+      // Retained events are readable even when the AI provider is unavailable.
+      if (path === '/stats' && request.method === 'GET') {
+        return await this.handleStatsRequest(request);
+      }
+
       await this.initialize();
 
       // 🔍 Single message analysis
@@ -192,11 +199,6 @@ export class CriminalCodeAnalyzerDO {
         return this.blockConcurrencyWhile(async () => {
           return await this.handleBatchAnalyzeRequest(request);
         });
-      }
-
-      // 📈 Get statistics
-      if (path === '/stats' && request.method === 'GET') {
-        return await this.handleStatsRequest(request);
       }
 
       // 🗑️ Clear cache
@@ -579,7 +581,7 @@ export class CriminalCodeAnalyzerDO {
     }
   }
 
-  private async flushQueue(reason: string): Promise<void> {
+  private async flushQueue(reason: 'alarm' | 'batch-size'): Promise<void> {
     const generation = this.forgetGeneration;
     const forgotten = () => generation !== this.forgetGeneration;
     const queue = await this.loadQueue();
@@ -593,20 +595,49 @@ export class CriminalCodeAnalyzerDO {
     if (!(await this.isAnalysisAllowed()) ||
         !(await readChatSettings(this.env, queue[0].chatId, { fresh: true })).criminalEnabled) {
       if (forgotten()) return;
-      await this.saveQueue([]);
-      for (const task of queue) {
+      const skipped = await this.claimQueue(reason, queue.length, forgotten);
+      for (const task of skipped) {
+        if (forgotten()) return;
         await this.ackCriminalOutcome(task, 'skipped');
+        if (forgotten()) return;
         await this.ackProfanityOutcome(task, 'skipped');
       }
       return;
     }
 
-    const batchSize = this.getNumberEnv('CRIMINAL_QUEUE_BATCH_SIZE', 5);
-    const batch = queue.slice(0, batchSize);
-    const remaining = queue.slice(batch.length);
-    if (forgotten()) return;
-    await this.saveQueue(remaining);
+    const size = Math.min(queue.length, this.getNumberEnv('CRIMINAL_QUEUE_BATCH_SIZE', 5));
+    const batch = await this.claimQueue(reason, size, forgotten);
+    if (!batch.length || forgotten()) return;
+    try {
+      await this.processBatch(batch, forgotten);
+    } catch (error) {
+      // A claimed batch cannot be replayed safely after partial writes. CountersDO ignores
+      // duplicate terminal outcomes, so only unresolved sequences transition to failed.
+      console.error('Criminal batch interrupted', { op: 'flushQueue', errorClass: safeErrorClass(error) });
+      for (const task of batch) {
+        if (forgotten()) return;
+        await this.ackCriminalOutcome(task, 'failed');
+        if (forgotten()) return;
+        await this.ackProfanityOutcome(task, 'failed');
+      }
+    }
+  }
 
+  /** Policy reads yield to /enqueue. Claim only the checked prefix of the latest queue. */
+  private async claimQueue(reason: 'alarm' | 'batch-size', size: number, forgotten: () => boolean) {
+    const claim = async () => {
+      if (forgotten()) return [];
+      const current = await this.loadQueue();
+      const remaining = current.slice(size);
+      if (remaining.length) await this.scheduleQueueAlarm(0);
+      await this.saveQueue(remaining);
+      return current.slice(0, size);
+    };
+    // Inline flushes already run under the enqueue lock. Keep AI work outside the alarm lock.
+    return reason === 'alarm' ? await this.blockConcurrencyWhile(claim) : await claim();
+  }
+
+  private async processBatch(batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean) {
     const prepared = await Promise.all(batch.map(async (task, index): Promise<CriminalPrefilterBatchItem> => ({
       id: String(index),
       task,
@@ -744,10 +775,6 @@ export class CriminalCodeAnalyzerDO {
         await this.ackCriminalOutcome(task, 'zero');
       }
     }
-
-    if (remaining.length > 0) {
-      await this.scheduleQueueAlarm(0);
-    }
   }
 
   private async buildContextInput(task: QueuedCriminalAnalysisTask): Promise<CriminalContextAnalysisInput> {
@@ -788,70 +815,12 @@ export class CriminalCodeAnalyzerDO {
     return detectLocalProfanity(text);
   }
 
-  private async ackProfanityOutcome(
-    task: QueuedCriminalAnalysisTask,
-    outcome: 'completed' | 'zero' | 'skipped' | 'failed',
-  ): Promise<void> {
-    if (task.sequence === undefined || !task.day) return;
-    try {
-      const id = this.env.COUNTERS_DO.idFromName(String(task.chatId));
-      const response = await this.env.COUNTERS_DO.get(id).fetch('https://do/ack', {
-        method: 'POST',
-        body: JSON.stringify({
-          chatId: task.chatId,
-          day: task.day,
-          category: 'profanity',
-          messageId: task.messageId,
-          sequence: task.sequence,
-          outcome,
-        }),
-      });
-      if (!response.ok) {
-        console.warn('Ack to CountersDO returned non-OK status', {
-          op: 'ack',
-          category: 'profanity',
-          outcome,
-          status: response.status,
-        });
-      }
-    } catch {
-      // Best-effort ack; never break the analysis pipeline.
-    }
+  private ackProfanityOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
+    return sendProgressAck(this.env, task, 'profanity', outcome);
   }
 
-  /**
-   * Best-effort acknowledgement of a criminal terminal branch to CountersDO.
-   * Ack failures never break the analysis pipeline.
-   */
-  private async ackCriminalOutcome(
-    task: QueuedCriminalAnalysisTask,
-    outcome: 'completed' | 'zero' | 'skipped' | 'failed',
-  ): Promise<void> {
-    if (task.sequence === undefined || !task.day) return;
-    try {
-      const id = this.env.COUNTERS_DO.idFromName(String(task.chatId));
-      const response = await this.env.COUNTERS_DO.get(id).fetch('https://do/ack', {
-        method: 'POST',
-        body: JSON.stringify({
-          chatId: task.chatId,
-          day: task.day,
-          category: 'criminal',
-          messageId: task.messageId,
-          sequence: task.sequence,
-          outcome,
-        }),
-      });
-      if (!response.ok) {
-        console.warn('Ack to CountersDO returned non-OK status', {
-          op: 'ack',
-          category: 'criminal',
-          outcome,
-          status: response.status,
-        });
-      }
-    } catch {
-      // Best-effort ack; never break the analysis pipeline.
-    }
+  private ackCriminalOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
+    return sendProgressAck(this.env, task, 'criminal', outcome);
   }
 
   private async isProfanityAnalysisEnabled(chatId: number): Promise<boolean> {
@@ -1763,41 +1732,38 @@ export class CriminalCodeAnalyzerDO {
   private async handleStatsRequest(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url);
-      const chatId = url.searchParams.get('chatId');
-      const period = url.searchParams.get('period') || '7d';
-
-      let query = `
-        SELECT 
-          article,
-          COUNT(*) as violation_count,
-          AVG(severity) as avg_severity,
-          MAX(severity) as max_severity,
-          MIN(created_at) as first_seen,
-          MAX(created_at) as last_seen
-        FROM violation_stats 
-        WHERE created_at >= datetime('now', '-${getPeriodDays(period)} days')
-      `;
-
-      const params: any[] = [];
-      if (chatId) {
-        query += ' AND chat_id = ?';
-        params.push(parseInt(chatId));
+      const chatId = Number(url.searchParams.get('chatId'));
+      const userId = url.searchParams.has('userId') ? Number(url.searchParams.get('userId')) : null;
+      if (!Number.isSafeInteger(chatId) || !chatId ||
+          (userId !== null && (!Number.isSafeInteger(userId) || userId <= 0))) {
+        return Response.json({ error: 'Invalid chat or user' }, { status: 400 });
       }
-
-      query += ' GROUP BY article ORDER BY violation_count DESC';
-
-      const stmt = this.env.DB.prepare(query);
-      const stats = await stmt.bind(...params).all();
-
+      const days = getPeriodDays(url.searchParams.get('period') || '7d');
+      const params = userId === null ? [chatId, days] : [chatId, userId, days];
+      const { results } = await this.env.DB.prepare(`
+        WITH events AS (
+          SELECT article, severity, COALESCE(violation_ts, unixepoch(created_at)) AS event_ts
+          FROM criminal_violations WHERE chat_id = ?
+          ${userId === null ? '' : 'AND user_id = ?'}
+        )
+        SELECT article, COUNT(*) AS violation_count, COUNT(severity) AS rated,
+          AVG(severity) AS avg_severity, MAX(severity) AS max_severity,
+          datetime(MIN(event_ts), 'unixepoch') AS first_seen,
+          datetime(MAX(event_ts), 'unixepoch') AS last_seen
+        FROM events WHERE event_ts BETWEEN unixepoch('now') - ? * 86400 AND unixepoch('now')
+        GROUP BY article ORDER BY violation_count DESC, article`)
+        .bind(...params).all<{ violation_count: number; rated: number; avg_severity: number | null }>();
+      const rated = results.reduce((sum, row) => sum + row.rated, 0);
+      const severity = results.reduce((sum, row) => sum + row.rated * (row.avg_severity ?? 0), 0);
       const userStats = {
-        totalViolations: stats.results?.reduce((sum: number, stat: any) => sum + stat.violation_count, 0) || 0,
-        avgSeverity: stats.results?.reduce((sum: number, stat: any) => sum + stat.avg_severity, 0) / (stats.results?.length || 1) || 0,
-        topViolations: stats.results?.slice(0, 5) || []
+        totalViolations: results.reduce((sum, row) => sum + row.violation_count, 0),
+        avgSeverity: rated ? severity / rated : 0,
+        topViolations: results.slice(0, 5),
       };
 
       return new Response(
         JSON.stringify({
-          stats: stats.results || [],
+          stats: results,
           userStats
         }),
         { headers: { 'Content-Type': 'application/json' } }
@@ -1808,7 +1774,7 @@ export class CriminalCodeAnalyzerDO {
         errorClass: safeErrorClass(error),
       });
       return new Response(
-        JSON.stringify({ error: 'Failed to get statistics', details: error.message }),
+        JSON.stringify({ error: 'Failed to get statistics' }),
         { status: 500, headers: { 'Content-Type': 'application/json' } }
       );
     }

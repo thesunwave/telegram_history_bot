@@ -70,13 +70,20 @@ async function personalStep(env: Env, today: string, now: number) {
       JOIN achievement_groups g USING(chat_id) WHERE g.enabled=1 AND e.enabled=1 AND e.start_day<=?
       AND e.next_album_check<=? AND (e.last_day IS NULL OR e.last_day<?)
       ORDER BY e.next_album_check,e.chat_id,e.user_id LIMIT 3)
-    RETURNING chat_id,user_id,start_day,last_day`)
+    RETURNING chat_id,user_id,start_day,last_day,generation`)
     .bind(now + SHORT_LEASE, yesterday, now, yesterday)
-    .all<{ chat_id: number; user_id: number; start_day: string; last_day: string | null }>();
+    .all<{ chat_id: number; user_id: number; start_day: string; last_day: string | null; generation: string }>();
   for (const album of due.results) {
     const day = album.last_day ? shiftDay(album.last_day, 1) : album.start_day;
     try {
-      await evaluatePersonal(env, album.chat_id, album.user_id, day);
+      const result = await evaluatePersonal(env, album.chat_id, album.user_id, day);
+      if (result === 'waiting') {
+        // Only defer our own lease. A concurrent reset or successful evaluation wins.
+        await env.DB.prepare(`UPDATE achievement_enrollments SET next_album_check=?
+          WHERE chat_id=? AND user_id=? AND generation=? AND last_day IS ? AND next_album_check=?`)
+          .bind(now + HOUR, album.chat_id, album.user_id, album.generation, album.last_day,
+            now + SHORT_LEASE).run();
+      }
     } catch (error) {
       const errorClass = error instanceof Error
         ? [TypeError, RangeError, SyntaxError, ReferenceError].find(type => error instanceof type)?.name ?? 'Error'

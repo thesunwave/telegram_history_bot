@@ -6,7 +6,7 @@
 
 ![History Bot admin dashboard: messages, active members, voice and video stats, messages per day and activity by hour](docs/images/admin-overview.jpg)
 
-[Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. Operators can announce ready recaps in selected groups with a direct link.
+[Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. Unpublished recaps refresh daily during the season. Announcing a recap freezes the group and personal stories.
 
 Once added, use `/help` to see commands and `/top` or `/activity_week` for group statistics. Statistics build up from messages the bot is allowed to receive; it cannot reconstruct messages sent before it joined. Bot privacy settings may affect which group messages Telegram delivers.
 
@@ -269,7 +269,8 @@ The earliest holder of a personal or conversation badge in a group gets an insta
 card in the group as its first finder (**первооткрыватель**). Everyone who earns the same
 badge later gets it quietly, without a group post; it shows in their album and `/profile`. Cards are on by default. An administrator can toggle **Карточки наград** in the group's
 `/achievements` menu. Enabling cards applies to future awards only.
-Daily badges count verified days from the next UTC midnight. Personal badges cover
+Daily badges count verified days from the next UTC midnight. Activity badges rely on
+verified message and media counters even when text analysis is still pending. Personal badges cover
 participation, time of day, voice and video notes, manual channel reposts and returning to the chat.
 The album owner can open it and choose a badge to share. Pausing keeps unlocks, and
 deleting an album removes that person's achievement progress and awards for that group.

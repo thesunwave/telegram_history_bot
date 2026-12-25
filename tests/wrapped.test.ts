@@ -165,6 +165,24 @@ describe('wrapped snapshots', () => {
     expect(await readWrapped(d1.db, -5, 2026, viewer, { profanity: true, criminal: true })).toBeNull();
   });
 
+  it.each(['sending', 'sent'])('freezes group and personal stories even if a build races %s', async state => {
+    const d1 = fixture();
+    const env = { DB: d1.db };
+    await runWrappedSnapshots(env, NOW);
+    const snapshot = () => [
+      d1.rows('SELECT build_id,built_through,data_json FROM wrapped_snapshots'),
+      d1.rows('SELECT * FROM wrapped_member_snapshots ORDER BY user_id'),
+    ];
+    const published = snapshot();
+    d1.sqlite.prepare('UPDATE wrapped_snapshots SET announcement_state=?').run(state);
+    d1.sqlite.exec('UPDATE stats_daily_user SET message_count=message_count+1');
+    const tomorrow = new Date('2026-12-16T01:00:00Z');
+    expect(await runWrappedSnapshots(env, tomorrow)).toEqual({ built: 0 });
+    // The conflict guard must work even when the candidate was selected before the send.
+    expect(await storeWrappedSnapshot(d1.db, chat, 2026, '2026-12-15', tomorrow)).toBe(0);
+    expect(snapshot()).toEqual(published);
+  });
+
   it('drops a build when the stats are erased while it runs', async () => {
     const d1 = fixture();
     const db = d1.db;
@@ -210,11 +228,8 @@ describe('wrapped snapshots', () => {
       VALUES (?, '2026-12-14', 'profanity', 1, 0, 1, 0, 0, 0)`);
     pending.run(-1);
     pending.run(-2);
-    let built = 0;
-    for (let run = 0; run < 3; run++) {
-      built += (await runWrappedSnapshots({ DB: d1.db } as Env, new Date(NOW.getTime() + run * 300_000), 1)).built;
-    }
-    expect(built).toBe(1);
+    // The single daily run must still find the available group.
+    expect(await runWrappedSnapshots({ DB: d1.db }, NOW, 1)).toEqual({ built: 1 });
     expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([{ chat_id: -3 }]);
   });
 

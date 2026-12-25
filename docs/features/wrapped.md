@@ -4,13 +4,16 @@ A stories-style recap of a group's year in the dashboard: `/admin/wrapped?chatId
 
 ## How it is built
 
-- A background step in the 5-minute cron (`runWrappedSnapshots`) builds snapshots in
+- The 01:00 UTC cron slot runs `runWrappedSnapshots` once a day in
   December (current year) and January (the year just closed).
 - Each snapshot covers January 1 up to yesterday (UTC) and never past December 31.
-  A group is rebuilt at most once a day; a snapshot through December 31 is final.
+  Once a group announcement is sent, both group and personal snapshots are frozen.
+  The same applies during delivery or when delivery is uncertain (`sending`).
+  Unpublished snapshots through December 31 are final. Explicitly queued announcements
+  are still checked every five minutes, independently of the daily build.
 - Only groups with enough activity get one: at least 1000 messages, 3 members and
   30 active days in the year (`WRAPPED_MIN`).
-- Groups are taken from a stalest-first queue whose starting point moves every run, so a
+- Up to two groups are built per day. The starting point rotates daily so a
   group that keeps failing or waiting can't hold up the rest. A group waits while any day
   that ended less than two days ago still has pending asynchronous counts
   (`stats_daily_pipeline_progress.pending_count`).

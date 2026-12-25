@@ -888,10 +888,14 @@ export default {
       } catch {
         Logger.warn('Chat erasure continuation unavailable', { op: 'chatErasure' });
       }
-      try {
-        await runWrappedSnapshots(env, new Date(event.scheduledTime));
-      } catch {
-        Logger.warn('Wrapped snapshots unavailable', { op: 'wrapped' });
+      // Use the scheduled slot, even when dispatch is delayed. Announcements run independently.
+      const scheduledAt = new Date(event.scheduledTime);
+      if (scheduledAt.getUTCHours() === 1 && scheduledAt.getUTCMinutes() === 0) {
+        try {
+          await runWrappedSnapshots(env, scheduledAt);
+        } catch {
+          Logger.warn('Wrapped snapshots unavailable', { op: 'wrapped' });
+        }
       }
       try {
         await sendQueuedWrappedAnnouncements(env);
