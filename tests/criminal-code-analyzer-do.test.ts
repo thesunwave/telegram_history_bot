@@ -305,6 +305,23 @@ describe("CriminalCodeAnalyzerDO", () => {
     expect(pref).not.toHaveBeenCalled();
   });
 
+  it('stops before spending AI budget when erasure wins during profanity recording', async () => {
+    const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+    const task = { text: 'fixture', chatId: 12345, messageId: 1, userId: 55, day: '2026-10-16',
+      sequence: 1, ts: 1792100000, enqueuedAt: Date.now(), reasons: ['semantic_prefilter'] };
+    mockState.storage.get.mockResolvedValue([task]);
+    vi.spyOn(instance as any, 'buildContextInput').mockResolvedValue({});
+    vi.spyOn(instance as any, 'runSemanticPrefilterBatch')
+      .mockResolvedValue(new Map([['0', { shouldAnalyze: true }]]));
+    vi.spyOn(instance as any, 'recordProfanityCountersFromAnalysis').mockImplementation(async () => {
+      await instance.fetch(new Request('https://do/forget', { method: 'POST' }));
+      return null;
+    });
+    const budget = vi.spyOn(instance as any, 'canSpendFinalAnalysisRequest').mockResolvedValue(false);
+    await instance.alarm();
+    expect(budget).not.toHaveBeenCalled();
+  });
+
   it('keeps new work enqueued while the alarm waits for the policy read', async () => {
     const task = { text: 'fixture', chatId: 12345, messageId: 1, userId: 55, day: '2026-10-16',
       sequence: 1, ts: 1792100000, enqueuedAt: Date.now(), reasons: ['semantic_prefilter'] };

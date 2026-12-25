@@ -14,8 +14,14 @@ analysis and an earlier wake-up takes precedence. Retries only call
 `/ack-replay`. CountersDO checks both the chat generation and the original
 message-to-sequence mapping inside the same lock as completion. The first
 increment after erasure creates a fresh generation even if the message ID and
-sequence are reused. Legacy tasks without a generation can still acknowledge
-directly but cannot enter the durable retry queue. Repeated successful acknowledgements are harmless.
+sequence are reused. Positive profanity and violation results carry the same
+generation and are checked under the counter write lock.
+
+Persisted analyzer tasks from before the upgrade use a legacy marker. CountersDO
+accepts those retries only for matching messages allocated before the first
+generation-aware increment of that UTC day. Erasure clears the mapping and the
+next allocation starts a new range at sequence one. Repeated successful
+acknowledgements are harmless.
 A permanent rejection ends retries, including HTTP 409 for a stale mapping.
 Chat erasure clears the queue and alarm. An analyzer alarm captures the local
 erasure generation before processing and checks it inside the enqueue transaction.

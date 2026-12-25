@@ -7,6 +7,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { handleUpdate, recordMessage, getTextMessage } from '../src/api/update';
 import { ViolationHandler } from '../src/features/stats/violation-handler';
 import { sendMessage } from '../src/core/telegram';
+import type { ExecutionContext } from '@cloudflare/workers-types';
+import { ProfanityAnalyzer } from '../src/features/profanity/profanity';
+import { ProviderFactory } from '../src/core/providers/provider-factory';
 import type { Env } from '../src/core/env';
 import type { ViolationAnalysis } from '../src/core/models/statistics';
 
@@ -426,6 +429,34 @@ describe('Telegram Integration Tests', () => {
   });
 
   describe('Acknowledgement non-2xx detection', () => {
+    it('carries the original generation into a positive profanity mutation', async () => {
+      const generation = crypto.randomUUID();
+      const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ ok: true, sequence: 7, generation }));
+      const env = { ...mockEnv, RAW_MESSAGE_STORAGE_MODE: 'stats_only',
+        ENABLE_CRIMINAL_ANALYSIS: false, ENABLE_PROFANITY_ANALYSIS: true,
+        COUNTERS_DO: { idFromName: String, get: () => ({ fetch }) },
+      } as unknown as Env;
+      const provider = vi.spyOn(ProviderFactory, 'createProvider')
+        .mockReturnValue({} as ReturnType<typeof ProviderFactory.createProvider>);
+      const analyze = vi.spyOn(ProfanityAnalyzer.prototype, 'analyzeMessage')
+        .mockResolvedValue({ totalCount: 1, words: [{ word: 'fixture', positions: [0] }] } as Awaited<ReturnType<ProfanityAnalyzer['analyzeMessage']>>);
+      const pending: Promise<unknown>[] = [];
+      vi.stubEnv('NODE_ENV', 'development');
+      try {
+        await recordMessage({ message_id: 42, chat: { id: -555 }, from: { id: 33 },
+          text: 'fixture', date: Math.floor(Date.now() / 1000) }, env,
+          { waitUntil: (p: Promise<unknown>) => { pending.push(p); } } as ExecutionContext);
+        await Promise.all(pending);
+        const call = fetch.mock.calls.find(([url]) => url.endsWith('/profanity'));
+        expect(JSON.parse(String(call?.[1].body))).toMatchObject({ generation, sequence: 7, messageId: 42 });
+      } finally {
+        vi.unstubAllEnvs();
+        analyze.mockRestore();
+        provider.mockRestore();
+      }
+    });
+
     it('ackProgress detects a non-2xx /ack response and logs safe metadata only', async () => {
       const generation = crypto.randomUUID();
       const defer = vi.fn(async (_url: string, _init: RequestInit) => new Response('queued', { status: 202 }));

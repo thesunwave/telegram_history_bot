@@ -115,6 +115,7 @@ export interface IncrementPayload {
 }
 
 export interface ProfanityIncrementPayload {
+  generation?: string;
   chatId: number;
   userId: number;
   username: string;
@@ -131,6 +132,7 @@ export interface ProfanityIncrementPayload {
 }
 
 export interface CriminalIncrementPayload {
+  generation?: string;
   chatId: number;
   userId: number;
   username: string;
@@ -512,7 +514,12 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.incrementProfanityCounters(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) return false;
+          await this.incrementProfanityCounters(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale result', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('profanity', err);
         return new Response('error', { status: 500 });
@@ -527,7 +534,12 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.incrementCriminalCounters(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) return false;
+          await this.incrementCriminalCounters(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale result', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('criminal', err);
         return new Response('error', { status: 500 });
@@ -543,16 +555,8 @@ export class CountersDO {
       }
       try {
         const accepted = await this.state.blockConcurrencyWhile(async () => {
-          // A delayed replay can cross /forget and collide with a newly allocated sequence.
-          if (endpoint === '/ack-replay' || payload.generation !== undefined) {
-            if (!payload.generation ||
-                payload.generation !== await this.storage().get<string>('ackGeneration')) return false;
-            const { messageId, day, sequence } = payload;
-            if (!messageId || !sequence ||
-                await this.storage().get<number>(this.msgSeqKey(day, messageId)) !== sequence) {
-              return false;
-            }
-          }
+          if ((endpoint === '/ack-replay' || payload.generation !== undefined) &&
+              !await this.matchesAcceptance(payload)) return false;
           await this.ackProgress(payload);
           return true;
         });
@@ -663,6 +667,21 @@ export class CountersDO {
       if (value !== undefined && (!Number.isInteger(value) || value < 0))
         throw new Error('invalid media metric');
     }
+  }
+
+  /** Called under the same lock as the mutation, including after chat erasure. */
+  private async matchesAcceptance(
+    { day, messageId, sequence, generation }: Pick<ProgressAckPayload, 'day' | 'messageId' | 'sequence' | 'generation'>,
+  ): Promise<boolean> {
+    if (!messageId || !sequence || !generation) return false;
+    if (await this.storageGetNumber(this.msgSeqKey(day, messageId)) !== sequence) return false;
+    if (generation === 'legacy') {
+      // Unmodified pre-upgrade days have no boundary. After /forget the very
+      // first acceptance writes a boundary of 1 before recreating any mapping.
+      const first = await this.storage().get<number>(`generationStart:${day}`);
+      return first === undefined || sequence < first;
+    }
+    return generation === await this.storage().get<string>('ackGeneration');
   }
 
   private validateProfanity(p: ProfanityIncrementPayload) {
@@ -782,6 +801,10 @@ export class CountersDO {
 
     const currentSeq = await this.storageGetNumber(this.seqKey(day));
     sequence = currentSeq + 1;
+    const boundary = `generationStart:${day}`;
+    if (await this.storage().get<number>(boundary) === undefined) {
+      await this.storage().put(boundary, sequence);
+    }
     // Integrity fence: arm and persist the all-category base D1 attempt BEFORE
     // any acceptance becomes durable (sequence, message->sequence map, proof
     // marker, running totals, D1 work). A crash after arm but before acceptance
@@ -1441,6 +1464,7 @@ export class CountersDO {
         if (batchData.profanity && Array.isArray(batchData.profanity)) {
           for (const payload of batchData.profanity) {
             this.validateProfanity(payload);
+            if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) continue;
             await this.incrementProfanityCounters(payload);
           }
         }
@@ -1449,6 +1473,7 @@ export class CountersDO {
         if (batchData.criminal && Array.isArray(batchData.criminal)) {
           for (const payload of batchData.criminal) {
             this.validateCriminal(payload);
+            if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) continue;
             await this.incrementCriminalCounters(payload);
           }
         }

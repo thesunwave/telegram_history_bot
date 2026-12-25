@@ -959,6 +959,40 @@ describe('CountersDO D1 aggregate writes', () => {
     expect((await replay(after.generation)).status).toBe(200);
   });
 
+  it('allows legacy retries only within the pre-upgrade sequence range', async () => {
+    const day = '2026-05-07';
+    const state = makeState(new Map<string, unknown>([
+      [`seq:${day}`, 1], [`msgseq:${day}:31`, 1],
+    ]));
+    const target = new CountersDO(state, { ...doEnv, DB: undefined });
+    const ack = { day, chatId: 123, category: 'criminal', sequence: 1,
+      messageId: 31, outcome: 'zero', generation: 'legacy' };
+    await post(target, '/inc', basePayload({ messageId: 32 }));
+    expect((await post(target, '/ack-replay', ack)).status).toBe(200);
+    expect((await post(target, '/forget', { chatId: 123 })).status).toBe(200);
+    await post(target, '/inc', basePayload({ messageId: 31 }));
+    expect((await post(target, '/ack-replay', ack)).status).toBe(409);
+  });
+
+  it('rejects positive results from an erased generation before writing counters', async () => {
+    const state = makeState();
+    const target = new CountersDO(state, { ...doEnv, DB: undefined });
+    const accept = async () => (await (await post(target, '/inc',
+      basePayload({ messageId: 31 }))).json()) as { generation: string };
+    const previous = await accept();
+    await post(target, '/forget', { chatId: 123 });
+    const current = await accept();
+    const body = { chatId: 123, userId: 456, username: 'test', day: '2026-05-07',
+      messageId: 31, sequence: 1, generation: previous.generation };
+    const profanity = { ...body, count: 1, words: [{ word: 'заебал', count: 1 }] };
+    const criminal = { ...body, violations: [{ article: '1', count: 1, severity: 1 }], totalSeverity: 1 };
+    state.storage.put.mockClear();
+    expect((await post(target, '/profanity', profanity)).status).toBe(409);
+    expect((await post(target, '/criminal', criminal)).status).toBe(409);
+    expect(state.storage.put).not.toHaveBeenCalled();
+    expect((await post(target, '/profanity', { ...profanity, generation: current.generation })).status).toBe(200);
+  });
+
   it('refuses a stale replay and resolves only the matching message once', async () => {
     const ack = { chatId: 123, day: '2026-05-07', category: 'criminal', sequence: 1,
       messageId: 31, outcome: 'skipped' };

@@ -650,7 +650,10 @@ export class CriminalCodeAnalyzerDO {
       const remaining = current.slice(size);
       if (remaining.length) await this.scheduleQueueAlarm(0);
       await this.saveQueue(remaining);
-      return current.slice(0, size);
+      // A persisted pre-upgrade task has no token. CountersDO checks its
+      // sequence against the first allocation made by the upgraded worker.
+      return current.slice(0, size).map(task => task.sequence && task.generation === undefined
+        ? { ...task, generation: 'legacy' } : task);
     };
     // Inline flushes already run under the enqueue lock. Keep AI work outside the alarm lock.
     return reason === 'alarm' ? await this.blockConcurrencyWhile(claim) : await claim();
@@ -708,6 +711,7 @@ export class CriminalCodeAnalyzerDO {
           await this.ackProfanityOutcome(task, 'zero', forgotten);
         }
       }
+      if (forgotten()) return;
       if (!semanticPrefilter.shouldAnalyze) {
         console.log('Criminal semantic prefilter skipped RAG', {
           op: 'prefilterSkip',
@@ -716,7 +720,9 @@ export class CriminalCodeAnalyzerDO {
         continue;
       }
 
-      if (!(await this.canSpendFinalAnalysisRequest())) {
+      const canSpend = await this.canSpendFinalAnalysisRequest();
+      if (forgotten()) return;
+      if (!canSpend) {
         await this.recordDailyCounter(this.getSkippedFinalAnalysisUsageKey());
         console.warn('Criminal final analysis skipped by daily cap', {
           op: 'criminalSkip',
@@ -730,6 +736,7 @@ export class CriminalCodeAnalyzerDO {
       if (this.getCriminalProviderName() === 'openrouter') {
         await this.waitForFinalAnalysisInterval();
       }
+      if (forgotten()) return;
       let result: CriminalAnalysisResult;
       try {
         result = await this.performContextualAnalysis({
@@ -758,7 +765,8 @@ export class CriminalCodeAnalyzerDO {
             task.username,
             task.day,
             task.sequence,
-            task.ts
+            task.ts,
+            task.generation
           );
         } catch (e: unknown) {
           storeError = e;
@@ -929,6 +937,7 @@ export class CriminalCodeAnalyzerDO {
           count,
           words,
           sequence: input.sequence ?? input.task.sequence,
+          generation: input.task.generation,
           messageId: input.task.messageId,
         }),
       });
@@ -2581,7 +2590,8 @@ export class CriminalCodeAnalyzerDO {
     username?: string,
     day?: string,
     sequence?: number,
-    ts?: number
+    ts?: number,
+    generation?: string
   ): Promise<void> {
     try {
       const storePreviewRaw = (this.env as any).CRIMINAL_STORE_TEXT_PREVIEW;
@@ -2658,6 +2668,7 @@ export class CriminalCodeAnalyzerDO {
             violations,
             totalSeverity,
             sequence,
+            generation,
             messageId,
           };
 

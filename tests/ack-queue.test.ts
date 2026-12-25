@@ -174,6 +174,23 @@ describe('durable acknowledgement delivery', () => {
     expect(await storage.getAlarm()).toBeNull();
   });
 
+  it('retries persisted pre-upgrade tasks without borrowing a current generation', async () => {
+    const { instance, data, send, tick } = harness();
+    data.set('criminal_analysis_queue', [{ ...identity, generation: undefined, text: 'private' }]);
+    vi.spyOn(instance as unknown as { initialize(): Promise<void> }, 'initialize')
+      .mockResolvedValue(undefined);
+    vi.spyOn(instance as unknown as { isAnalysisAllowed(): Promise<boolean> }, 'isAnalysisAllowed')
+      .mockResolvedValue(false);
+    await instance.alarm();
+    send.mockClear().mockResolvedValue(new Response('ok'));
+    await tick();
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toBe('https://do/ack-replay');
+      expect(JSON.parse(String(init.body)).generation).toBe('legacy');
+    }
+  });
+
   it('rejects malformed entries before persisting them', async () => {
     const { data, post } = harness();
     const res = await post('https://do/defer-ack', {

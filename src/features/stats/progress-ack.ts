@@ -23,7 +23,7 @@ export function parseProgressAck(input: unknown): ProgressAck | undefined {
   if (!Number.isSafeInteger(chatId) || !chatId || typeof day !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(sequence) || sequence < 1 ||
       (!messageId || !Number.isSafeInteger(messageId) || messageId < 1) ||
-      typeof generation !== 'string' || !/^[a-f0-9-]{36}$/.test(generation) ||
+      typeof generation !== 'string' || (generation !== 'legacy' && !/^[a-f0-9-]{36}$/.test(generation)) ||
       (category !== 'criminal' && category !== 'profanity') ||
       !['zero', 'skipped', 'failed', 'completed'].includes(outcome)) return;
   return { chatId, day, messageId, sequence, generation, category, outcome };

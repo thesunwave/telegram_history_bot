@@ -489,6 +489,7 @@ async function analyzeProfanityAsync(
           count: profanityResult.totalCount,
           words,
           sequence,
+          generation,
           messageId: msg.message_id,
         }),
       });
