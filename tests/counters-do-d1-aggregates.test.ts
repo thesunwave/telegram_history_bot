@@ -935,6 +935,21 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(base.completed_seq).toBe(2);
   });
 
+  it('refuses a stale replay and resolves only the matching message once', async () => {
+    const ack = { chatId: 123, day: '2026-05-07', category: 'criminal', sequence: 1,
+      messageId: 31, outcome: 'skipped' };
+    expect((await post(counters, '/ack-replay', ack)).status).toBe(409);
+    await post(counters, '/inc', basePayload({ messageId: 32 }));
+    expect((await post(counters, '/ack-replay', ack)).status).toBe(409);
+    const progress = () => rows(harness.sqlite, `SELECT completed_seq, pending_count
+      FROM stats_daily_pipeline_progress WHERE category='criminal'`);
+    expect(progress()).toEqual([{ completed_seq: 0, pending_count: 1 }]);
+    for (let i = 0; i < 2; i++) {
+      expect((await post(counters, '/ack-replay', { ...ack, messageId: 32 })).status).toBe(200);
+      expect(progress()).toEqual([{ completed_seq: 1, pending_count: 0 }]);
+    }
+  });
+
   it('/ack advances contiguous completion for zero and skipped outcomes', async () => {
     await post(counters, '/inc', basePayload({ messageId: 31 }));
     await post(counters, '/ack', {

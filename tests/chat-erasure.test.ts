@@ -193,8 +193,15 @@ describe('eraseChat', () => {
 
   it('continues KV cleanup from the cron when one run is not enough', async () => {
     const total = KV_OPS_PER_RUN + 50;
-    await Promise.all(Array.from({ length: total }, (_, i) =>
-      bindings.history.put(`msg:${CHAT}:${1700000000 + i}:${i}`, 'x')));
+    // Bound setup connections to Miniflare while still exceeding the cleanup budget.
+    const batchSize = 25;
+    for (let start = 0; start < total; start += batchSize) {
+      const length = Math.min(batchSize, total - start);
+      await Promise.all(Array.from({ length }, (_, offset) => {
+        const i = start + offset;
+        return bindings.history.put(`msg:${CHAT}:${1700000000 + i}:${i}`, 'x');
+      }));
+    }
 
     const first = await eraseChat(env, CHAT, NOW);
     expect(first.complete).toBe(false);

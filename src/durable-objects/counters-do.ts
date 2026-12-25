@@ -523,7 +523,7 @@ export class CountersDO {
         return new Response('error', { status: 500 });
       }
       return new Response('ok');
-    } else if (endpoint === '/ack') {
+    } else if (endpoint === '/ack' || endpoint === '/ack-replay') {
       let payload: ProgressAckPayload;
       try {
         payload = (await request.json()) as ProgressAckPayload;
@@ -532,7 +532,19 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.ackProgress(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          // A delayed replay can cross /forget and collide with a newly allocated sequence.
+          if (endpoint === '/ack-replay') {
+            const { messageId, day, sequence } = payload;
+            if (!messageId || !sequence ||
+                await this.storage().get<number>(this.msgSeqKey(day, messageId)) !== sequence) {
+              return false;
+            }
+          }
+          await this.ackProgress(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale acknowledgement', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('ack', err);
         return new Response('error', { status: 500 });

@@ -24,7 +24,8 @@ import {
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { ProviderFactory } from '../core/providers/provider-factory';
 import type { AIProvider } from '../core/providers/ai-provider';
-import { sendProgressAck } from '../features/stats/progress-ack';
+import { deferAck, drainAcks } from '../features/stats/ack-queue';
+import { parseProgressAck, sendProgressAck } from '../features/stats/progress-ack';
 import type { ProgressOutcome } from '../features/stats/pipeline-progress';
 import { criminalPrefilter } from '../features/criminal/prefilter';
 import {
@@ -166,6 +167,15 @@ export class CriminalCodeAnalyzerDO {
         });
       }
 
+      if (path === '/defer-ack' && request.method === 'POST') {
+        return await this.blockConcurrencyWhile(async () => {
+          const ack = parseProgressAck(await request.json().catch(() => null));
+          if (!ack) return new Response('Bad request', { status: 400 });
+          await deferAck(this.state.storage, ack);
+          return new Response('queued', { status: 202 });
+        });
+      }
+
       // Retained events are readable even when the AI provider is unavailable.
       if (path === '/stats' && request.method === 'GET') {
         return await this.handleStatsRequest(request);
@@ -219,7 +229,12 @@ export class CriminalCodeAnalyzerDO {
   }
 
   async alarm(): Promise<void> {
-    await this.initialize();
+    const generation = this.forgetGeneration;
+    const storage = this.state.storage;
+    if (typeof storage?.transaction === 'function') {
+      await drainAcks(storage, this.env, () => generation !== this.forgetGeneration);
+      if (generation !== this.forgetGeneration) return;
+    }
     await this.flushQueue('alarm');
   }
 
@@ -588,6 +603,8 @@ export class CriminalCodeAnalyzerDO {
     if (queue.length === 0) {
       return;
     }
+    if (reason === 'alarm') await this.initialize();
+    if (forgotten()) return;
     // An alarm might fire after the owner has switched to Stats Only or
     // disabled criminal analysis, or the chat turned it off (one DO per chat).
     // Drop pending message text instead of sending it to an AI provider;
@@ -815,12 +832,22 @@ export class CriminalCodeAnalyzerDO {
     return detectLocalProfanity(text);
   }
 
+  private ackOutcome(
+    task: QueuedCriminalAnalysisTask, category: 'criminal' | 'profanity', outcome: ProgressOutcome,
+  ) {
+    const generation = this.forgetGeneration;
+    // Calling our own fetch endpoint under the enqueue lock would deadlock.
+    return sendProgressAck(this.env, task, category, outcome, async ack => {
+      if (generation === this.forgetGeneration) await deferAck(this.state.storage, ack);
+    });
+  }
+
   private ackProfanityOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return sendProgressAck(this.env, task, 'profanity', outcome);
+    return this.ackOutcome(task, 'profanity', outcome);
   }
 
   private ackCriminalOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return sendProgressAck(this.env, task, 'criminal', outcome);
+    return this.ackOutcome(task, 'criminal', outcome);
   }
 
   private async isProfanityAnalysisEnabled(chatId: number): Promise<boolean> {
