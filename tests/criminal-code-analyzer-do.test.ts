@@ -4150,8 +4150,12 @@ describe("CriminalCodeAnalyzerDO", () => {
       ProviderFactory.createProvider = vi.fn().mockReturnValue(provider);
       return {
         data, storage, getAlarm, resultCalls, ackCalls, provider, counterFetch,
-        async enqueue(overrides: Record<string, unknown> = {}) {
+        async enqueue(
+          overrides: Record<string, unknown> = {},
+          before?: (instance: CriminalCodeAnalyzerDO) => void,
+        ) {
           const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+          before?.(instance);
           const response = await instance.fetch(new Request("http://localhost/enqueue", {
             method: "POST",
             body: JSON.stringify({ ...baseTask, ...overrides }),
@@ -4234,6 +4238,44 @@ describe("CriminalCodeAnalyzerDO", () => {
       expect(h.ackCalls.filter(call => call.category === "criminal")).toHaveLength(1);
       expect(resultKeys(h.data)).toEqual([]);
       expect(h.getAlarm()).toBeNull();
+    });
+
+    it("does not fail a deferred result when a later task in the batch is interrupted", async () => {
+      const h = setup([500]);
+      mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 2;
+      await h.enqueue({ messageId: 2021, sequence: 91 });
+      let analysisCalls = 0;
+      const instance = await h.enqueue(
+        { messageId: 2022, sequence: 92, username: "second" },
+        (target) => {
+          vi.spyOn(target as any, "recordFinalAnalysisRequest").mockImplementation(async () => {
+            analysisCalls++;
+            if (analysisCalls >= 2) throw new Error("KV failure");
+          });
+        },
+      );
+
+      expect(analysisCalls).toBe(2);
+      expect(h.resultCalls).toHaveLength(1);
+      expect(h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2021 && call.outcome === "failed")).toEqual([]);
+      const secondFailure = h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2022);
+      expect(secondFailure).toHaveLength(1);
+      expect(secondFailure[0].outcome).toBe("failed");
+
+      const entry = [...h.data.values()].find((value: any) =>
+        value?.payload?.messageId === 2021) as any;
+      expect(entry).toBeDefined();
+      await h.storage.deleteAlarm();
+      vi.setSystemTime(entry.due);
+      await instance.alarm();
+      const firstAcks = h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2021);
+      expect(firstAcks).toHaveLength(1);
+      expect(firstAcks[0].outcome).toBe("completed");
+      expect(h.resultCalls).toHaveLength(2);
+      expect(resultKeys(h.data)).toEqual([]);
     });
 
     it("treats a permanent /criminal-result rejection as failed without queueing", async () => {

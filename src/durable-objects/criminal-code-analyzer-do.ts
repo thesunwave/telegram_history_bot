@@ -642,14 +642,18 @@ export class CriminalCodeAnalyzerDO {
     const size = Math.min(queue.length, this.getNumberEnv('CRIMINAL_QUEUE_BATCH_SIZE', 5));
     const batch = await this.claimQueue(reason, size, forgotten);
     if (!batch.length || forgotten()) return;
+    const deferredTasks = new Set<QueuedCriminalAnalysisTask>();
     try {
-      await this.processBatch(batch, forgotten, reason === 'alarm');
+      await this.processBatch(batch, forgotten, reason === 'alarm', deferredTasks);
     } catch (error) {
       // A claimed batch cannot be replayed safely after partial writes. CountersDO ignores
       // duplicate terminal outcomes, so only unresolved sequences transition to failed.
       console.error('Criminal batch interrupted', { op: 'flushQueue', errorClass: safeErrorClass(error) });
       for (const task of batch) {
         if (forgotten()) return;
+        // A positive result already persisted for retry owns its pending
+        // criminal outcome; a later task's failure must not mark it failed.
+        if (deferredTasks.has(task)) continue;
         await this.ackCriminalOutcome(task, 'failed', forgotten);
         if (forgotten()) return;
         await this.ackProfanityOutcome(task, 'failed', forgotten);
@@ -676,6 +680,7 @@ export class CriminalCodeAnalyzerDO {
 
   private async processBatch(
     batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean, fromAlarm: boolean,
+    deferredTasks: Set<QueuedCriminalAnalysisTask>,
   ) {
     const prepared = await Promise.all(batch.map(async (task, index): Promise<CriminalPrefilterBatchItem> => ({
       id: String(index),
@@ -815,6 +820,7 @@ export class CriminalCodeAnalyzerDO {
           storeError = e;
         }
         if (deferred) {
+          deferredTasks.add(task);
           if (forgotten()) return;
           continue;
         }
@@ -975,7 +981,9 @@ export class CriminalCodeAnalyzerDO {
     forgotten: () => boolean,
   ): Promise<void> {
     if (forgotten()) return;
-    await this.reportDeliveredCriminalResult(
+    // Let the queue drain report this as `resultPostDelivery`; the result
+    // entry is already durably removed, so a failed report is not retried.
+    await this.sendAdminViolationReport(
       { violations: entry.payload.violations, evidence: entry.evidence },
       entry.payload,
     );
