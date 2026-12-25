@@ -719,11 +719,6 @@ export class CountersDO {
           await finishCommitted();
           return new Response('ok');
         }
-        // Capture the pre-write totals so an aggregate failure rolls back this
-        // attempt's cached increment. A retry then adds the result exactly once.
-        const priorTotals = userId
-          ? await this.readCriminalTotals(chatId, userId, result.day)
-          : null;
         const statements = violationEventStatements(this.env.DB, result);
         try {
           if (userId) {
@@ -739,15 +734,13 @@ export class CountersDO {
             await this.storage().put(done, 1);
           }
         } catch (error) {
-          if (priorTotals) {
-            await this.storage().put(this.totCriminalKey(result.day, userId as number), priorTotals);
-          }
           let committed = false;
           try {
             committed = await this.hasViolationRows(chatId, messageId);
           } catch {
-            // A D1 outage also makes the batch failure unrecoverable now; the
-            // restored totals keep the retry from counting it twice.
+            // A D1 outage also makes the batch failure unrecoverable now. The
+            // strict increment left its totals marked pending, so a retry
+            // reseeds from D1 instead of counting the result twice.
           }
           if (committed) {
             await finishCommitted();
@@ -1094,8 +1087,13 @@ export class CountersDO {
   }
 
   private async readCriminalTotals(chatId: number, userId: number, day: string): Promise<CriminalCounterTotals> {
-    const cached = await this.storage().get<CriminalCounterTotals>(this.totCriminalKey(day, userId));
-    if (cached) return cached;
+    const cached = await this.storage().get<CriminalCounterTotals & { pending?: boolean }>(
+      this.totCriminalKey(day, userId),
+    );
+    // A strict result increment marks its cached totals pending until the D1
+    // batch commits. If that write (or the marker write after it) fails, the
+    // retry must reseed from D1 rather than count the result twice.
+    if (cached && !cached.pending) return { count: cached.count, severity: cached.severity };
     return this.env.DB ? readCriminalCounterTotals(this.env.DB, { chatId, userId, day }) : { count: 0, severity: 0 };
   }
 
@@ -1261,7 +1259,11 @@ export class CountersDO {
     const current = await this.readCriminalTotals(chatId, userId, day);
     const nextUserCount = current.count + violations.length;
     const nextSeverity = current.severity + totalSeverity;
-    await this.storage().put(this.totCriminalKey(day, userId), { count: nextUserCount, severity: nextSeverity });
+    const nextTotals = { count: nextUserCount, severity: nextSeverity };
+    await this.storage().put(
+      this.totCriminalKey(day, userId),
+      options.strict ? { ...nextTotals, pending: true } : nextTotals,
+    );
 
     if (this.env.DB) {
       // Sequence-bearing criminal event: the aggregate batch also acks the
@@ -1312,6 +1314,9 @@ export class CountersDO {
           logD1AggregateWriteError('criminal', chatId, e);
         }
       }
+    }
+    if (options.strict) {
+      await this.storage().put(this.totCriminalKey(day, userId), nextTotals);
     }
     if (hasMessageId) {
       await this.storage().put(this.criminalDoneKey(day, messageId as number), 1);

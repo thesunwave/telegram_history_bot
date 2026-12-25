@@ -1082,6 +1082,44 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(events()).toEqual([{ user_id: 0 }]);
   });
 
+  it('reseeds totals from D1 when the failed attempt could not restore its cache', async () => {
+    const stateMap = new Map<string, unknown>();
+    const state = makeState(stateMap);
+    const put = state.storage.put.getMockImplementation();
+    let failSecondTotalsWrite = true;
+    let totalsWrites = 0;
+    state.storage.put.mockImplementation(async (key: string, value: unknown) => {
+      if (key.startsWith('tot:c:')) {
+        totalsWrites++;
+        if (failSecondTotalsWrite && totalsWrites === 2) {
+          throw new Error('temporary storage failure');
+        }
+      }
+      return put?.(key, value);
+    });
+    const target = new CountersDO(state, doEnv);
+    const response = await post(target, '/inc', basePayload({ messageId: 44 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 44, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+
+    harness.failNextBatch = true;
+    expect((await post(target, '/criminal-result', body)).status).toBe(500);
+    failSecondTotalsWrite = false;
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456'))
+      .toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+    expect(rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 44'))
+      .toEqual([{ user_id: 456 }]);
+  });
+
   it('recovers a committed criminal result whose done marker write failed without counting it twice', async () => {
     const stateMap = new Map<string, unknown>();
     const state = makeState(stateMap);
