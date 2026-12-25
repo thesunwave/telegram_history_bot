@@ -116,9 +116,9 @@ async function hasPendingDay(db: D1Database, chatId: number, from: string, throu
 }
 
 /**
- * One job step: refresh eligible groups whose snapshot is older than `through`. Each run starts
- * at a different place in the stalest-first queue, so groups that keep failing or waiting can
- * hold at most their own turns and never the whole queue.
+ * One job step: refresh eligible groups whose snapshot is older than `through`. Each run
+ * rotates only within the oldest `built_through` bucket, then appends newer buckets, so
+ * never-built and older groups are considered first regardless of the rotation offset.
  */
 export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit = BUILDS_PER_RUN) {
   const year = wrappedJobYear(now);
@@ -137,8 +137,12 @@ export async function runWrappedSnapshots(env: Pick<Env, 'DB'>, now: Date, limit
     return !row || (row.editable && row.built_through < through);
   }).sort((a, b) => (stored.get(a)?.built_through ?? '').localeCompare(stored.get(b)?.built_through ?? '') || a - b);
   if (!stalest.length) return { built: 0 };
-  const offset = Math.floor(now.getTime() / DAY_MS) % stalest.length;
-  const due = [...stalest.slice(offset), ...stalest.slice(0, offset)].slice(0, limit * CANDIDATES_PER_SLOT);
+  const oldestThrough = stored.get(stalest[0])?.built_through ?? '';
+  const oldest = stalest.filter(chatId => (stored.get(chatId)?.built_through ?? '') === oldestThrough);
+  const newer = stalest.filter(chatId => (stored.get(chatId)?.built_through ?? '') !== oldestThrough);
+  const offset = Math.floor(now.getTime() / DAY_MS) % oldest.length;
+  const due = [...oldest.slice(offset), ...oldest.slice(0, offset), ...newer]
+    .slice(0, limit * CANDIDATES_PER_SLOT);
   let built = 0;
   let tried = 0;
   for (const chatId of due) {

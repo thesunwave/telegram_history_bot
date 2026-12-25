@@ -9,8 +9,9 @@ interface ProgressIdentity {
 }
 
 /**
- * Retry a lost response once on a fresh stub. CountersDO deduplicates terminal outcomes.
- * Never repeat the original increment or AI call, or hide a rejected integrity check.
+ * Retry a lost response or a transient non-OK status once on a fresh stub. CountersDO
+ * deduplicates terminal outcomes. Never repeat the original increment or AI call, or hide
+ * a rejected integrity check.
  */
 export async function sendProgressAck(
   env: Env, { chatId, day, messageId, sequence }: ProgressIdentity,
@@ -23,9 +24,10 @@ export async function sendProgressAck(
     try {
       const id = env.COUNTERS_DO.idFromName(String(chatId));
       const response = await env.COUNTERS_DO.get(id).fetch('https://do/ack', { method: 'POST', body });
-      if (!response.ok) {
-        console.warn('Ack to CountersDO returned non-OK status', { ...metadata, status: response.status });
-      }
+      if (response.ok) return;
+      const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+      if (attempt === 0 && retryable) continue;
+      console.warn('Ack to CountersDO returned non-OK status', { ...metadata, status: response.status });
       return;
     } catch {
       if (attempt === 1) console.warn('Ack to CountersDO could not be delivered', metadata);

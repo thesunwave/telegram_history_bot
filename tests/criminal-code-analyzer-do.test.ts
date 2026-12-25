@@ -2617,24 +2617,28 @@ describe("CriminalCodeAnalyzerDO", () => {
   describe("stats endpoint", () => {
     it('uses retained events scoped by chat, author and source time, weighting by event', async () => {
       const d1 = createRealD1();
-      mockEnv.DB = d1.db;
-      const insert = d1.sqlite.prepare(`INSERT INTO criminal_violations
-        (chat_id, user_id, article, severity, quote, violation_ts)
-        VALUES (?, ?, ?, ?, 'fixture', unixepoch('now', ?))`);
-      insert.run(-1, 2, 'a', 1, '-1 day');
-      insert.run(-1, 2, 'a', 3, '-1 day');
-      insert.run(-1, 2, 'b', 8, '-1 day');
-      insert.run(-2, 2, 'c', 10, '-1 day');
-      insert.run(-1, 3, 'd', 10, '-1 day');
-      insert.run(-1, 2, 'e', 10, '-9 days');
-      const read = () => analyzer.fetch(new Request('https://do/stats?chatId=-1&userId=2&period=7d'));
-      expect(await (await read()).json()).toMatchObject({
-        userStats: { totalViolations: 3, avgSeverity: 4 },
-        stats: [{ article: 'a', violation_count: 2 }, { article: 'b', violation_count: 1 }],
-      });
-      d1.sqlite.exec('DELETE FROM criminal_violations');
-      expect(await (await read()).json()).toMatchObject({ userStats: { totalViolations: 0, avgSeverity: 0 } });
-      expect((await analyzer.fetch(new Request('https://do/stats'))).status).toBe(400);
+      try {
+        mockEnv.DB = d1.db;
+        const insert = d1.sqlite.prepare(`INSERT INTO criminal_violations
+          (chat_id, user_id, article, severity, quote, violation_ts)
+          VALUES (?, ?, ?, ?, 'fixture', unixepoch('now', ?))`);
+        insert.run(-1, 2, 'a', 1, '-1 day');
+        insert.run(-1, 2, 'a', 3, '-1 day');
+        insert.run(-1, 2, 'b', 8, '-1 day');
+        insert.run(-2, 2, 'c', 10, '-1 day');
+        insert.run(-1, 3, 'd', 10, '-1 day');
+        insert.run(-1, 2, 'e', 10, '-9 days');
+        const read = () => analyzer.fetch(new Request('https://do/stats?chatId=-1&userId=2&period=7d'));
+        expect(await (await read()).json()).toMatchObject({
+          userStats: { totalViolations: 3, avgSeverity: 4 },
+          stats: [{ article: 'a', violation_count: 2 }, { article: 'b', violation_count: 1 }],
+        });
+        d1.sqlite.exec('DELETE FROM criminal_violations');
+        expect(await (await read()).json()).toMatchObject({ userStats: { totalViolations: 0, avgSeverity: 0 } });
+        expect((await analyzer.fetch(new Request('https://do/stats'))).status).toBe(400);
+      } finally {
+        d1.sqlite.close();
+      }
     });
 
     it("should return user statistics", async () => {
@@ -3820,7 +3824,7 @@ describe("CriminalCodeAnalyzerDO", () => {
         (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
       );
       expect(criminalIncrementCalls).toHaveLength(1);
-      // Criminal ack was attempted and its non-OK response detected.
+      // Criminal ack was attempted, retried once after the transient 500, and still detected.
       const criminalAckCalls = counterFetch.mock.calls.filter((call) => {
         const requestInit = call[1] as RequestInit;
         if (requestInit.method !== "POST" || !(call[0] as string).includes("/ack")) {
@@ -3828,7 +3832,8 @@ describe("CriminalCodeAnalyzerDO", () => {
         }
         return (JSON.parse(requestInit.body as string) as any).category === "criminal";
       });
-      expect(criminalAckCalls).toHaveLength(1);
+      expect(criminalAckCalls).toHaveLength(2);
+      expect(criminalAckCalls[1][1].body).toBe(criminalAckCalls[0][1].body);
 
       // Safe metadata logged for the criminal ack, no raw response content.
       const criminalWarnCalls = consoleWarnSpy.mock.calls.filter((call) =>

@@ -6,7 +6,7 @@
 
 ![History Bot admin dashboard: messages, active members, voice and video stats, messages per day and activity by hour](docs/images/admin-overview.jpg)
 
-[Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. Unpublished recaps refresh daily during the season. Announcing a recap freezes the group and personal stories.
+[Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. A daily seasonal job rebuilds unpublished recaps subject to per-run limits and pending-data checks; delivery freezes the group and personal stories.
 
 Once added, use `/help` to see commands and `/top` or `/activity_week` for group statistics. Statistics build up from messages the bot is allowed to receive; it cannot reconstruct messages sent before it joined. Bot privacy settings may affect which group messages Telegram delivers.
 
