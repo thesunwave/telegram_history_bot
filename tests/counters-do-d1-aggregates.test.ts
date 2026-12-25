@@ -1082,16 +1082,18 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(events()).toEqual([{ user_id: 0 }]);
   });
 
-  it('reseeds totals from D1 when the failed attempt could not restore its cache', async () => {
+  it('recovers committed totals from D1 when the post-commit cache write fails', async () => {
     const stateMap = new Map<string, unknown>();
     const state = makeState(stateMap);
     const put = state.storage.put.getMockImplementation();
-    let failSecondTotalsWrite = true;
+    let failTotalWrites = true;
     let totalsWrites = 0;
     state.storage.put.mockImplementation(async (key: string, value: unknown) => {
       if (key.startsWith('tot:c:')) {
         totalsWrites++;
-        if (failSecondTotalsWrite && totalsWrites === 2) {
+        // The pending advance succeeds; the post-commit write and every
+        // recovery attempt fail until the first request has returned.
+        if (failTotalWrites && totalsWrites >= 2) {
           throw new Error('temporary storage failure');
         }
       }
@@ -1108,9 +1110,10 @@ describe('CountersDO D1 aggregate writes', () => {
       }],
     };
 
-    harness.failNextBatch = true;
+    // The D1 batch succeeds, but the cache commit and the in-request recovery
+    // write both fail: the first request is a retryable 500 with data committed.
     expect((await post(target, '/criminal-result', body)).status).toBe(500);
-    failSecondTotalsWrite = false;
+    failTotalWrites = false;
     expect((await post(target, '/criminal-result', body)).status).toBe(200);
     expect(rows(harness.sqlite,
       'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456'))
@@ -1118,6 +1121,10 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(rows(harness.sqlite,
       'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 44'))
       .toEqual([{ user_id: 456 }]);
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT criminal_count FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456'))
+      .toEqual([{ criminal_count: 1 }]);
   });
 
   it('recovers a committed criminal result whose done marker write failed without counting it twice', async () => {
