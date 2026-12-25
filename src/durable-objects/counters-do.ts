@@ -1244,6 +1244,7 @@ export class CountersDO {
         } catch (e: unknown) {
           if (e instanceof AggregateWriteFailure) throw e;
           logD1AggregateWriteError('ack', chatId, e);
+          throw new AggregateWriteFailure();
         }
       } else {
         await this.saveProgressState(day, category, next);
@@ -1280,6 +1281,7 @@ export class CountersDO {
       } catch (e: unknown) {
         if (e instanceof AggregateWriteFailure) throw e;
         logD1AggregateWriteError('ack', chatId, e);
+        throw new AggregateWriteFailure();
       }
     } else {
       await this.saveProgressState(day, category, resolved.nextState);

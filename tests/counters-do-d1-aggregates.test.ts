@@ -969,6 +969,21 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(criminal).toEqual({ completed_seq: 1, pending_count: 0, failed_count: 0 });
   });
 
+  it('rejects an ack if durable storage fails before the D1 write can start', async () => {
+    const state = makeState();
+    const { env } = makeEnv(harness);
+    const instance = new CountersDO(state, env);
+    await post(instance, '/inc', basePayload({ messageId: 41 }));
+    state.storage.put.mockRejectedValueOnce(new Error('storage unavailable'));
+    const response = await post(instance, '/ack', {
+      chatId: 123, day: '2026-05-07', category: 'criminal', messageId: 41,
+      sequence: 1, outcome: 'zero',
+    });
+    expect(response.status).toBe(500);
+    expect(rows(harness.sqlite, `SELECT pending_count FROM stats_daily_pipeline_progress
+      WHERE category='criminal'`)).toEqual([{ pending_count: 1 }]);
+  });
+
   it('/ack failed never represents a permanent failure as zero', async () => {
     await post(counters, '/inc', basePayload({ messageId: 41 }));
     await post(counters, '/ack', {

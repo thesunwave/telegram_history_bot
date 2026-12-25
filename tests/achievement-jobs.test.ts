@@ -93,6 +93,20 @@ describe('achievement job delivery', () => {
     expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'cancelled' }]);
   });
 
+  it('defers unverified albums for one hour without advancing the cursor', async () => {
+    const { env, dispatch, rows } = await setup();
+    vi.mocked(evaluateWeek).mockResolvedValueOnce(null);
+    vi.mocked(evaluatePersonal).mockResolvedValueOnce('waiting');
+    await runAchievementJobs(env, dispatch);
+    await runAchievementJobs(env, new Date(+dispatch + 300_000));
+    expect(evaluatePersonal).toHaveBeenCalledTimes(1);
+    expect(rows('SELECT last_day,next_album_check FROM achievement_enrollments')).toEqual([
+      { last_day: null, next_album_check: +dispatch / 1000 + 3600 },
+    ]);
+    await runAchievementJobs(env, new Date(+dispatch + 3600_000));
+    expect(evaluatePersonal).toHaveBeenCalledTimes(2);
+  });
+
   it('logs only the built-in error class when a personal evaluation fails', async () => {
     const { env, dispatch } = await setup();
     vi.mocked(evaluateWeek).mockResolvedValueOnce(null);

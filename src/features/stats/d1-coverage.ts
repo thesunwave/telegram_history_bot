@@ -304,13 +304,14 @@ export function interpretRollingReadiness(
   return interpretReadinessInputs(parseReadinessInputs(results), days, liveDay);
 }
 
-/** Computes per-day verdicts. Only an opted-in open day may use the base projection alone. */
-export function interpretIndividualReadiness(
-  results: readonly D1Result<unknown>[], days: string[], openBaseDay?: string,
+/** Activity badges consume only base counters. Historical backfill still requires full coverage. */
+export function interpretActivityReadiness(
+  results: readonly D1Result<unknown>[], days: string[], openDay?: string,
 ): Map<string, RollingReadiness> {
   const inputs = parseReadinessInputs(results);
-  return new Map(days.map(day => [day, day === openBaseDay
-    ? interpretReadinessInputs(inputs, [day], day, true) : interpretReadinessInputs(inputs, [day], null)]));
+  return new Map(days.map(day => [
+    day, interpretReadinessInputs(inputs, [day], openDay ?? null, true),
+  ]));
 }
 
 function interpretReadinessInputs(
@@ -338,7 +339,7 @@ function interpretReadinessInputs(
   }
 
   // All requested categories must carry progress rows from the same batch.
-  // Some provisional counters use only the base aggregate and its proof.
+  // Activity badges use only the base aggregate and its proof.
   const categories = baseOnly ? ['base'] as const : PROGRESS_CATEGORIES;
   const snapshots: Record<string, LiveProgressSnapshot> = {};
   for (const liveDayName of liveDays) {

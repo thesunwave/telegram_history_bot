@@ -3,7 +3,7 @@ import type { D1PreparedStatement, D1Result } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
 import { Logger } from '../../core/logger';
 import {
-  createD1RangeReadinessQueryPlan, interpretIndividualReadiness, isLiveProgressExact,
+  createD1RangeReadinessQueryPlan, interpretActivityReadiness, isLiveProgressExact,
   type LiveProgressSnapshot
 } from '../stats/d1-coverage';
 import { PIPELINE_PROOF_VERSION, type CountersDODayProofSnapshot } from '../stats/pipeline-progress';
@@ -31,7 +31,7 @@ async function snapshot(env: Env, chat: number, days: string[], statements: D1Pr
   ])] : days;
   const verified = new Set<string>();
   const live = new Map<string, LiveProgressSnapshot>();
-  const readinessByDay = interpretIndividualReadiness(evidence, needed, openDay);
+  const readinessByDay = interpretActivityReadiness(evidence, needed, openDay);
   for (const [day, readiness] of readinessByDay) {
     if (readiness.kind !== 'final' && readiness.kind !== 'provisional') continue;
     if (readiness.live.liveDays.length) live.set(day, readiness.live.snapshots[day]);
@@ -63,7 +63,7 @@ async function snapshot(env: Env, chat: number, days: string[], statements: D1Pr
         if (quiet.has(entry.day) && chunk.includes(entry.day) && !entry.initialized && entry.accepted === 0 &&
           entry.version === PIPELINE_PROOF_VERSION && empty.has(entry.day)) verified.add(entry.day);
         const recorded = live.get(entry.day);
-        if (recorded && entry.categories && isLiveProgressExact(recorded, entry, entry.day === openDay)) verified.add(entry.day);
+        if (recorded && entry.categories && isLiveProgressExact(recorded, entry, true)) verified.add(entry.day);
       }
     }
   }
@@ -113,14 +113,14 @@ export async function readPersonalEvidence(env: Env, chat: number, owner: number
 }
 
 /** Evaluates a closed date, while excluding unknown activity days and pre-consent evidence. */
-export async function evaluatePersonal(env: Env, chat: number, owner: number, day: string): Promise<void> {
+export async function evaluatePersonal(env: Env, chat: number, owner: number, day: string): Promise<'waiting' | void> {
   if (!closed(day) || owner <= 0) return;
   const [group, album] = await Promise.all([getGroup(env.DB, chat), getEnrollment(env.DB, chat, owner)]);
   if (!group?.enabled || !album?.enabled || day < album.start_day || (album.last_day && album.last_day >= day)) return;
   const { dayVerified, rows, buckets, forwards } = await readPersonalEvidence(env, chat, owner, album.start_day, day);
   // Hold the cursor while this date can still settle. A single permanently poisoned
   // date must not strand an album; after a week only independently verified facts count.
-  if (!dayVerified && day >= shiftDay(new Date().toISOString().slice(0, 10), -7)) return;
+  if (!dayVerified && day >= shiftDay(new Date().toISOString().slice(0, 10), -7)) return 'waiting';
   const scores = personalRules(rows, buckets, forwards, album.start_day, day);
   const guard = `EXISTS (SELECT 1 FROM achievement_enrollments e JOIN achievement_groups g USING(chat_id)
     WHERE e.chat_id=? AND e.user_id=? AND e.enabled=1 AND e.generation=? AND g.enabled=1 AND g.generation=?
@@ -149,7 +149,8 @@ async function weeklyPrefix(env: Env, chat: number, startDay: string, today: str
   const monday = mondayOf(today);
   const { verified, data } = await snapshot(env, chat, daysBetween(shiftDay(monday, -28), today), [
     ...weeklyEvidenceStatements(env, chat, monday, today),
-    env.DB.prepare(`SELECT MIN(day) AS day FROM stats_daily_user
+    // Otherwise SQLite groups by author using the entire chat history before filtering the week.
+    env.DB.prepare(`SELECT MIN(day) AS day FROM stats_daily_user INDEXED BY idx_stats_daily_user_chat_day
       WHERE chat_id=? AND day BETWEEN ? AND ? AND user_id>0 AND message_count>0 AND voice_count>0
       GROUP BY user_id`).bind(chat, monday, today),
   ], startDay, false, today);

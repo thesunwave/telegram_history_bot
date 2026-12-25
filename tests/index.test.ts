@@ -1729,6 +1729,18 @@ describe("criminal analyze-test", () => {
 });
 
 describe("cron", () => {
+  it("scans for Wrapped only in the daily 01:00 UTC slot", async () => {
+    const scans: number[] = [];
+    for (const time of ["00:55", "01:00", "01:05", "02:00"]) {
+      const db = makeEmptyD1();
+      const scheduledTime = Date.parse("2026-12-18T" + time + ":00Z");
+      await worker.scheduled({ scheduledTime, cron: "*/5 * * * *" } as any,
+        { ...env, DB: db, ENABLE_ACTIVITY_TRACKING: "false" }, ctx);
+      scans.push(db.prepare.mock.calls.filter(call => String(call).includes("HAVING SUM(message_count)")).length);
+    }
+    expect(scans).toEqual([0, 1, 0, 0]);
+  });
+
   it("runs daily summary on the exact daily cron", async () => {
     const spy = vi
       .spyOn(await import("../src/features/stats/stats"), "dailySummary")

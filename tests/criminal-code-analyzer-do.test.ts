@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createRealD1 } from './helpers/real-d1';
 import { CriminalCodeAnalyzerDO } from '../src/durable-objects/criminal-code-analyzer-do';
 import type { CriminalAnalysisResult } from '../src/core/env';
 import type { CriminalPrefilterReason } from '../src/features/criminal/prefilter';
@@ -302,6 +303,49 @@ describe("CriminalCodeAnalyzerDO", () => {
     await instance.alarm();
     expect(storage.get('criminal_analysis_queue')).toEqual([]);
     expect(pref).not.toHaveBeenCalled();
+  });
+
+  it('keeps new work enqueued while the alarm waits for the policy read', async () => {
+    const task = { text: 'fixture', chatId: 12345, messageId: 1, userId: 55, day: '2026-10-16',
+      sequence: 1, ts: 1792100000, enqueuedAt: Date.now(), reasons: ['semantic_prefilter'] };
+    const storage = new Map<string, unknown>([['criminal_analysis_queue', [task]]]);
+    mockState.storage.get.mockImplementation(async (key: string) => structuredClone(storage.get(key)));
+    mockState.storage.put.mockImplementation(async (key: string, value: unknown) => storage.set(key, value));
+    mockState.storage.setAlarm = vi.fn();
+    mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = '1';
+    mockEnv.CRIMINAL_QUEUE_ASYNC_FLUSH_ENABLED = true;
+    const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+    const later = { ...task, messageId: 2, sequence: 2 };
+    vi.spyOn(instance as any, 'isAnalysisAllowed').mockImplementationOnce(async () => {
+      // The alarm is suspended on a non-storage await. A concurrent enqueue persists a new tail.
+      storage.set('criminal_analysis_queue', [task, later]);
+      return true;
+    });
+    vi.spyOn(instance as any, 'buildContextInput').mockResolvedValue({});
+    vi.spyOn(instance as any, 'runSemanticPrefilterBatch').mockResolvedValue(new Map());
+    await instance.alarm();
+    expect(storage.get('criminal_analysis_queue')).toEqual([later]);
+    expect(mockState.storage.setAlarm).toHaveBeenCalled();
+  });
+
+  it('reports both unresolved outcomes when preparation fails and retries a lost ack only', async () => {
+    const task = { text: 'fixture', chatId: 12345, messageId: 1, userId: 55, day: '2026-10-16',
+      sequence: 1, ts: 1792100000, enqueuedAt: Date.now(), reasons: ['semantic_prefilter'] };
+    mockState.storage.get.mockResolvedValue([task]);
+    const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+    const prepare = vi.spyOn(instance as any, 'buildContextInput').mockRejectedValue(new Error('private'));
+    const send = vi.fn().mockRejectedValueOnce(new Error('private')).mockResolvedValue(new Response('ok'));
+    mockEnv.COUNTERS_DO.get.mockReturnValue({ fetch: send });
+    await instance.alarm();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls.map(([url, init]) => [url, JSON.parse(init.body).category,
+      JSON.parse(init.body).outcome])).toEqual([
+      ['https://do/ack', 'criminal', 'failed'],
+      ['https://do/ack', 'criminal', 'failed'],
+      ['https://do/ack', 'profanity', 'failed'],
+    ]);
+    expect(send.mock.calls[0][1].body).toBe(send.mock.calls[1][1].body);
+    expect(send.mock.calls[0][1].body).not.toContain('fixture');
   });
 
   it('does not write anything back when /forget runs during an alarm flush', async () => {
@@ -2571,6 +2615,32 @@ describe("CriminalCodeAnalyzerDO", () => {
   });
 
   describe("stats endpoint", () => {
+    it('uses retained events scoped by chat, author and source time, weighting by event', async () => {
+      const d1 = createRealD1();
+      try {
+        mockEnv.DB = d1.db;
+        const insert = d1.sqlite.prepare(`INSERT INTO criminal_violations
+          (chat_id, user_id, article, severity, quote, violation_ts)
+          VALUES (?, ?, ?, ?, 'fixture', unixepoch('now', ?))`);
+        insert.run(-1, 2, 'a', 1, '-1 day');
+        insert.run(-1, 2, 'a', 3, '-1 day');
+        insert.run(-1, 2, 'b', 8, '-1 day');
+        insert.run(-2, 2, 'c', 10, '-1 day');
+        insert.run(-1, 3, 'd', 10, '-1 day');
+        insert.run(-1, 2, 'e', 10, '-9 days');
+        const read = () => analyzer.fetch(new Request('https://do/stats?chatId=-1&userId=2&period=7d'));
+        expect(await (await read()).json()).toMatchObject({
+          userStats: { totalViolations: 3, avgSeverity: 4 },
+          stats: [{ article: 'a', violation_count: 2 }, { article: 'b', violation_count: 1 }],
+        });
+        d1.sqlite.exec('DELETE FROM criminal_violations');
+        expect(await (await read()).json()).toMatchObject({ userStats: { totalViolations: 0, avgSeverity: 0 } });
+        expect((await analyzer.fetch(new Request('https://do/stats'))).status).toBe(400);
+      } finally {
+        d1.sqlite.close();
+      }
+    });
+
     it("should return user statistics", async () => {
       mockEnv.DB.prepare().bind().all.mockResolvedValue({
         results: [
@@ -3754,7 +3824,7 @@ describe("CriminalCodeAnalyzerDO", () => {
         (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
       );
       expect(criminalIncrementCalls).toHaveLength(1);
-      // Criminal ack was attempted and its non-OK response detected.
+      // Criminal ack was attempted, retried once after the transient 500, and still detected.
       const criminalAckCalls = counterFetch.mock.calls.filter((call) => {
         const requestInit = call[1] as RequestInit;
         if (requestInit.method !== "POST" || !(call[0] as string).includes("/ack")) {
@@ -3762,7 +3832,8 @@ describe("CriminalCodeAnalyzerDO", () => {
         }
         return (JSON.parse(requestInit.body as string) as any).category === "criminal";
       });
-      expect(criminalAckCalls).toHaveLength(1);
+      expect(criminalAckCalls).toHaveLength(2);
+      expect(criminalAckCalls[1][1].body).toBe(criminalAckCalls[0][1].body);
 
       // Safe metadata logged for the criminal ack, no raw response content.
       const criminalWarnCalls = consoleWarnSpy.mock.calls.filter((call) =>

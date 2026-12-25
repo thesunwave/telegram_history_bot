@@ -1,5 +1,6 @@
 import { Env, DAY, MAX_LAST_MESSAGES, type MessageReplyContext } from '../core/env';
 import type { KVNamespace, ExecutionContext } from '@cloudflare/workers-types';
+import { sendProgressAck } from '../features/stats/progress-ack';
 import { summariseChat, summariseChatMessages } from '../features/summary/summary';
 import {
   topChat,
@@ -174,9 +175,6 @@ function extractReplyContext(msg: any): MessageReplyContext | undefined {
   return { messageId, userId, username, text, ts };
 }
 
-type ProgressCategory = 'base' | 'profanity' | 'criminal';
-type ProgressOutcome = 'completed' | 'zero' | 'skipped' | 'failed';
-
 /** Whether profanity analysis will actually run for this message. */
 function profanityAnalysisEnabledFor(env: Env, msg: any): boolean {
   const enabled = runsSeparateProfanityAnalysis(env);
@@ -187,37 +185,6 @@ function profanityAnalysisEnabledFor(env: Env, msg: any): boolean {
 function criminalAnalysisEnabledFor(env: Env, msg: any): boolean {
   const enabled = env.ENABLE_CRIMINAL_ANALYSIS !== 'false' && env.ENABLE_CRIMINAL_ANALYSIS !== false;
   return enabled && !!msg?.text && !msg.text.startsWith('/') && !isTestEnvironment(env);
-}
-
-/**
- * Best-effort acknowledgement of an async terminal branch to CountersDO. Ack
- * failures propagate to caller for terminal failed handling; never logs payload identity.
- * A non-2xx /ack response cannot be repaired by re-acknowledging, so it is
- * surfaced to the caller (or swallowed by fire-and-forget callers) while a
- * privacy-safe log records only operation/category/outcome/status.
- */
-async function ackProgress(
-  env: Env,
-  chatId: number,
-  day: string,
-  category: ProgressCategory,
-  messageId: number | undefined,
-  sequence: number,
-  outcome: ProgressOutcome,
-): Promise<void> {
-  const id = env.COUNTERS_DO.idFromName(String(chatId));
-  const response = await env.COUNTERS_DO.get(id).fetch('https://do/ack', {
-    method: 'POST',
-    body: JSON.stringify({ chatId, day, category, messageId, sequence, outcome }),
-  });
-  if (!response.ok) {
-    Logger.warn('Ack to CountersDO returned non-OK status', {
-      op: 'ack',
-      category,
-      outcome,
-      status: response.status,
-    });
-  }
 }
 
 export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) {
@@ -422,7 +389,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       op: 'profanitySkip',
     });
     if (sequence !== undefined) {
-      const p = ackProgress(env, chatId, day, 'profanity', msg.message_id, sequence, 'skipped').catch(() => undefined);
+      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'skipped');
       if (ctx) ctx.waitUntil(p); else void p;
     }
   }
@@ -441,7 +408,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
   } else {
     Logger.debug(env, 'Skipping criminal code analysis', { op: 'criminalSkip' });
     if (sequence !== undefined) {
-      const p = ackProgress(env, chatId, day, 'criminal', msg.message_id, sequence, 'skipped').catch(() => undefined);
+      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'skipped');
       if (ctx) ctx.waitUntil(p); else void p;
     }
   }
@@ -468,7 +435,7 @@ async function analyzeProfanityAsync(
       errorClass: 'Error',
     });
     if (sequence !== undefined) {
-      await ackProgress(env, chatId, day, 'profanity', msg.message_id, sequence, 'skipped');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'skipped');
     }
     return; // Немедленный выход для команд
   }
@@ -531,12 +498,12 @@ async function analyzeProfanityAsync(
       // Success: no PII logging
     } else {
       if (sequence !== undefined) {
-        await ackProgress(env, chatId, day, 'profanity', msg.message_id, sequence, 'zero');
+        await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'zero');
       }
     }
   } catch {
     if (sequence !== undefined) {
-      await ackProgress(env, chatId, day, 'profanity', msg.message_id, sequence, 'failed');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'failed');
     }
 
     // Log error but don't throw - profanity analysis failures shouldn't break message processing
@@ -576,7 +543,7 @@ async function analyzeCriminalCodeAsync(
       errorClass: 'Error',
     });
     if (sequence !== undefined) {
-      await ackProgress(env, chatId, day, 'criminal', msg.message_id, sequence, 'skipped');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'skipped');
     }
     return; // Немедленный выход для команд
   }
@@ -615,7 +582,7 @@ async function analyzeCriminalCodeAsync(
     // queued vs not queued is handled inside DO with privacy-safe logs; no additional PII here
   } catch {
     if (sequence !== undefined) {
-      await ackProgress(env, chatId, day, 'criminal', msg.message_id, sequence, 'failed');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'failed');
     }
 
     // Log error but don't throw - criminal code analysis failures shouldn't break message processing

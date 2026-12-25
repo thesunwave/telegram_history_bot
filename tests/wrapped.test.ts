@@ -165,6 +165,38 @@ describe('wrapped snapshots', () => {
     expect(await readWrapped(d1.db, -5, 2026, viewer, { profanity: true, criminal: true })).toBeNull();
   });
 
+  it.each(['sending', 'sent'])('freezes group and personal stories if a send races %s during the write', async state => {
+    const d1 = fixture();
+    await runWrappedSnapshots({ DB: d1.db }, NOW);
+    const snapshot = () => [
+      d1.rows('SELECT build_id,built_through,data_json FROM wrapped_snapshots'),
+      d1.rows('SELECT * FROM wrapped_member_snapshots ORDER BY user_id'),
+    ];
+    const published = snapshot();
+    d1.sqlite.exec('UPDATE stats_daily_user SET message_count=message_count+1');
+    const tomorrow = new Date('2026-12-16T01:00:00Z');
+    let raced = false;
+    const db = new Proxy(d1.db, {
+      get(target, key) {
+        if (key !== 'batch') return Reflect.get(target, key);
+        return async (statements: unknown[]) => {
+          // The row was unpublished when the candidate was selected. Announce it after the
+          // snapshot has been built, just before its conditional write runs.
+          if (!raced && String((statements[0] as { sql?: string } | undefined)?.sql)
+            .includes('INSERT INTO wrapped_snapshots')) {
+            d1.sqlite.prepare('UPDATE wrapped_snapshots SET announcement_state=? WHERE chat_id=? AND year=?')
+              .run(state, chat, 2026);
+            raced = true;
+          }
+          return target.batch(statements as never);
+        };
+      },
+    });
+    expect(await runWrappedSnapshots({ DB: db }, tomorrow)).toEqual({ built: 0 });
+    expect(raced).toBe(true);
+    expect(snapshot()).toEqual(published);
+  });
+
   it('drops a build when the stats are erased while it runs', async () => {
     const d1 = fixture();
     const db = d1.db;
@@ -210,12 +242,30 @@ describe('wrapped snapshots', () => {
       VALUES (?, '2026-12-14', 'profanity', 1, 0, 1, 0, 0, 0)`);
     pending.run(-1);
     pending.run(-2);
-    let built = 0;
-    for (let run = 0; run < 3; run++) {
-      built += (await runWrappedSnapshots({ DB: d1.db } as Env, new Date(NOW.getTime() + run * 300_000), 1)).built;
-    }
-    expect(built).toBe(1);
+    // The single daily run must still find the available group.
+    expect(await runWrappedSnapshots({ DB: d1.db }, NOW, 1)).toEqual({ built: 1 });
     expect(d1.rows('SELECT chat_id FROM wrapped_snapshots')).toEqual([{ chat_id: -3 }]);
+  });
+
+  it('rotates only within the oldest snapshot bucket before considering newer ones', async () => {
+    const d1 = createRealD1();
+    const user = d1.sqlite.prepare(
+      'INSERT INTO stats_daily_user (chat_id, day, user_id, message_count, word_count) VALUES (?,?,?,?,?)');
+    for (const id of [-1, -2, -3]) {
+      for (let i = 0; i < 40; i++) for (const member of [1, 2, 3]) user.run(id, day(i), member, 10, 50);
+    }
+    const snapshot = d1.sqlite.prepare(`INSERT INTO wrapped_snapshots
+      (chat_id, year, built_through, built_at, data_json) VALUES (?, 2026, ?, 0, '{}')`);
+    snapshot.run(-2, '2026-12-10');
+    snapshot.run(-3, '2026-12-15');
+    // With three stale groups this date's offset starts at the newer -3 if applied to all.
+    expect(Math.floor(Date.parse('2026-12-17T01:00:00Z') / 86_400_000) % 3).toBe(2);
+    expect(await runWrappedSnapshots({ DB: d1.db }, new Date('2026-12-17T01:00:00Z'), 1)).toEqual({ built: 1 });
+    expect(d1.rows('SELECT chat_id, built_through FROM wrapped_snapshots ORDER BY chat_id')).toEqual([
+      { chat_id: -3, built_through: '2026-12-15' },
+      { chat_id: -2, built_through: '2026-12-10' },
+      { chat_id: -1, built_through: '2026-12-16' },
+    ]);
   });
 
   it('waits 48 hours after the year ends for pending counts, not longer', async () => {

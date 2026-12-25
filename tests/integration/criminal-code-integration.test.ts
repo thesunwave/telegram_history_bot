@@ -87,7 +87,7 @@ describe("Criminal Code Analysis Integration", () => {
           prepare: vi.fn().mockReturnValue({
             bind: vi.fn().mockReturnThis(),
             first: vi.fn().mockResolvedValue(null),
-            all: vi.fn().mockResolvedValue([]),
+            all: vi.fn().mockResolvedValue({ success: true, results: [] }),
             run: vi.fn().mockResolvedValue({ success: true, changes: 0 }),
           }),
         },
@@ -185,13 +185,15 @@ describe("Criminal Code Analysis Integration", () => {
           {
             article: "105",
             violation_count: 2,
-            total_severity: 10,
+            rated: 2,
+            avg_severity: 5,
             avg_confidence: 0.85
           },
           {
             article: "282",
             violation_count: 1,
-            total_severity: 4,
+            rated: 1,
+            avg_severity: 4,
             avg_confidence: 0.9
           }
         ]
@@ -208,6 +210,8 @@ describe("Criminal Code Analysis Integration", () => {
       expect(statsResponse.status).toBe(200);
       expect(statsResult.stats).toBeDefined();
       expect(Array.isArray(statsResult.stats)).toBe(true);
+      expect(statsResult.userStats.totalViolations).toBe(3);
+      expect(statsResult.userStats.avgSeverity).toBeCloseTo(14 / 3);
     });
   });
 
