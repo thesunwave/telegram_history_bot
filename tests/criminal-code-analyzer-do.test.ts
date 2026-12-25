@@ -3491,7 +3491,8 @@ describe("CriminalCodeAnalyzerDO", () => {
         }),
         setAlarm: vi.fn().mockResolvedValue(undefined),
       };
-      const counterFetch = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+      const counterFetch = vi.fn(async (url: string, _init?: RequestInit) =>
+        new Response(null, { status: url.endsWith('/criminal-result') ? 500 : 200 }));
       mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 1;
       mockEnv.CRIMINAL_AI_PREFILTER_ENABLED = false;
       mockEnv.CRIMINAL_FINAL_JUDGE_ENABLED = false;
@@ -3499,15 +3500,6 @@ describe("CriminalCodeAnalyzerDO", () => {
         idFromName: vi.fn().mockReturnValue("test-id"),
         get: vi.fn().mockReturnValue({ fetch: counterFetch }),
       };
-      // Persistence failure: the DB insert rejects, which storeViolations rethrows
-      // so flushQueue's failed-ack branch runs instead of implicit completion.
-      mockEnv.DB.prepare = vi.fn().mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          run: vi.fn().mockRejectedValue(new Error("DB write failed")),
-          all: vi.fn().mockResolvedValue({ results: [] }),
-          first: vi.fn().mockResolvedValue(null),
-        }),
-      });
       const confirmedProvider = {
         getProviderInfo: vi.fn().mockReturnValue({ name: "openrouter", model: "mock" }),
         validateConfig: vi.fn(),
@@ -3552,12 +3544,9 @@ describe("CriminalCodeAnalyzerDO", () => {
         headers: { "Content-Type": "application/json" },
       }));
 
-      // Persistence failed, so the criminal completed increment must NOT happen:
-      // no /criminal POST and exactly one /ack with category criminal + failed.
-      const criminalIncrementCalls = counterFetch.mock.calls.filter((call) =>
-        (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
-      );
-      expect(criminalIncrementCalls).toHaveLength(0);
+      // The serialized result write failed. No independent counter increment may follow.
+      expect(counterFetch.mock.calls.filter(([url]) => url.endsWith('/criminal-result'))).toHaveLength(1);
+      expect(counterFetch.mock.calls.some(([url]) => url.endsWith('/criminal'))).toBe(false);
       const criminalAckCalls = counterFetch.mock.calls.filter((call) => {
         const requestInit = call[1] as RequestInit;
         if (requestInit.method !== "POST" || !(call[0] as string).includes("/ack")) {
@@ -4020,17 +4009,11 @@ describe("CriminalCodeAnalyzerDO", () => {
         headers: { "Content-Type": "application/json" },
       }));
 
-      // Anonymous author (userId 0): storeViolations' per-user guard
-      // (chatId && userId && violations.length) is false, so the implicit
-      // /criminal increment is suppressed — per-user/per-article aggregate
-      // writes stay absent (not corrupted) for the anonymous case.
-      const criminalIncrementCalls = counterFetch.mock.calls.filter((call) =>
-        (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
-      );
-      expect(criminalIncrementCalls).toHaveLength(0);
-
-      // The criminal_violations D1 row is still inserted for the anonymous message.
-      expect(mockEnv.DB.prepare).toHaveBeenCalledWith(
+      // Anonymous events also require the CountersDO erasure lock, without a user increment.
+      const writes = counterFetch.mock.calls.filter(([url]) => url.endsWith('/criminal-result'));
+      expect(writes).toHaveLength(1);
+      expect(JSON.parse(writes[0][1].body)).toMatchObject({ userId: 0, sequence: 82 });
+      expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(
         expect.stringContaining("INSERT INTO criminal_violations")
       );
 

@@ -1,3 +1,4 @@
+import { insertViolationEvents, type ViolationEvents } from '../features/criminal/violation-events';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { Env } from '../core/env';
 import { Logger } from '../core/logger';
@@ -525,6 +526,8 @@ export class CountersDO {
         return new Response('error', { status: 500 });
       }
       return new Response('ok');
+    } else if (endpoint === '/criminal-result') {
+      return this.acceptCriminalResult(request);
     } else if (endpoint === '/criminal') {
       let payload: CriminalIncrementPayload;
       try {
@@ -682,6 +685,40 @@ export class CountersDO {
       return first === undefined || sequence < first;
     }
     return generation === await this.storage().get<string>('ackGeneration');
+  }
+
+  private async acceptCriminalResult(request: Request): Promise<Response> {
+    const result = await request.json<ViolationEvents & {
+      generation: string; sequence: number; username?: string;
+    }>().catch(() => null);
+    if (!result?.chatId || !result.messageId || !result.generation ||
+        !result.day || !Number.isInteger(result.ts) ||
+        !Array.isArray(result.violations) || !result.violations.length) {
+      return new Response('Bad request', { status: 400 });
+    }
+    const { chatId, messageId, userId, violations } = result;
+    try {
+      return await this.state.blockConcurrencyWhile(async () => {
+        if (!await this.matchesAcceptance(result)) return new Response('Stale result', { status: 409 });
+        const done = this.criminalDoneKey(result.day, messageId);
+        if (await this.storage().get(done) !== undefined) return new Response('ok');
+        await insertViolationEvents(this.env.DB, result);
+        if (userId) {
+          await this.incrementCriminalCounters({
+            chatId, userId, day: result.day, messageId: result.messageId, sequence: result.sequence,
+            username: result.username || 'unknown',
+            totalSeverity: violations.reduce((sum, item) => sum + item.severity, 0),
+            violations: violations.map(({ article, severity }) => ({ article, severity, count: 1 })),
+          });
+        } else {
+          await this.storage().put(done, 1);
+        }
+        return new Response('ok');
+      });
+    } catch (error) {
+      logCounterOperationError('criminal', error);
+      return new Response('error', { status: 500 });
+    }
   }
 
   private validateProfanity(p: ProfanityIncrementPayload) {

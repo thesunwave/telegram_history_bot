@@ -17,7 +17,9 @@ increment after erasure creates a fresh generation even if the message ID and
 sequence are reused. Positive profanity and violation results carry the same
 generation and are checked under the counter write lock.
 
-Persisted analyzer tasks from before the upgrade use a legacy marker. CountersDO
+Pre-upgrade analyzer tasks carrying a sequence use a legacy marker. Tasks without
+a sequence cannot acknowledge progress. Missing message IDs or missing mappings
+prevent replay permanently. CountersDO
 accepts those retries only for matching messages allocated before the first
 generation-aware increment of that UTC day. Erasure clears the mapping and the
 next allocation starts a new range at sequence one. Repeated successful

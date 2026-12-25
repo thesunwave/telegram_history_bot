@@ -102,6 +102,11 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
   for (const file of [
     '0002_activity.sql',
     '0003_criminal_code.sql',
+    '0004_text_preview.sql',
+    '0005_add_article_title.sql',
+    '0006_add_subarticle.sql',
+    '0007_contextual_criminal_analysis.sql',
+    '0013_criminal_violation_canonical_ts.sql',
     '0009_stats_daily_aggregates.sql',
     '0010_stats_backfill_state.sql',
     '0011_stats_chat_user_profile.sql',
@@ -969,6 +974,7 @@ describe('CountersDO D1 aggregate writes', () => {
       messageId: 31, outcome: 'zero', generation: 'legacy' };
     await post(target, '/inc', basePayload({ messageId: 32 }));
     expect((await post(target, '/ack-replay', ack)).status).toBe(200);
+    expect((await post(target, '/ack-replay', { ...ack, messageId: 32, sequence: 2 })).status).toBe(409);
     expect((await post(target, '/forget', { chatId: 123 })).status).toBe(200);
     await post(target, '/inc', basePayload({ messageId: 31 }));
     expect((await post(target, '/ack-replay', ack)).status).toBe(409);
@@ -991,6 +997,31 @@ describe('CountersDO D1 aggregate writes', () => {
     expect((await post(target, '/criminal', criminal)).status).toBe(409);
     expect(state.storage.put).not.toHaveBeenCalled();
     expect((await post(target, '/profanity', { ...profanity, generation: current.generation })).status).toBe(200);
+  });
+
+  it('checks acceptance before inserting any violation rows, including anonymous results', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 31 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = { chatId: 123, userId: 0, messageId: 31, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }] };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 31');
+    expect((await post(counters, '/criminal-result', {
+      ...body, generation: crypto.randomUUID(), userId: 456,
+    })).status).toBe(409);
+    expect(events()).toEqual([]);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([{ user_id: 0 }]);
+    await post(counters, '/inc', basePayload({ messageId: 32 }));
+    const known = { ...body, userId: 456, messageId: 32, sequence: 2 };
+    expect((await post(counters, '/criminal-result', known)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', known)).status).toBe(200);
+    expect(rows(harness.sqlite, 'SELECT user_id FROM criminal_violations WHERE chat_id=123 AND message_id=32'))
+      .toEqual([{ user_id: 456 }]);
   });
 
   it('refuses a stale replay and resolves only the matching message once', async () => {

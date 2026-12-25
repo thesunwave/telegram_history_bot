@@ -1,3 +1,4 @@
+import { insertViolationEvents } from '../features/criminal/violation-events';
 // ========================================
 // 🏛️ CRIMINAL CODE ANALYZER DURABLE OBJECT
 // ========================================
@@ -628,7 +629,7 @@ export class CriminalCodeAnalyzerDO {
     const batch = await this.claimQueue(reason, size, forgotten);
     if (!batch.length || forgotten()) return;
     try {
-      await this.processBatch(batch, forgotten);
+      await this.processBatch(batch, forgotten, reason === 'alarm');
     } catch (error) {
       // A claimed batch cannot be replayed safely after partial writes. CountersDO ignores
       // duplicate terminal outcomes, so only unresolved sequences transition to failed.
@@ -659,7 +660,9 @@ export class CriminalCodeAnalyzerDO {
     return reason === 'alarm' ? await this.blockConcurrencyWhile(claim) : await claim();
   }
 
-  private async processBatch(batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean) {
+  private async processBatch(
+    batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean, fromAlarm: boolean,
+  ) {
     const prepared = await Promise.all(batch.map(async (task, index): Promise<CriminalPrefilterBatchItem> => ({
       id: String(index),
       task,
@@ -756,18 +759,25 @@ export class CriminalCodeAnalyzerDO {
       if (result.hasViolations && result.violations.length > 0) {
         let storeError: unknown = null;
         try {
-          await this.storeViolations(
-            result.violations,
-            task.chatId,
-            task.messageId,
-            task.userId,
-            task.text,
-            task.username,
-            task.day,
-            task.sequence,
-            task.ts,
-            task.generation
-          );
+          const persist = async () => {
+            if (forgotten()) return;
+            await this.storeViolations(
+              result.violations,
+              task.chatId,
+              task.messageId,
+              task.userId,
+              task.text,
+              task.username,
+              task.day,
+              task.sequence,
+              task.ts,
+              task.generation
+            );
+          };
+          // Unsequenced work has no CountersDO acceptance. Serialize the write with
+          // analyzer erasure, which precedes D1 cleanup. Inline work holds this lock.
+          if (fromAlarm && task.generation === undefined) await this.blockConcurrencyWhile(persist);
+          else await persist();
         } catch (e: unknown) {
           storeError = e;
         }
@@ -776,16 +786,12 @@ export class CriminalCodeAnalyzerDO {
           console.error('Criminal storeViolations failed', { op: 'storeFailed', errorClass: 'Error' });
           continue;
         }
+        if (forgotten()) return;
         await this.updateStatistics(result);
-        // Exactly-one terminal ack per criminal branch. storeViolations only
-        // emits the implicit completed signal via POST /criminal when
-        // task.userId is truthy (it gates per-user/per-article aggregates).
-        // For anonymous authors (userId === 0, e.g. Telegram's anonymous group
-        // admins) that increment is skipped, which would leave the sequence
-        // pending forever. Always ack explicitly; CountersDO's
-        // isSequenceAlreadyResolved makes this a no-op when /criminal already
-        // resolved progress, so the known-user path is unchanged.
+        // Anonymous senders have no user increment. Explicit completion also
+        // covers them and is idempotent for results already counted.
         await this.ackCriminalOutcome(task, 'completed', forgotten);
+        if (forgotten()) return;
         try {
           await this.sendAdminViolationReport(result, task);
         } catch {
@@ -793,6 +799,7 @@ export class CriminalCodeAnalyzerDO {
         }
       } else if (this.hasStrongLocalSignal(task) && result.legalReferences && result.legalReferences.length > 0) {
         await this.ackCriminalOutcome(task, 'zero', forgotten);
+        if (forgotten()) return;
         try {
           await this.sendAdminLegalReferenceReport(result, task);
         } catch {
@@ -2616,40 +2623,23 @@ export class CriminalCodeAnalyzerDO {
       const canonicalDay = Number.isFinite(safeTs)
         ? new Date(canonicalTs * 1000).toISOString().slice(0, 10)
         : day || new Date(canonicalTs * 1000).toISOString().slice(0, 10);
-      for (const violation of violations) {
-        const stmt = this.env.DB.prepare(`
-          INSERT INTO criminal_violations (
-            chat_id, message_id, user_id, article, subarticle, article_title, quote, punishment, 
-            severity, confidence, text_preview, decision, evidence_json, target_message_id,
-            context_before, context_after, context_total_messages, created_at, violation_day, violation_ts
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), ?, ?)
-        `);
-        const textPreview = storePreview && text ? text.substring(0, previewLength) : null;
-        const contextWindow = violation.contextWindow;
-
-        await stmt.bind(
-          chatId || null,
-          messageId || null,
-          userId || null,
-          violation.article,
-          violation.subarticle || null,
-          violation.articleTitle,
-          violation.quote,
-          violation.punishment,
-          violation.severity,
-          violation.confidence,
-          textPreview,
-          violation.decision || 'violation',
-          violation.evidence ? JSON.stringify(violation.evidence) : null,
-          violation.targetMessageId || messageId || null,
-          contextWindow?.before ?? null,
-          contextWindow?.after ?? null,
-          contextWindow?.totalMessages ?? null,
-          canonicalTs,
-          canonicalDay,
-          canonicalTs
-        ).run();
+      const events = {
+        chatId, messageId, userId: userId ?? 0, violations, day: canonicalDay, ts: canonicalTs,
+        textPreview: storePreview && text ? text.substring(0, previewLength) : null,
+      };
+      if (generation !== undefined) {
+        // CountersDO holds the erasure lock across validation, inserts and counters.
+        if (!chatId || !sequence) throw new Error('Missing violation acceptance');
+        const id = this.env.COUNTERS_DO.idFromName(String(chatId));
+        const response = await this.env.COUNTERS_DO.get(id).fetch('https://do/criminal-result', {
+          method: 'POST',
+          body: JSON.stringify({ ...events, sequence, generation, username }),
+        });
+        if (!response.ok) throw new Error('Violation result rejected');
+        return;
       }
+
+      await insertViolationEvents(this.env.DB, events);
 
       // Send data to CountersDO for KV storage updates
       if (chatId && userId && violations.length > 0) {
