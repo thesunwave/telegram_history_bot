@@ -14,9 +14,14 @@ interface Entry {
   retries: number;
 }
 
+// The marker survives rescheduling. Different generations may reuse a sequence.
+function identityKey(ack: ProgressAck) {
+  return ['pending-ack', ack.generation, ack.day, ack.category, ack.sequence].join(':');
+}
+
 // Sort by due time so a failing entry cannot starve the tail of a busy queue.
 function keyFor({ due, ack }: Entry) {
-  return [PREFIX + String(due).padStart(15, '0'), ack.day, ack.category, ack.sequence].join(':');
+  return [PREFIX + String(due).padStart(15, '0'), identityKey(ack)].join(':');
 }
 
 async function wakeBy(tx: DurableObjectTransaction, due: number) {
@@ -25,14 +30,25 @@ async function wakeBy(tx: DurableObjectTransaction, due: number) {
 }
 
 /** Persist the outcome and wake-up together, preserving earlier analysis alarms. */
-export async function deferAck(storage: DurableObjectStorage, ack: ProgressAck) {
+export async function deferAck(
+  storage: DurableObjectStorage, ack: ProgressAck, forgotten = () => false,
+) {
   const created = Date.now();
   const entry = { ack, created, due: created + FIRST_DELAY, retries: 0 };
-  await storage.transaction(async tx => {
+  const marker = identityKey(ack);
+  const queued = await storage.transaction(async tx => {
+    // Check inside every transaction attempt, including retries after /forget.
+    if (await tx.get(marker) || forgotten()) return false;
+    await tx.put(marker, true);
     await tx.put(keyFor(entry), entry);
     await wakeBy(tx, entry.due);
+    if (forgotten()) {
+      tx.rollback();
+      return false;
+    }
+    return true;
   });
-  console.warn('Deferred progress acknowledgement', { op: 'ackQueued', category: ack.category });
+  if (queued) console.warn('Deferred progress acknowledgement', { op: 'ackQueued', category: ack.category });
 }
 
 /** Retry only the terminal signal. A lost response is safe because CountersDO deduplicates it. */
@@ -64,7 +80,11 @@ export async function drainAcks(storage: DurableObjectStorage, env: Env, forgott
       // /forget may have removed the entry while the network request was pending.
       if (forgotten()) return;
       const removed = await tx.delete(key);
-      if (!removed || result !== 'retry') return;
+      if (!removed) return;
+      if (result !== 'retry') {
+        await tx.delete(identityKey(entry.ack));
+        return;
+      }
       await tx.put(keyFor(next), next);
       await wakeBy(tx, next.due);
     });

@@ -290,6 +290,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
   // Check for ENABLE_ACTIVITY_TRACKING flag (default to true)
   const activityTrackingEnabled = env.ENABLE_ACTIVITY_TRACKING !== 'false' && env.ENABLE_ACTIVITY_TRACKING !== false;
   let sequence: number | undefined;
+  let generation: string | undefined;
 
   if (activityTrackingEnabled) {
     const day = new Date(ts * 1000).toISOString().slice(0, 10);
@@ -333,6 +334,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         }
 
         if (parsed && typeof parsed === 'object') {
+          generation = typeof parsed.generation === 'string' ? parsed.generation : undefined;
           sequence = Number.isInteger(parsed.sequence) ? parsed.sequence : undefined;
           Logger.log('recordMessage: counter update successful (verified)', {
             op: 'counterUpdate',
@@ -379,7 +381,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     Logger.debug(env, 'Scheduling profanity analysis for message', { op: 'profanitySchedule' });
 
     // Fire-and-forget: don't await this; lifecycle-safe via ctx.waitUntil
-    const profanityPromise = analyzeProfanityAsync(msg, env, chatId, userId, username, day, sequence).catch(() => {
+    const profanityPromise = analyzeProfanityAsync(msg, env, chatId, userId, username, day, sequence, generation).catch(() => {
       // already handled inside analyzeProfanityAsync terminal failed ack; no payload logging
     });
     if (ctx) ctx.waitUntil(profanityPromise); else void profanityPromise;
@@ -389,7 +391,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       op: 'profanitySkip',
     });
     if (sequence !== undefined) {
-      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'skipped');
+      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'profanity', 'skipped');
       if (ctx) ctx.waitUntil(p); else void p;
     }
   }
@@ -403,12 +405,12 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     Logger.debug(env, 'Scheduling criminal code analysis for message', { op: 'criminalSchedule' });
 
     // Fire-and-forget: don't await this; lifecycle-safe via ctx.waitUntil
-    const criminalPromise = analyzeCriminalCodeAsync(msg, env, chatId, userId, username, day, sequence).catch(() => undefined);
+    const criminalPromise = analyzeCriminalCodeAsync(msg, env, chatId, userId, username, day, sequence, generation).catch(() => undefined);
     if (ctx) ctx.waitUntil(criminalPromise); else void criminalPromise;
   } else {
     Logger.debug(env, 'Skipping criminal code analysis', { op: 'criminalSkip' });
     if (sequence !== undefined) {
-      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'skipped');
+      const p = sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'criminal', 'skipped');
       if (ctx) ctx.waitUntil(p); else void p;
     }
   }
@@ -421,7 +423,8 @@ async function analyzeProfanityAsync(
   userId: number,
   username: string,
   day: string,
-  sequence?: number
+  sequence?: number,
+  generation?: string
 ): Promise<void> {
   Logger.log('PROFANITY ANALYSIS FUNCTION STARTED', { op: 'profanityStart' });
 
@@ -435,7 +438,7 @@ async function analyzeProfanityAsync(
       errorClass: 'Error',
     });
     if (sequence !== undefined) {
-      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'skipped');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'profanity', 'skipped');
     }
     return; // Немедленный выход для команд
   }
@@ -498,12 +501,12 @@ async function analyzeProfanityAsync(
       // Success: no PII logging
     } else {
       if (sequence !== undefined) {
-        await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'zero');
+        await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'profanity', 'zero');
       }
     }
   } catch {
     if (sequence !== undefined) {
-      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'profanity', 'failed');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'profanity', 'failed');
     }
 
     // Log error but don't throw - profanity analysis failures shouldn't break message processing
@@ -530,7 +533,8 @@ async function analyzeCriminalCodeAsync(
   userId: number,
   username: string,
   day: string,
-  sequence?: number
+  sequence?: number,
+  generation?: string
 ): Promise<void> {
   Logger.log('CRIMINAL CODE ANALYSIS FUNCTION STARTED', { op: 'criminalStart' });
 
@@ -543,7 +547,7 @@ async function analyzeCriminalCodeAsync(
       errorClass: 'Error',
     });
     if (sequence !== undefined) {
-      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'skipped');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'criminal', 'skipped');
     }
     return; // Немедленный выход для команд
   }
@@ -570,6 +574,7 @@ async function analyzeCriminalCodeAsync(
         day,
         ts: msg.date,
         sequence,
+        generation,
         enqueueOnly: true
       })
     });
@@ -582,7 +587,7 @@ async function analyzeCriminalCodeAsync(
     // queued vs not queued is handled inside DO with privacy-safe logs; no additional PII here
   } catch {
     if (sequence !== undefined) {
-      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence }, 'criminal', 'failed');
+      await sendProgressAck(env, { chatId, day, messageId: msg.message_id, sequence, generation }, 'criminal', 'failed');
     }
 
     // Log error but don't throw - criminal code analysis failures shouldn't break message processing

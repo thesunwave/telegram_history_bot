@@ -889,6 +889,7 @@ describe('CountersDO D1 aggregate writes', () => {
       chatDayWords: 4,
       day: '2026-05-07',
       sequence: 1,
+      generation: expect.any(String),
     });
   });
 
@@ -935,17 +936,41 @@ describe('CountersDO D1 aggregate writes', () => {
     expect(base.completed_seq).toBe(2);
   });
 
+  it('rejects a pre-erasure replay even when the same message gets the same sequence', async () => {
+    const state = makeState();
+    const env = { ...doEnv, DB: undefined };
+    const first = new CountersDO(state, env);
+    const accept = async (target: CountersDO) =>
+      await (await post(target, '/inc', basePayload({ messageId: 31 }))).json() as
+        { sequence: number; generation: string };
+    const before = await accept(first);
+    expect((await post(first, '/forget', { chatId: 123 })).status).toBe(200);
+    const next = new CountersDO(state, env);
+    const after = await accept(next);
+    expect(after.sequence).toBe(before.sequence);
+    const replay = (generation?: string) => post(next, '/ack-replay', {
+      chatId: 123, day: '2026-05-07', category: 'criminal', sequence: before.sequence,
+      messageId: 31, outcome: 'zero', generation,
+    });
+    expect((await replay(before.generation)).status).toBe(409);
+    expect((await replay()).status).toBe(409);
+    expect(after.generation).toBeTruthy();
+    expect((await accept(new CountersDO(state, env))).generation).toBe(after.generation);
+    expect((await replay(after.generation)).status).toBe(200);
+  });
+
   it('refuses a stale replay and resolves only the matching message once', async () => {
     const ack = { chatId: 123, day: '2026-05-07', category: 'criminal', sequence: 1,
       messageId: 31, outcome: 'skipped' };
     expect((await post(counters, '/ack-replay', ack)).status).toBe(409);
-    await post(counters, '/inc', basePayload({ messageId: 32 }));
-    expect((await post(counters, '/ack-replay', ack)).status).toBe(409);
+    const response = await post(counters, '/inc', basePayload({ messageId: 32 }));
+    const { generation } = await response.json() as { generation: string };
+    expect((await post(counters, '/ack-replay', { ...ack, generation })).status).toBe(409);
     const progress = () => rows(harness.sqlite, `SELECT completed_seq, pending_count
       FROM stats_daily_pipeline_progress WHERE category='criminal'`);
     expect(progress()).toEqual([{ completed_seq: 0, pending_count: 1 }]);
     for (let i = 0; i < 2; i++) {
-      expect((await post(counters, '/ack-replay', { ...ack, messageId: 32 })).status).toBe(200);
+      expect((await post(counters, '/ack-replay', { ...ack, messageId: 32, generation })).status).toBe(200);
       expect(progress()).toEqual([{ completed_seq: 1, pending_count: 0 }]);
     }
   });

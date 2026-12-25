@@ -349,6 +349,7 @@ export class CriminalCodeAnalyzerDO {
           day,
           ts,
           sequence,
+          generation: body.generation,
           reasons: prefilter.reasons,
           enqueuedAt: Date.now(),
           localProfanity,
@@ -391,6 +392,7 @@ export class CriminalCodeAnalyzerDO {
           day,
           ts,
           sequence,
+          generation: body.generation,
           reasons: prefilter.reasons,
           enqueuedAt: Date.now(),
           localProfanity,
@@ -615,9 +617,9 @@ export class CriminalCodeAnalyzerDO {
       const skipped = await this.claimQueue(reason, queue.length, forgotten);
       for (const task of skipped) {
         if (forgotten()) return;
-        await this.ackCriminalOutcome(task, 'skipped');
+        await this.ackCriminalOutcome(task, 'skipped', forgotten);
         if (forgotten()) return;
-        await this.ackProfanityOutcome(task, 'skipped');
+        await this.ackProfanityOutcome(task, 'skipped', forgotten);
       }
       return;
     }
@@ -633,9 +635,9 @@ export class CriminalCodeAnalyzerDO {
       console.error('Criminal batch interrupted', { op: 'flushQueue', errorClass: safeErrorClass(error) });
       for (const task of batch) {
         if (forgotten()) return;
-        await this.ackCriminalOutcome(task, 'failed');
+        await this.ackCriminalOutcome(task, 'failed', forgotten);
         if (forgotten()) return;
-        await this.ackProfanityOutcome(task, 'failed');
+        await this.ackProfanityOutcome(task, 'failed', forgotten);
       }
     }
   }
@@ -689,7 +691,7 @@ export class CriminalCodeAnalyzerDO {
       // Always ack profanity exactly once: completed vs zero (no words) vs failed (exception)
       // This is independent of criminal outcome below.
       if (profanityError !== null) {
-        await this.ackProfanityOutcome(task, 'failed');
+        await this.ackProfanityOutcome(task, 'failed', forgotten);
       } else if (profanityResult) {
         // recordProfanityCountersFromAnalysis already advanced profanity completed via /profanity increment
         // No additional ack needed - the completed increment itself resolved progress
@@ -701,16 +703,16 @@ export class CriminalCodeAnalyzerDO {
         // We distinguish: if profanity feature disabled, we still want terminal (skipped vs zero convention).
         // For criminal prefilter path, disabled profanity is not per-message but global; treat as skipped.
         if (!profanityEnabled) {
-          await this.ackProfanityOutcome(task, 'skipped');
+          await this.ackProfanityOutcome(task, 'skipped', forgotten);
         } else {
-          await this.ackProfanityOutcome(task, 'zero');
+          await this.ackProfanityOutcome(task, 'zero', forgotten);
         }
       }
       if (!semanticPrefilter.shouldAnalyze) {
         console.log('Criminal semantic prefilter skipped RAG', {
           op: 'prefilterSkip',
         });
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
         continue;
       }
 
@@ -719,7 +721,7 @@ export class CriminalCodeAnalyzerDO {
         console.warn('Criminal final analysis skipped by daily cap', {
           op: 'criminalSkip',
         });
-        await this.ackCriminalOutcome(task, 'skipped');
+        await this.ackCriminalOutcome(task, 'skipped', forgotten);
         continue;
       }
 
@@ -735,7 +737,7 @@ export class CriminalCodeAnalyzerDO {
           semanticPrefilter,
         });
       } catch {
-        await this.ackCriminalOutcome(task, 'failed');
+        await this.ackCriminalOutcome(task, 'failed', forgotten);
         console.error('Criminal contextual analysis failed', {
           op: 'criminalFailed',
           errorClass: 'Error',
@@ -762,7 +764,7 @@ export class CriminalCodeAnalyzerDO {
           storeError = e;
         }
         if (storeError !== null) {
-          await this.ackCriminalOutcome(task, 'failed');
+          await this.ackCriminalOutcome(task, 'failed', forgotten);
           console.error('Criminal storeViolations failed', { op: 'storeFailed', errorClass: 'Error' });
           continue;
         }
@@ -775,21 +777,21 @@ export class CriminalCodeAnalyzerDO {
         // pending forever. Always ack explicitly; CountersDO's
         // isSequenceAlreadyResolved makes this a no-op when /criminal already
         // resolved progress, so the known-user path is unchanged.
-        await this.ackCriminalOutcome(task, 'completed');
+        await this.ackCriminalOutcome(task, 'completed', forgotten);
         try {
           await this.sendAdminViolationReport(result, task);
         } catch {
           console.error('Failed to send admin criminal violation report', { op: 'adminReport', errorClass: 'Error' });
         }
       } else if (this.hasStrongLocalSignal(task) && result.legalReferences && result.legalReferences.length > 0) {
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
         try {
           await this.sendAdminLegalReferenceReport(result, task);
         } catch {
           console.error('Failed to send admin legal reference report', { op: 'adminReport', errorClass: 'Error' });
         }
       } else {
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
       }
     }
   }
@@ -834,20 +836,26 @@ export class CriminalCodeAnalyzerDO {
 
   private ackOutcome(
     task: QueuedCriminalAnalysisTask, category: 'criminal' | 'profanity', outcome: ProgressOutcome,
+    forgotten: () => boolean,
   ) {
-    const generation = this.forgetGeneration;
-    // Calling our own fetch endpoint under the enqueue lock would deadlock.
+    // Alarm work retains the generation from claim time, even across AI calls.
+    if (forgotten()) return;
     return sendProgressAck(this.env, task, category, outcome, async ack => {
-      if (generation === this.forgetGeneration) await deferAck(this.state.storage, ack);
+      await deferAck(this.state.storage, ack, forgotten);
     });
   }
 
-  private ackProfanityOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return this.ackOutcome(task, 'profanity', outcome);
+  // Inline calls already hold the /enqueue lock for the entire operation.
+  private ackProfanityOutcome(
+    task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome, forgotten = () => false,
+  ) {
+    return this.ackOutcome(task, 'profanity', outcome, forgotten);
   }
 
-  private ackCriminalOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return this.ackOutcome(task, 'criminal', outcome);
+  private ackCriminalOutcome(
+    task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome, forgotten = () => false,
+  ) {
+    return this.ackOutcome(task, 'criminal', outcome, forgotten);
   }
 
   private async isProfanityAnalysisEnabled(chatId: number): Promise<boolean> {

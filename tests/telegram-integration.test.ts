@@ -427,12 +427,17 @@ describe('Telegram Integration Tests', () => {
 
   describe('Acknowledgement non-2xx detection', () => {
     it('ackProgress detects a non-2xx /ack response and logs safe metadata only', async () => {
+      const generation = crypto.randomUUID();
+      const defer = vi.fn(async (_url: string, _init: RequestInit) => new Response('queued', { status: 202 }));
+      mockEnv.CRIMINAL_CODE_ANALYZER_DO = {
+        idFromName: String, get: () => ({ fetch: defer }),
+      } as unknown as typeof mockEnv.CRIMINAL_CODE_ANALYZER_DO;
       // /inc returns a valid sequence; /ack returns 500.
       const countersFetch = vi.fn().mockImplementation(async (url: string) => {
         if (String(url).includes('/ack')) {
           return new Response('error', { status: 500 });
         }
-        return new Response(JSON.stringify({ ok: true, sequence: 7 }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, sequence: 7, generation }), { status: 200 });
       });
       mockEnv.COUNTERS_DO = {
         idFromName: vi.fn().mockReturnValue('test-id'),
@@ -452,6 +457,12 @@ describe('Telegram Integration Tests', () => {
 
       await recordMessage(mockMessage, mockEnv, ctx as any);
       await Promise.all(pending);
+
+      expect(defer).toHaveBeenCalledTimes(2);
+      for (const [url, init] of defer.mock.calls) {
+        expect(url).toBe('https://do/defer-ack');
+        expect(JSON.parse(String(init.body))).toMatchObject({ generation, sequence: 7, messageId: 4242 });
+      }
 
       // Non-2xx /ack detected: safe metadata logged, never raw response content.
       const ackWarnCalls = consoleWarnSpy.mock.calls.filter((call) =>

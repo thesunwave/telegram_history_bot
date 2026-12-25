@@ -2,6 +2,7 @@ import type { Env } from '../../core/env';
 import type { ProgressOutcome } from './pipeline-progress';
 
 interface ProgressIdentity {
+  generation?: string;
   chatId: number;
   day?: string;
   messageId?: number;
@@ -18,13 +19,14 @@ export interface ProgressAck extends ProgressIdentity {
 /** Whitelist fields: an analysis task also contains private message content. */
 export function parseProgressAck(input: unknown): ProgressAck | undefined {
   if (!input || typeof input !== 'object') return;
-  const { chatId, day, messageId, sequence, category, outcome } = input as ProgressAck;
+  const { chatId, day, messageId, sequence, generation, category, outcome } = input as ProgressAck;
   if (!Number.isSafeInteger(chatId) || !chatId || typeof day !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(sequence) || sequence < 1 ||
       (!messageId || !Number.isSafeInteger(messageId) || messageId < 1) ||
+      typeof generation !== 'string' || !/^[a-f0-9-]{36}$/.test(generation) ||
       (category !== 'criminal' && category !== 'profanity') ||
       !['zero', 'skipped', 'failed', 'completed'].includes(outcome)) return;
-  return { chatId, day, messageId, sequence, category, outcome };
+  return { chatId, day, messageId, sequence, generation, category, outcome };
 }
 
 /** A fresh stub can recover from a disconnected DO. Never retry a rejected payload. */
@@ -65,12 +67,12 @@ async function deferFromWebhook(env: Env, ack: ProgressAck) {
 
 /** Use the durable fallback only after both immediate delivery attempts fail. */
 export async function sendProgressAck(
-  env: Env, { chatId, day, messageId, sequence }: ProgressIdentity,
+  env: Env, { chatId, day, messageId, sequence, generation }: ProgressIdentity,
   category: ProgressAck['category'], outcome: ProgressOutcome,
   defer = (ack: ProgressAck) => deferFromWebhook(env, ack),
 ): Promise<void> {
   if (sequence === undefined || !day) return;
-  const ack = { chatId, day, messageId, sequence, category, outcome };
+  const ack = { chatId, day, messageId, sequence, generation, category, outcome };
   if (await deliverAck(env, ack, 'direct') !== 'retry') return;
   try {
     if (!parseProgressAck(ack)) throw new Error('Missing replay identity');

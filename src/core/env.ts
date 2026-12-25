@@ -327,6 +327,7 @@ export interface CriminalSemanticPrefilterProfanityResult {
 
 // Request for criminal code analysis
 export interface CriminalAnalysisRequest {
+  generation?: string;
   text: string;
   userId?: number;
   chatId?: number;

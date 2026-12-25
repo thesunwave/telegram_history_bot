@@ -148,6 +148,7 @@ export interface CriminalIncrementPayload {
 
 /** Payload for the `/ack` progress-only endpoint (zero/skipped/failed branches). */
 export interface ProgressAckPayload {
+  generation?: string;
   chatId: number;
   day: string;
   category: ProgressCategory;
@@ -485,7 +486,16 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        const result = await this.state.blockConcurrencyWhile(() => this.incrementCounters(payload));
+        const result = await this.state.blockConcurrencyWhile(async () => {
+          // /forget clears this token with the sequence mappings. Reaccepting the same
+          // Telegram message can then reuse its sequence but never its generation.
+          let generation = await this.storage().get<string>('ackGeneration');
+          if (!generation) {
+            generation = crypto.randomUUID();
+            await this.storage().put('ackGeneration', generation);
+          }
+          return { ...await this.incrementCounters(payload), generation };
+        });
         return new Response(JSON.stringify({ ok: true, ...result }), {
           headers: { 'content-type': 'application/json' },
         });
@@ -534,7 +544,9 @@ export class CountersDO {
       try {
         const accepted = await this.state.blockConcurrencyWhile(async () => {
           // A delayed replay can cross /forget and collide with a newly allocated sequence.
-          if (endpoint === '/ack-replay') {
+          if (endpoint === '/ack-replay' || payload.generation !== undefined) {
+            if (!payload.generation ||
+                payload.generation !== await this.storage().get<string>('ackGeneration')) return false;
             const { messageId, day, sequence } = payload;
             if (!messageId || !sequence ||
                 await this.storage().get<number>(this.msgSeqKey(day, messageId)) !== sequence) {

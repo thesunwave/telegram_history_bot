@@ -4,7 +4,7 @@ import type { Env } from '../src/core/env';
 import { CriminalCodeAnalyzerDO } from '../src/durable-objects/criminal-code-analyzer-do';
 import { sendProgressAck } from '../src/features/stats/progress-ack';
 
-const identity = { chatId: -4567, messageId: 99, day: '2026-12-25', sequence: 1 };
+const identity = { chatId: -4567, messageId: 99, generation: 'e565e164-10f3-4f89-8703-8db9cba586b0', day: '2026-12-25', sequence: 1 };
 const ack = { ...identity, category: 'criminal', outcome: 'zero' };
 const minute = 60_000;
 
@@ -59,7 +59,7 @@ describe('durable acknowledgement delivery', () => {
     expect(send).toHaveBeenCalledTimes(2);
     for (const delay of [1, 2, 4, 8, 16, 32, 60, 60]) {
       expect(await storage.getAlarm()).toBe(Date.now() + delay * minute);
-      expect(data.size).toBe(1);
+      expect(data.size).toBe(2); // one identity marker and one scheduled entry
       await tick();
     }
     send.mockResolvedValue(new Response('ok'));
@@ -113,7 +113,7 @@ describe('durable acknowledgement delivery', () => {
     }
     send.mockResolvedValue(new Response('ok'));
     await tick();
-    expect(data.size).toBe(2);
+    expect([...data.keys()].filter(key => key.startsWith('progress-ack:'))).toHaveLength(2);
     await tick();
     expect(data.size).toBe(0);
   });
@@ -136,6 +136,42 @@ describe('durable acknowledgement delivery', () => {
       { ...identity, category: 'criminal', outcome: 'skipped' },
       { ...identity, category: 'profanity', outcome: 'skipped' },
     ]);
+  });
+
+  it('does not reinsert an outcome if erasure wins just before the transaction starts', async () => {
+    const { instance, storage, data, post } = harness();
+    data.set('criminal_analysis_queue', [{ ...identity, text: 'private', userId: 7 }]);
+    vi.spyOn(instance as unknown as { initialize(): Promise<void> }, 'initialize')
+      .mockResolvedValue(undefined);
+    vi.spyOn(instance as unknown as { isAnalysisAllowed(): Promise<boolean> }, 'isAnalysisAllowed')
+      .mockResolvedValue(false);
+    const transaction = vi.spyOn(storage, 'transaction').mockImplementationOnce(async run => {
+      await post('https://do/forget', { method: 'POST' });
+      return run(storage);
+    });
+    await instance.alarm();
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(data.size).toBe(0);
+    expect(await storage.getAlarm()).toBeNull();
+  });
+
+  it('coalesces repeated deferrals across retries without resetting the original schedule', async () => {
+    const { send, tick, storage, post, data } = harness();
+    const enqueue = () => post('https://do/defer-ack', {
+      method: 'POST', body: JSON.stringify(ack),
+    });
+    await enqueue();
+    vi.advanceTimersByTime(100);
+    await enqueue();
+    await tick();
+    const due = Date.now() + 2 * minute;
+    await enqueue();
+    expect(await storage.getAlarm()).toBe(due);
+    send.mockResolvedValue(new Response('ok'));
+    await tick();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(data.size).toBe(0);
+    expect(await storage.getAlarm()).toBeNull();
   });
 
   it('rejects malformed entries before persisting them', async () => {

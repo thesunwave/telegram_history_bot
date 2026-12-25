@@ -4,15 +4,21 @@ Webhook and analyzer outcomes use two immediate attempts on fresh CountersDO stu
 Transport errors, HTTP 408, 429 and 5xx qualify for retry. If both attempts fail,
 the per-chat CriminalCodeAnalyzerDO persists the terminal outcome and its alarm
 in one transaction. Entries contain the chat and message IDs, day, sequence,
-category, outcome and retry timing. They never include text or usernames.
+category, generation, outcome and retry timing. They never include text or usernames.
+A marker keyed by generation, day, category and sequence coalesces duplicates
+in the same transaction. The first outcome and its backoff survive repeated deferrals.
 
 The first retry is due after one minute. Subsequent delays double up to one hour.
 Each alarm handles at most eight entries, in due order. The alarm is shared with
 analysis and an earlier wake-up takes precedence. Retries only call
-`/ack-replay`. CountersDO checks the original message-to-sequence mapping inside
-the same lock as completion. Repeated successful acknowledgements are harmless.
+`/ack-replay`. CountersDO checks both the chat generation and the original
+message-to-sequence mapping inside the same lock as completion. The first
+increment after erasure creates a fresh generation even if the message ID and
+sequence are reused. Legacy tasks without a generation can still acknowledge
+directly but cannot enter the durable retry queue. Repeated successful acknowledgements are harmless.
 A permanent rejection ends retries, including HTTP 409 for a stale mapping.
-Chat erasure clears the queue and alarm.
+Chat erasure clears the queue and alarm. An analyzer alarm captures the local
+erasure generation before processing and checks it inside the enqueue transaction.
 
 ## Diagnostics
 
