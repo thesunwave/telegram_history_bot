@@ -70,6 +70,7 @@ export async function drainCriminalResults(
   storage: DurableObjectStorage,
   deliver: (entry: PendingCriminalResult) => Promise<CriminalResultDelivery>,
   forgotten = () => false,
+  afterDelivered?: (entry: PendingCriminalResult) => Promise<void>,
 ): Promise<void> {
   const entries = await storage.list<PendingCriminalResult>({
     prefix: PREFIX, limit: BATCH_SIZE + 1,
@@ -101,6 +102,7 @@ export async function drainCriminalResults(
     const retries = entry.retries + 1;
     const delay = Math.min(MAX_DELAY, FIRST_DELAY * 2 ** retries);
     const next = { ...entry, retries, due: Date.now() + delay };
+    let cleanupComplete = false;
     await storage.transaction(async tx => {
       // /forget may have removed the entry while the network request was pending.
       if (forgotten()) return;
@@ -108,6 +110,7 @@ export async function drainCriminalResults(
       if (!removed) return;
       if (result !== 'retry') {
         await tx.delete(identityKey(entry.payload));
+        cleanupComplete = true;
         return;
       }
       await tx.put(keyFor(next), next);
@@ -118,5 +121,16 @@ export async function drainCriminalResults(
       op: 'resultRetry', result, retries, ageMs: Date.now() - entry.created,
       delayMs: result === 'retry' ? delay : 0,
     });
+    // Non-idempotent side effects (the admin report) run only after the queue
+    // entry is durably gone, so a cleanup failure cannot send it twice.
+    if (result === 'delivered' && cleanupComplete && !forgotten() && afterDelivered) {
+      try {
+        await afterDelivered(entry);
+      } catch {
+        console.error('Criminal result post-delivery failed', {
+          op: 'resultPostDelivery', errorClass: 'Error',
+        });
+      }
+    }
   }
 }

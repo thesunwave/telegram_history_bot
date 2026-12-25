@@ -41,9 +41,9 @@ the analyzer falls back to the existing failed acknowledgement.
 
 Result retry entries contain the exact `/criminal-result` body, including
 violation quotes and evidence, username and any configured text preview. They
-never contain the full message text unless it was truncated into that preview.
-Chat erasure clears result retries together with the rest of the analyzer DO
-storage.
+do not contain the original message field, but violation quotes and configured
+previews may contain message text. Chat erasure clears result retries together
+with the rest of the analyzer DO storage.
 
 ## Diagnostics
 
@@ -61,6 +61,7 @@ In Workers Logs, filter structured events by the following `op` values.
 | `resultRetry` | Outcome of a positive-result replay, retry number, age and next delay. |
 | `resultRejected` | CountersDO permanently rejected a positive result; no further replay is scheduled. |
 | `resultQueueFailed` | The positive result could not be persisted; the outcome falls back to failed. |
+| `resultPostDelivery` | The replay committed but its post-delivery admin report hook failed. |
 
 A sustained increase in age or repeated rejections warrants investigation. Check
 the past seven UTC dates with the read-only [progress query](../../scripts/debug/progress-ack.sql).

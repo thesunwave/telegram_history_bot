@@ -6,6 +6,7 @@ import type { CriminalPrefilterReason } from '../src/features/criminal/prefilter
 import { ProviderFactory } from "../src/core/providers/provider-factory";
 import { Logger } from '../src/core/logger';
 import { resetChatSettingsCache } from '../src/core/chat-settings';
+import { deferCriminalResult, drainCriminalResults } from '../src/features/criminal/result-queue';
 import { buildContextMessages } from "../src/features/criminal/analyzer/context-messages";
 import { evaluateFinalJudgeMeaning, isQuoteGroundedInTarget, isUsefulFinalJudgeReference, selectFinalJudgeReferences } from "../src/features/criminal/analyzer/legal-references";
 import { buildSemanticPrefilterPayload, buildSemanticPrefilterSystemPrompt, normalizeSemanticPrefilterResult } from "../src/features/criminal/analyzer/semantic-prefilter";
@@ -141,9 +142,11 @@ function createTransactionalStorage(initial: Map<string, unknown> = new Map()) {
     deleteAlarm: vi.fn(async () => { alarm = null; }),
     transaction: vi.fn(async (run: (tx: any) => Promise<unknown>) => {
       const snapshot = new Map(data);
+      const alarmSnapshot = alarm;
       const restore = () => {
         data.clear();
         for (const [key, value] of snapshot) data.set(key, value);
+        alarm = alarmSnapshot;
       };
       const tx = {
         get: storage.get,
@@ -4314,6 +4317,48 @@ describe("CriminalCodeAnalyzerDO", () => {
 
       expect(h.data.size).toBe(0);
       expect(h.getAlarm()).toBeNull();
+    });
+
+    it("removes a delivered result before running its admin report hook", async () => {
+      const { data, storage, getAlarm } = createTransactionalStorage();
+      const payload = {
+        chatId: 12345,
+        messageId: 2021,
+        userId: 67890,
+        violations: [{
+          article: "119",
+          subarticle: null,
+          articleTitle: "Угроза убийством",
+          quote: "я тебя убью",
+          punishment: "обязательные работы",
+          severity: 7,
+          confidence: 0.91,
+        }],
+        day: "2026-05-18",
+        ts: 1778112000,
+        textPreview: null,
+        sequence: 91,
+        generation,
+        username: "testuser",
+      };
+      await deferCriminalResult(storage, payload, undefined);
+      vi.setSystemTime(getAlarm() as number);
+      (storage.transaction as any).mockRejectedValueOnce(new Error("cleanup failed"));
+      const deliver = vi.fn(async () => "delivered" as const);
+      const afterDelivered = vi.fn(async () => {});
+
+      await expect(
+        drainCriminalResults(storage, deliver, () => false, afterDelivered),
+      ).rejects.toThrow("cleanup failed");
+      expect(deliver).toHaveBeenCalledTimes(1);
+      expect(afterDelivered).not.toHaveBeenCalled();
+      expect([...data.keys()].some(key => key.startsWith("criminal-result:"))).toBe(true);
+
+      await drainCriminalResults(storage, deliver, () => false, afterDelivered);
+      expect(deliver).toHaveBeenCalledTimes(2);
+      expect(afterDelivered).toHaveBeenCalledTimes(1);
+      expect([...data.keys()].some(key => key.startsWith("criminal-result:") ||
+        key.startsWith("pending-criminal-result:"))).toBe(false);
     });
   });
 

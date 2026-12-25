@@ -246,6 +246,7 @@ export class CriminalCodeAnalyzerDO {
         storage,
         entry => this.deliverPendingCriminalResult(entry, forgotten),
         forgotten,
+        entry => this.reportPendingCriminalResult(entry, forgotten),
       );
       if (forgotten()) return;
     }
@@ -943,14 +944,41 @@ export class CriminalCodeAnalyzerDO {
     forgotten: () => boolean,
   ): Promise<void> {
     if (forgotten()) return;
+    await this.acknowledgeDeliveredCriminalResult(result, identity, forgotten);
+    if (forgotten()) return;
+    await this.reportDeliveredCriminalResult(result, report);
+  }
+
+  private async acknowledgeDeliveredCriminalResult(
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    identity: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'day' | 'messageId' | 'sequence' | 'generation'>,
+    forgotten: () => boolean,
+  ): Promise<void> {
+    if (forgotten()) return;
     await this.updateStatistics(result);
     await this.ackOutcome(identity, 'criminal', 'completed', forgotten);
-    if (forgotten()) return;
+  }
+
+  private async reportDeliveredCriminalResult(
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    report: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'messageId' | 'userId' | 'username'>,
+  ): Promise<void> {
     try {
       await this.sendAdminViolationReport(result, report);
     } catch {
       console.error('Failed to send admin criminal violation report', { op: 'adminReport', errorClass: 'Error' });
     }
+  }
+
+  private async reportPendingCriminalResult(
+    entry: PendingCriminalResult,
+    forgotten: () => boolean,
+  ): Promise<void> {
+    if (forgotten()) return;
+    await this.reportDeliveredCriminalResult(
+      { violations: entry.payload.violations, evidence: entry.evidence },
+      entry.payload,
+    );
   }
 
   private async deliverPendingCriminalResult(
@@ -968,9 +996,8 @@ export class CriminalCodeAnalyzerDO {
     const delivery = await this.deliverCriminalResultPayload(entry.payload);
     if (forgotten()) return delivery;
     if (delivery === 'delivered') {
-      await this.completeDeliveredCriminalResult(
+      await this.acknowledgeDeliveredCriminalResult(
         { violations: entry.payload.violations, evidence: entry.evidence },
-        entry.payload,
         entry.payload,
         forgotten,
       );
