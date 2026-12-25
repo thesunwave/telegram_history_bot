@@ -11,6 +11,16 @@ export interface ViolationEvents {
   textPreview: string | null;
 }
 
+/** Exact accepted body for CountersDO's `/criminal-result` endpoint. */
+export interface CriminalResultPayload extends ViolationEvents {
+  chatId: number;
+  messageId: number;
+  userId: number;
+  sequence: number;
+  generation: string;
+  username?: string;
+}
+
 const INSERT_VIOLATION_EVENT = `
   INSERT INTO criminal_violations (
     chat_id, message_id, user_id, article, subarticle, article_title, quote, punishment,

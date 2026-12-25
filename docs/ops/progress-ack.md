@@ -28,6 +28,23 @@ A permanent rejection ends retries, including HTTP 409 for a stale mapping.
 Chat erasure clears the queue and alarm. An analyzer alarm captures the local
 erasure generation before processing and checks it inside the enqueue transaction.
 
+Positive `/criminal-result` deliveries have their own durable retry queue in the
+same analyzer DO. A transport error or HTTP 408, 429 or 5xx stores the exact
+result payload and schedules a replay without running the AI analysis again.
+The first replay is due after one minute; later delays double up to one hour.
+Each alarm handles at most eight due results before the analysis queue. Success
+completes the criminal acknowledgement and sends the admin report once. A
+non-retryable response such as 400 or a stale 409 ends retries and acknowledges
+the outcome as failed. If analysis consent is revoked before a replay, the result
+is dropped and acknowledged as skipped. If the result payload cannot be queued,
+the analyzer falls back to the existing failed acknowledgement.
+
+Result retry entries contain the exact `/criminal-result` body, including
+violation quotes and evidence, username and any configured text preview. They
+never contain the full message text unless it was truncated into that preview.
+Chat erasure clears result retries together with the rest of the analyzer DO
+storage.
+
 ## Diagnostics
 
 In Workers Logs, filter structured events by the following `op` values.
@@ -38,6 +55,12 @@ In Workers Logs, filter structured events by the following `op` values.
 | `ackQueue` | Due count and oldest entry age in a sample of up to nine entries per alarm. |
 | `ackRetry` | Outcome of a replay, retry number, age and next delay in milliseconds. |
 | `ackQueueFailed` | Fallback could not be confirmed. Check DO availability and storage errors. |
+| `resultDelivery` | A `/criminal-result` attempt failed temporarily; the payload will be queued or retried. |
+| `resultQueued` | The exact positive result payload was persisted for a later replay. |
+| `resultQueue` | Due positive-result count and oldest entry age in a sample per alarm. |
+| `resultRetry` | Outcome of a positive-result replay, retry number, age and next delay. |
+| `resultRejected` | CountersDO permanently rejected a positive result; no further replay is scheduled. |
+| `resultQueueFailed` | The positive result could not be persisted; the outcome falls back to failed. |
 
 A sustained increase in age or repeated rejections warrants investigation. Check
 the past seven UTC dates with the read-only [progress query](../../scripts/debug/progress-ack.sql).
