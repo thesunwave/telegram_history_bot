@@ -64,7 +64,7 @@ export function renderInstallationsHtml(): string {
     .tableScroll { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; }
     table { border-collapse: collapse; width: 100%; min-width: 1000px; }
     th, td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-    thead th { background: var(--panel2); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+    thead th { background: var(--panel2); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
     tbody tr:last-child td { border-bottom: 0; }
     tbody tr:hover { background: var(--rowHover); }
     .chatTitle { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 650; }
