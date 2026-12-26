@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { recordBotMembership, listBotInstallations } from '../src/api/admin-installations';
+import {
+  installationActivityChartDays,
+  listBotInstallations,
+  recordBotMembership,
+} from '../src/api/admin-installations';
 import { saveAdminChatMeta } from '../src/api/admin-chats';
 import { handleAdminRequest } from '../src/api/admin';
 import { createTelegramSessionCookie } from '../src/api/admin-auth';
@@ -7,7 +11,7 @@ import { createMockEnv } from './test-utils';
 import worker from '../src/index';
 import { createKVBindings, spyableKVBinding } from './helpers/miniflare-kv';
 import { renderInstallationsHtml } from '../src/api/admin-installations-html';
-import { createRealD1 } from './helpers/real-d1';
+import { createRealD1, seedUserDay } from './helpers/real-d1';
 import { resetChatSettingsCache, saveChatSettings } from '../src/core/chat-settings';
 
 let env: ReturnType<typeof createMockEnv>;
@@ -43,8 +47,67 @@ describe('bot installations', () => {
     const html = renderInstallationsHtml();
     expect(html).toContain('id="selfHostedRows"');
     expect(html).toContain('id="installationRows"');
-    expect(html).toContain('<th>Достижения</th>');
+    expect(html).toContain('<th scope="col">Достижения</th>');
+    expect(html).toContain('<th scope="col">Активность за 7 дней</th>');
+    expect(html).toContain('id="chatSearch"');
+    expect(html).toContain('id="sortOrder"');
+    expect(html).toContain('Что здесь видно владельцу');
     expect(() => new Function(html.split('<script>')[1].split('</script>')[0])).not.toThrow();
+  });
+
+  it('shows aggregate activity for groups only, aligned to the last 14 UTC days', async () => {
+    env.ENABLE_ACTIVITY_TRACKING = 'true';
+    env.RAW_MESSAGE_STORAGE_MODE = 'stats_only';
+    await recordBotMembership(env, event(100));
+    await recordBotMembership(env, {
+      ...event(100), chat: { id: 42, title: 'Ada', type: 'private' },
+    });
+    const days = installationActivityChartDays();
+    expect(days).toHaveLength(14);
+    const last = Date.parse(days[13] + 'T00:00:00.000Z');
+    const dayAt = (ago: number) => new Date(last - ago * 86_400_000).toISOString().slice(0, 10);
+    seedUserDay(database, { chatId: -100, userId: 1, day: days[7], messages: 5 });
+    seedUserDay(database, { chatId: -100, userId: 1, day: days[12], messages: 1 });
+    seedUserDay(database, { chatId: -100, userId: 2, day: days[12], messages: 2 });
+    seedUserDay(database, { chatId: -100, userId: 1, day: days[13], messages: 3 });
+    seedUserDay(database, { chatId: -100, userId: 2, day: days[13], messages: 2 });
+    seedUserDay(database, { chatId: -100, userId: 3, day: dayAt(20), messages: 10 });
+    seedUserDay(database, { chatId: -100, userId: 4, day: dayAt(31), messages: 99 });
+    seedUserDay(database, { chatId: 42, userId: 7, day: days[13], messages: 50 });
+
+    const rows = await listBotInstallations(env);
+    const group = rows.find(row => row.chatId === -100)!;
+    expect(group.activity).toEqual({
+      messages7d: 13,
+      writers7d: 2,
+      messages30d: 23,
+      writers30d: 3,
+      chart: [0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 3, 5],
+    });
+    expect(Object.keys(group.activity!).sort()).toEqual([
+      'chart', 'messages30d', 'messages7d', 'writers30d', 'writers7d',
+    ]);
+    expect(rows.find(row => row.chatId === 42)?.activity).toBeNull();
+  });
+
+  it('aligns the activity chart to UTC days across a year boundary', () => {
+    const days = installationActivityChartDays(new Date('2026-01-02T23:59:59.999Z'));
+    expect(days[0]).toBe('2025-12-20');
+    expect(days[13]).toBe('2026-01-02');
+  });
+
+  it('keeps the installation list available when the activity aggregate query fails', async () => {
+    env.ENABLE_ACTIVITY_TRACKING = 'true';
+    env.RAW_MESSAGE_STORAGE_MODE = 'stats_only';
+    await recordBotMembership(env, event(100));
+    const batch = vi.spyOn(env.DB, 'batch').mockRejectedValue(new Error('no such table'));
+    try {
+      const [chat] = await listBotInstallations(env);
+      expect(chat.membership?.active).toBe(true);
+      expect(chat.activity).toBeNull();
+    } finally {
+      batch.mockRestore();
+    }
   });
 
   it('lets the bot owner activate only the selected installation without granting access to its statistics', async () => {

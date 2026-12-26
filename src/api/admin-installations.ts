@@ -1,8 +1,9 @@
 import type { Env } from '../core/env';
 import { BOT_MEMBERSHIP_PREFIX } from '../core/consts';
+import { Logger } from '../core/logger';
 import { getGroup, pauseGroupDependents, setGroupEnabled } from '../features/achievements/repository';
 import { callTelegram } from '../features/achievements/settings';
-import { readStartSource } from './start-source';
+import { readStartSource, type StartSource } from './start-source';
 import { isTelegramUserInChat, listAdminChats, saveAdminChatMeta, type AdminChatMeta } from './admin-chats';
 
 const MEMBER_STATUSES = ['creator', 'administrator', 'member', 'restricted', 'left', 'kicked'];
@@ -20,6 +21,39 @@ interface InstallationState {
   installedAt?: number;
   statusChangedAt: number;
   updateId?: number;
+}
+
+/** Aggregate group activity shown in the owner's installation overview. */
+export interface InstallationActivity {
+  messages7d: number;
+  writers7d: number;
+  messages30d: number;
+  writers30d: number;
+  /** Message totals for 14 UTC days ending today, oldest first. */
+  chart: number[];
+}
+
+export interface BotInstallation extends AdminChatMeta {
+  membership: InstallationState | null;
+  achievementsEnabled: boolean | null;
+  startSource: StartSource | null;
+  /** Never contains text or per-user rows; null for personal dialogs. */
+  activity: InstallationActivity | null;
+}
+
+const ACTIVITY_CHART_DAYS = 14;
+const ACTIVITY_LONG_WINDOW_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** UTC days covered by the 14-bar activity chart; shared with the page renderer. */
+export function installationActivityChartDays(now = new Date()): string[] {
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+  return Array.from({ length: ACTIVITY_CHART_DAYS }, (_, index) => {
+    const day = new Date(today);
+    day.setUTCDate(day.getUTCDate() - (ACTIVITY_CHART_DAYS - 1 - index));
+    return day.toISOString().slice(0, 10);
+  });
 }
 
 function isActive(member: MembershipUpdate['new_chat_member']): boolean {
@@ -122,10 +156,86 @@ export async function recordBotMembership(
   await saveAdminChatMeta(env, update.chat, lastSeenAt);
 }
 
+function count(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
+}
+
+/**
+ * Reads coarse per-group activity for the owner's installation overview.
+ * Deliberately aggregate-only: no usernames, message text or per-user rows.
+ */
+async function readInstallationActivity(
+  env: Env,
+  groupIds: Set<number>,
+): Promise<Map<number, InstallationActivity>> {
+  const byChat = new Map<number, InstallationActivity>();
+  if (groupIds.size === 0) return byChat;
+
+  const days = installationActivityChartDays();
+  const today = days[days.length - 1];
+  const from7 = days[days.length - 7];
+  const from30 = new Date(Date.parse(today + 'T00:00:00.000Z') - (ACTIVITY_LONG_WINDOW_DAYS - 1) * DAY_MS)
+    .toISOString().slice(0, 10);
+  // json_each keeps the chat_id list to one binding and lets SQLite use the
+  // (chat_id, day) index instead of scanning every chat's history.
+  const chatIds = JSON.stringify([...groupIds]);
+  const summary = env.DB.prepare(`
+    SELECT chat_id,
+           SUM(CASE WHEN day >= ? THEN message_count ELSE 0 END) AS messages7d,
+           COUNT(DISTINCT CASE WHEN day >= ? AND message_count > 0 THEN user_id END) AS writers7d,
+           SUM(message_count) AS messages30d,
+           COUNT(DISTINCT CASE WHEN message_count > 0 THEN user_id END) AS writers30d
+      FROM stats_daily_user
+     WHERE chat_id IN (SELECT value FROM json_each(?)) AND day >= ? AND day <= ?
+     GROUP BY chat_id
+  `).bind(from7, from7, chatIds, from30, today);
+  const chart = env.DB.prepare(`
+    SELECT chat_id, day, SUM(message_count) AS count
+      FROM stats_daily_user
+     WHERE chat_id IN (SELECT value FROM json_each(?)) AND day >= ? AND day <= ?
+     GROUP BY chat_id, day
+  `).bind(chatIds, days[0], today);
+
+  let summaryRows: Array<Record<string, unknown>>;
+  let chartRows: Array<Record<string, unknown>>;
+  try {
+    const [summaryResult, chartResult] = await env.DB.batch([summary, chart]);
+    summaryRows = (summaryResult.results ?? []) as unknown as Array<Record<string, unknown>>;
+    chartRows = (chartResult.results ?? []) as unknown as Array<Record<string, unknown>>;
+  } catch (error) {
+    // The installation list stays useful when aggregate tables are unavailable.
+    Logger.warn('Installation activity unavailable', {
+      op: 'admin_installations_activity',
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return byChat;
+  }
+
+  for (const row of summaryRows) {
+    const chatId = Number(row.chat_id);
+    if (!groupIds.has(chatId)) continue;
+    byChat.set(chatId, {
+      messages7d: count(row.messages7d),
+      writers7d: count(row.writers7d),
+      messages30d: count(row.messages30d),
+      writers30d: count(row.writers30d),
+      chart: Array.from({ length: ACTIVITY_CHART_DAYS }, () => 0),
+    });
+  }
+  for (const row of chartRows) {
+    const activity = byChat.get(Number(row.chat_id));
+    const index = typeof row.day === 'string' ? days.indexOf(row.day) : -1;
+    if (!activity || index < 0) continue;
+    activity.chart[index] = count(row.count);
+  }
+  return byChat;
+}
+
 /** Lists all known chat installations; the caller must authenticate the bot owner. */
-export async function listBotInstallations(env: Env) {
+export async function listBotInstallations(env: Env): Promise<BotInstallation[]> {
   const chats = await listAdminChats(env);
-  const installations = [];
+  const installations: Array<Omit<BotInstallation, 'activity'>> = [];
   for (let offset = 0; offset < chats.length; offset += 10) {
     installations.push(...await Promise.all(chats.slice(offset, offset + 10).map(async chat => {
       const [membership, achievements, startSource] = await Promise.all([
@@ -138,7 +248,14 @@ export async function listBotInstallations(env: Env) {
       return { ...chat, membership, achievementsEnabled, startSource };
     })));
   }
-  return installations;
+  const activity = await readInstallationActivity(
+    env,
+    new Set(installations.filter(canBeGroup).map(row => row.chatId)),
+  );
+  return installations.map(row => ({
+    ...row,
+    activity: canBeGroup(row) ? activity.get(row.chatId) ?? null : null,
+  }));
 }
 
 /** Activate a known group for the verified bot owner. Bot removal still fences the write. */
