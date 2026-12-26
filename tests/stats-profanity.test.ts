@@ -181,5 +181,17 @@ describe("Profanity Stats Optimization", () => {
         },
       ]);
     });
+
+    it("excludes anonymous aggregate rows from the fallback ranking", async () => {
+      seedUserDay(d1, { chatId, userId: 0, day: today(), criminal: 5 });
+      seedUserDay(d1, { chatId, userId: 1, day: today(), criminal: 2 });
+      seedUsername(d1, chatId, 1, "one");
+
+      const result = await getTopCriminalUsersBySentence(mockEnv, chatId, 5, "today");
+
+      expect(result).toEqual([
+        { userId: 1, username: "one", count: 2 },
+      ]);
+    });
   });
 });

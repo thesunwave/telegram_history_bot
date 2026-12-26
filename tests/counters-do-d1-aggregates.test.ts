@@ -102,6 +102,11 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
   for (const file of [
     '0002_activity.sql',
     '0003_criminal_code.sql',
+    '0004_text_preview.sql',
+    '0005_add_article_title.sql',
+    '0006_add_subarticle.sql',
+    '0007_contextual_criminal_analysis.sql',
+    '0013_criminal_violation_canonical_ts.sql',
     '0009_stats_daily_aggregates.sql',
     '0010_stats_backfill_state.sql',
     '0011_stats_chat_user_profile.sql',
@@ -111,6 +116,7 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0025_directory_name_sort.sql',
     '0032_wrapped_snapshots.sql',
     '0033_wrapped_announcement.sql',
+    '0034_criminal_violations_chat_message_index.sql',
   ]) {
     sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
   }
@@ -889,6 +895,7 @@ describe('CountersDO D1 aggregate writes', () => {
       chatDayWords: 4,
       day: '2026-05-07',
       sequence: 1,
+      generation: expect.any(String),
     });
   });
 
@@ -933,6 +940,242 @@ describe('CountersDO D1 aggregate writes', () => {
     )[0];
     expect(base.accepted_seq).toBe(2);
     expect(base.completed_seq).toBe(2);
+  });
+
+  it('rejects a pre-erasure replay even when the same message gets the same sequence', async () => {
+    const state = makeState();
+    const env = { ...doEnv, DB: undefined };
+    const first = new CountersDO(state, env);
+    const accept = async (target: CountersDO) =>
+      await (await post(target, '/inc', basePayload({ messageId: 31 }))).json() as
+        { sequence: number; generation: string };
+    const before = await accept(first);
+    expect((await post(first, '/forget', { chatId: 123 })).status).toBe(200);
+    const next = new CountersDO(state, env);
+    const after = await accept(next);
+    expect(after.sequence).toBe(before.sequence);
+    const replay = (generation?: string) => post(next, '/ack-replay', {
+      chatId: 123, day: '2026-05-07', category: 'criminal', sequence: before.sequence,
+      messageId: 31, outcome: 'zero', generation,
+    });
+    expect((await replay(before.generation)).status).toBe(409);
+    expect((await replay()).status).toBe(409);
+    expect(after.generation).toBeTruthy();
+    expect((await accept(new CountersDO(state, env))).generation).toBe(after.generation);
+    expect((await replay(after.generation)).status).toBe(200);
+  });
+
+  it('allows legacy retries only within the pre-upgrade sequence range', async () => {
+    const day = '2026-05-07';
+    const state = makeState(new Map<string, unknown>([
+      [`seq:${day}`, 1], [`msgseq:${day}:31`, 1],
+    ]));
+    const target = new CountersDO(state, { ...doEnv, DB: undefined });
+    const ack = { day, chatId: 123, category: 'criminal', sequence: 1,
+      messageId: 31, outcome: 'zero', generation: 'legacy' };
+    await post(target, '/inc', basePayload({ messageId: 32 }));
+    expect((await post(target, '/ack-replay', ack)).status).toBe(200);
+    expect((await post(target, '/ack-replay', { ...ack, messageId: 32, sequence: 2 })).status).toBe(409);
+    expect((await post(target, '/forget', { chatId: 123 })).status).toBe(200);
+    await post(target, '/inc', basePayload({ messageId: 31 }));
+    expect((await post(target, '/ack-replay', ack)).status).toBe(409);
+  });
+
+  it('rejects positive results from an erased generation before writing counters', async () => {
+    const state = makeState();
+    const target = new CountersDO(state, { ...doEnv, DB: undefined });
+    const accept = async () => (await (await post(target, '/inc',
+      basePayload({ messageId: 31 }))).json()) as { generation: string };
+    const previous = await accept();
+    await post(target, '/forget', { chatId: 123 });
+    const current = await accept();
+    const body = { chatId: 123, userId: 456, username: 'test', day: '2026-05-07',
+      messageId: 31, sequence: 1, generation: previous.generation };
+    const profanity = { ...body, count: 1, words: [{ word: 'заебал', count: 1 }] };
+    const criminal = { ...body, violations: [{ article: '1', count: 1, severity: 1 }], totalSeverity: 1 };
+    state.storage.put.mockClear();
+    expect((await post(target, '/profanity', profanity)).status).toBe(409);
+    expect((await post(target, '/criminal', criminal)).status).toBe(409);
+    expect(state.storage.put).not.toHaveBeenCalled();
+    expect((await post(target, '/profanity', { ...profanity, generation: current.generation })).status).toBe(200);
+  });
+
+  it('checks acceptance before inserting any violation rows, including anonymous results', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 31 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = { chatId: 123, userId: 0, messageId: 31, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }] };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 31');
+    expect((await post(counters, '/criminal-result', {
+      ...body, generation: crypto.randomUUID(), userId: 456,
+    })).status).toBe(409);
+    expect(events()).toEqual([]);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([{ user_id: 0 }]);
+    await post(counters, '/inc', basePayload({ messageId: 32 }));
+    const known = { ...body, userId: 456, messageId: 32, sequence: 2 };
+    expect((await post(counters, '/criminal-result', known)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', known)).status).toBe(200);
+    expect(rows(harness.sqlite, 'SELECT user_id FROM criminal_violations WHERE chat_id=123 AND message_id=32'))
+      .toEqual([{ user_id: 456 }]);
+  });
+
+  it('commits violation rows with the replay aggregate and retries without duplicates or double counts', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 41 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 41, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [
+        { article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+          severity: 3, confidence: 0.9 },
+        { article: '130', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+          severity: 2, confidence: 0.8 },
+      ],
+    };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id, article FROM criminal_violations WHERE chat_id = 123 AND message_id = 41 ORDER BY article');
+    const user = () => rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456');
+
+    harness.failNextBatch = true;
+    expect((await post(counters, '/criminal-result', body)).status).toBe(500);
+    expect(events()).toEqual([]);
+    expect(user()).toEqual([{ criminal_count: 0, criminal_severity: 0 }]);
+
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([
+      { user_id: 456, article: '119' },
+      { user_id: 456, article: '130' },
+    ]);
+    expect(user()).toEqual([{ criminal_count: 2, criminal_severity: 5 }]);
+
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toHaveLength(2);
+    expect(user()).toEqual([{ criminal_count: 2, criminal_severity: 5 }]);
+    expect(rows(harness.sqlite, `SELECT accepted_seq, completed_seq, pending_count
+      FROM stats_daily_pipeline_progress WHERE category='criminal'`))
+      .toEqual([{ accepted_seq: 1, completed_seq: 1, pending_count: 0 }]);
+  });
+
+  it('does not duplicate anonymous violation rows when an insert batch is retried', async () => {
+    const response = await post(counters, '/inc', basePayload({ messageId: 42 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 0, messageId: 42, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+    const events = () => rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 42');
+
+    harness.failNextBatch = true;
+    expect((await post(counters, '/criminal-result', body)).status).toBe(500);
+    expect(events()).toEqual([]);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect((await post(counters, '/criminal-result', body)).status).toBe(200);
+    expect(events()).toEqual([{ user_id: 0 }]);
+  });
+
+  it('recovers committed totals from D1 when the post-commit cache write fails', async () => {
+    const stateMap = new Map<string, unknown>();
+    const state = makeState(stateMap);
+    const put = state.storage.put.getMockImplementation();
+    let failTotalWrites = true;
+    let totalsWrites = 0;
+    state.storage.put.mockImplementation(async (key: string, value: unknown) => {
+      if (key.startsWith('tot:c:')) {
+        totalsWrites++;
+        // The pending advance succeeds; the post-commit write and every
+        // recovery attempt fail until the first request has returned.
+        if (failTotalWrites && totalsWrites >= 2) {
+          throw new Error('temporary storage failure');
+        }
+      }
+      return put?.(key, value);
+    });
+    const target = new CountersDO(state, doEnv);
+    const response = await post(target, '/inc', basePayload({ messageId: 44 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 44, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+
+    // The D1 batch succeeds, but the cache commit and the in-request recovery
+    // write both fail: the first request is a retryable 500 with data committed.
+    expect((await post(target, '/criminal-result', body)).status).toBe(500);
+    failTotalWrites = false;
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456'))
+      .toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+    expect(rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 44'))
+      .toEqual([{ user_id: 456 }]);
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT criminal_count FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456'))
+      .toEqual([{ criminal_count: 1 }]);
+  });
+
+  it('recovers a committed criminal result whose done marker write failed without counting it twice', async () => {
+    const stateMap = new Map<string, unknown>();
+    const state = makeState(stateMap);
+    const put = state.storage.put.getMockImplementation();
+    let failDonePut = true;
+    state.storage.put.mockImplementation(async (key: string, value: unknown) => {
+      if (failDonePut && key.startsWith('crimDone:')) {
+        failDonePut = false;
+        throw new Error('temporary storage failure');
+      }
+      return put?.(key, value);
+    });
+    const target = new CountersDO(state, doEnv);
+    const response = await post(target, '/inc', basePayload({ messageId: 43 }));
+    const { generation } = await response.json() as { generation: string };
+    const body = {
+      chatId: 123, userId: 456, username: 'alice', messageId: 43, day: '2026-05-07', sequence: 1,
+      ts: 1778112000, generation, textPreview: null, violations: [{
+        article: '119', articleTitle: 'fixture', quote: 'fixture', punishment: 'fixture',
+        severity: 3, confidence: 0.9,
+      }],
+    };
+    const user = () => rows(harness.sqlite,
+      'SELECT criminal_count, criminal_severity FROM stats_daily_user WHERE chat_id = 123 AND user_id = 456');
+
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(user()).toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+    expect((await post(target, '/criminal-result', body)).status).toBe(200);
+    expect(rows(harness.sqlite,
+      'SELECT user_id FROM criminal_violations WHERE chat_id = 123 AND message_id = 43'))
+      .toEqual([{ user_id: 456 }]);
+    expect(user()).toEqual([{ criminal_count: 1, criminal_severity: 3 }]);
+  });
+
+  it('refuses a stale replay and resolves only the matching message once', async () => {
+    const ack = { chatId: 123, day: '2026-05-07', category: 'criminal', sequence: 1,
+      messageId: 31, outcome: 'skipped' };
+    expect((await post(counters, '/ack-replay', ack)).status).toBe(409);
+    const response = await post(counters, '/inc', basePayload({ messageId: 32 }));
+    const { generation } = await response.json() as { generation: string };
+    expect((await post(counters, '/ack-replay', { ...ack, generation })).status).toBe(409);
+    const progress = () => rows(harness.sqlite, `SELECT completed_seq, pending_count
+      FROM stats_daily_pipeline_progress WHERE category='criminal'`);
+    expect(progress()).toEqual([{ completed_seq: 0, pending_count: 1 }]);
+    for (let i = 0; i < 2; i++) {
+      expect((await post(counters, '/ack-replay', { ...ack, messageId: 32, generation })).status).toBe(200);
+      expect(progress()).toEqual([{ completed_seq: 1, pending_count: 0 }]);
+    }
   });
 
   it('/ack advances contiguous completion for zero and skipped outcomes', async () => {

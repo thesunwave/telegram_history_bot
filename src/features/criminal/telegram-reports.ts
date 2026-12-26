@@ -174,7 +174,7 @@ async function loadArticleStats(
   range: CriminalReportRange,
   userId?: number,
 ): Promise<ViolationCount[]> {
-  const userFilter = userId === undefined ? '' : ' AND user_id = ?';
+  const userFilter = userId === undefined ? '' : ' AND user_id = ? AND user_id > 0';
   const statement = env.DB.prepare(`
     SELECT article, subarticle, article_title, punishment,
            COUNT(*) AS count, AVG(severity) AS average_severity
@@ -196,7 +196,7 @@ async function loadEpisodes(
   range: CriminalReportRange,
   options: { userId?: number; limit: number; order: 'recent' | 'severity' },
 ): Promise<CriminalEpisode[]> {
-  const userFilter = options.userId === undefined ? '' : ' AND user_id = ?';
+  const userFilter = options.userId === undefined ? '' : ' AND user_id = ? AND user_id > 0';
   const orderBy = options.order === 'severity'
     ? 'severity DESC, event_ts DESC, id DESC'
     : 'event_ts DESC, id DESC';
@@ -225,7 +225,7 @@ async function loadUserRanks(
     SELECT user_id, article, subarticle, article_title, punishment,
            COUNT(*) AS count, AVG(severity) AS average_severity
     FROM criminal_violations
-    WHERE chat_id = ?${dateFilter(range)}
+    WHERE chat_id = ? AND user_id > 0${dateFilter(range)}
     GROUP BY user_id, article, subarticle, article_title, punishment
   `);
   const result = await statement.bind(chatId, ...rangeBindings(range)).all();
@@ -320,16 +320,18 @@ export async function loadCriminalTopReport(
   range: CriminalReportRange,
   limit: number,
 ): Promise<CriminalTopReport> {
-  const rankedUsers = await loadUserRanks(env, chatId, range);
-  const sentence = rankedUsers.reduce(
-    (total, user) => addSentenceTotals(total, user.sentence),
-    { totalYears: 0, lifeSentences: 0 },
-  );
+  // Ranking/member views exclude anonymous rows, but the chat total still owns them.
+  const [rankedUsers, articles] = await Promise.all([
+    loadUserRanks(env, chatId, range),
+    loadArticleStats(env, chatId, range),
+  ]);
+  const total = totalViolations(articles);
+  const sentence = calculateSentenceFromViolationCounts(articles);
   const users = await addUsernames(env, chatId, rankedUsers.slice(0, limit));
 
   return {
     range,
-    totalViolations: rankedUsers.reduce((sum, user) => sum + user.count, 0),
+    totalViolations: total,
     sentence,
     users,
   };
@@ -471,7 +473,7 @@ export function formatPersonalCriminalReport(report: PersonalCriminalReport): st
 }
 
 export function formatCriminalTopReport(report: CriminalTopReport): string {
-  if (report.totalViolations === 0 || report.users.length === 0) {
+  if (report.totalViolations === 0) {
     return `🏆 <b>Уголовный рейтинг · ${report.range.label}</b>\n\n<i>Нет данных о нарушениях УК РФ.</i>`;
   }
 

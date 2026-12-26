@@ -9,6 +9,7 @@ import {
   loadPersonalCriminalReport,
   parseCriminalReportPeriod,
 } from '../src/features/criminal/telegram-reports';
+import { createRealD1 } from './helpers/real-d1';
 
 function usernameRows(sql: string): any[] | undefined {
   if (sql.includes('FROM stats_chat_user_profile')) {
@@ -110,6 +111,26 @@ describe('criminal Telegram reports', () => {
 
   it('ranks criminal_top by calculated sentence and includes chat total', async () => {
     const env = createEnv((sql) => {
+      if (sql.includes('GROUP BY article')) {
+        return [
+          {
+            article: '119',
+            subarticle: null,
+            article_title: 'Угроза убийством',
+            punishment: 'лишение свободы до 2 лет',
+            count: 3,
+            average_severity: 7,
+          },
+          {
+            article: '128.1',
+            subarticle: null,
+            article_title: 'Клевета',
+            punishment: 'штраф до 500000 рублей',
+            count: 10,
+            average_severity: 4,
+          },
+        ];
+      }
       if (!sql.includes('GROUP BY user_id')) return [];
       return [
         {
@@ -216,5 +237,64 @@ describe('criminal Telegram reports', () => {
     expect(text).toContain('vasya · 2 нарушения · 4 года');
     expect(text).toContain('<b>Самый тяжёлый эпизод:</b>');
     expect(text).toContain('«самый тяжёлый эпизод»');
+  });
+
+  it('keeps anonymous violations in chat totals but excludes them from user rankings', async () => {
+    const d1 = createRealD1();
+    try {
+      const insert = d1.sqlite.prepare(`
+        INSERT INTO criminal_violations (
+          chat_id, user_id, article, subarticle, article_title, quote, punishment,
+          severity, confidence, violation_day, violation_ts, created_at
+        ) VALUES (?, ?, ?, NULL, ?, 'quote', 'punishment', ?, 0.9, ?, ?, datetime(?, 'unixepoch'))
+      `);
+      const ts = 1789070400;
+      insert.run(-100, 0, '119', 'Угроза убийством', 7, '2026-09-10', ts, ts);
+      insert.run(-100, 42, '130', 'Оскорбление', 4, '2026-09-10', ts, ts);
+      const env = { DB: d1.db } as unknown as Env;
+      const range = parseCriminalReportPeriod('week', new Date('2026-09-11T09:00:00Z'));
+
+      const chat = await loadChatCriminalReport(env, -100, range);
+      expect(chat.totalViolations).toBe(2);
+      expect(chat.articles.reduce((sum, article) => sum + article.count, 0)).toBe(2);
+      expect(chat.uniqueUsers).toBe(1);
+      expect(chat.leader?.userId).toBe('42');
+
+      const top = await loadCriminalTopReport(env, -100, range, 5);
+      expect(top.users.map(user => user.userId)).toEqual(['42']);
+      expect(top.totalViolations).toBe(2);
+
+      const anonymous = await loadPersonalCriminalReport(env, -100, 0, range);
+      expect(anonymous.totalViolations).toBe(0);
+      expect(anonymous.recentEpisodes).toEqual([]);
+    } finally {
+      d1.sqlite.close();
+    }
+  });
+
+  it('shows the chat total for criminal_top when only anonymous violations exist', async () => {
+    const d1 = createRealD1();
+    try {
+      const ts = 1789070400;
+      d1.sqlite.prepare(`
+        INSERT INTO criminal_violations (
+          chat_id, user_id, article, subarticle, article_title, quote, punishment,
+          severity, confidence, violation_day, violation_ts, created_at
+        ) VALUES (?, 0, '119', NULL, 'Угроза убийством', 'quote', 'лишение свободы на срок до 2 лет',
+          7, 0.9, '2026-09-10', ?, datetime(?, 'unixepoch'))
+      `).run(-100, ts, ts);
+      const env = { DB: d1.db } as unknown as Env;
+      const range = parseCriminalReportPeriod('week', new Date('2026-09-11T09:00:00Z'));
+
+      const top = await loadCriminalTopReport(env, -100, range, 5);
+      const text = formatCriminalTopReport(top);
+
+      expect(top.users).toEqual([]);
+      expect(top.totalViolations).toBe(1);
+      expect(text).toContain('<b>Всего по чату:</b>');
+      expect(text).toContain('1 нарушение');
+    } finally {
+      d1.sqlite.close();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { insertViolationEvents, type CriminalResultPayload } from '../features/criminal/violation-events';
 // ========================================
 // 🏛️ CRIMINAL CODE ANALYZER DURABLE OBJECT
 // ========================================
@@ -24,8 +25,15 @@ import {
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { ProviderFactory } from '../core/providers/provider-factory';
 import type { AIProvider } from '../core/providers/ai-provider';
-import { sendProgressAck } from '../features/stats/progress-ack';
+import { deferAck, drainAcks } from '../features/stats/ack-queue';
+import { parseProgressAck, sendProgressAck } from '../features/stats/progress-ack';
 import type { ProgressOutcome } from '../features/stats/pipeline-progress';
+import {
+  deferCriminalResult,
+  drainCriminalResults,
+  type CriminalResultDelivery,
+  type PendingCriminalResult,
+} from '../features/criminal/result-queue';
 import { criminalPrefilter } from '../features/criminal/prefilter';
 import {
   detectLocalProfanity,
@@ -166,6 +174,15 @@ export class CriminalCodeAnalyzerDO {
         });
       }
 
+      if (path === '/defer-ack' && request.method === 'POST') {
+        return await this.blockConcurrencyWhile(async () => {
+          const ack = parseProgressAck(await request.json().catch(() => null));
+          if (!ack) return new Response('Bad request', { status: 400 });
+          await deferAck(this.state.storage, ack);
+          return new Response('queued', { status: 202 });
+        });
+      }
+
       // Retained events are readable even when the AI provider is unavailable.
       if (path === '/stats' && request.method === 'GET') {
         return await this.handleStatsRequest(request);
@@ -219,7 +236,20 @@ export class CriminalCodeAnalyzerDO {
   }
 
   async alarm(): Promise<void> {
-    await this.initialize();
+    const generation = this.forgetGeneration;
+    const forgotten = () => generation !== this.forgetGeneration;
+    const storage = this.state.storage;
+    if (typeof storage?.transaction === 'function') {
+      await drainAcks(storage, this.env, forgotten);
+      if (forgotten()) return;
+      await drainCriminalResults(
+        storage,
+        entry => this.deliverPendingCriminalResult(entry, forgotten),
+        forgotten,
+        entry => this.reportPendingCriminalResult(entry, forgotten),
+      );
+      if (forgotten()) return;
+    }
     await this.flushQueue('alarm');
   }
 
@@ -334,6 +364,7 @@ export class CriminalCodeAnalyzerDO {
           day,
           ts,
           sequence,
+          generation: body.generation,
           reasons: prefilter.reasons,
           enqueuedAt: Date.now(),
           localProfanity,
@@ -376,6 +407,7 @@ export class CriminalCodeAnalyzerDO {
           day,
           ts,
           sequence,
+          generation: body.generation,
           reasons: prefilter.reasons,
           enqueuedAt: Date.now(),
           localProfanity,
@@ -588,6 +620,8 @@ export class CriminalCodeAnalyzerDO {
     if (queue.length === 0) {
       return;
     }
+    if (reason === 'alarm') await this.initialize();
+    if (forgotten()) return;
     // An alarm might fire after the owner has switched to Stats Only or
     // disabled criminal analysis, or the chat turned it off (one DO per chat).
     // Drop pending message text instead of sending it to an AI provider;
@@ -598,9 +632,9 @@ export class CriminalCodeAnalyzerDO {
       const skipped = await this.claimQueue(reason, queue.length, forgotten);
       for (const task of skipped) {
         if (forgotten()) return;
-        await this.ackCriminalOutcome(task, 'skipped');
+        await this.ackCriminalOutcome(task, 'skipped', forgotten);
         if (forgotten()) return;
-        await this.ackProfanityOutcome(task, 'skipped');
+        await this.ackProfanityOutcome(task, 'skipped', forgotten);
       }
       return;
     }
@@ -608,17 +642,21 @@ export class CriminalCodeAnalyzerDO {
     const size = Math.min(queue.length, this.getNumberEnv('CRIMINAL_QUEUE_BATCH_SIZE', 5));
     const batch = await this.claimQueue(reason, size, forgotten);
     if (!batch.length || forgotten()) return;
+    const deferredTasks = new Set<QueuedCriminalAnalysisTask>();
     try {
-      await this.processBatch(batch, forgotten);
+      await this.processBatch(batch, forgotten, reason === 'alarm', deferredTasks);
     } catch (error) {
       // A claimed batch cannot be replayed safely after partial writes. CountersDO ignores
       // duplicate terminal outcomes, so only unresolved sequences transition to failed.
       console.error('Criminal batch interrupted', { op: 'flushQueue', errorClass: safeErrorClass(error) });
       for (const task of batch) {
         if (forgotten()) return;
-        await this.ackCriminalOutcome(task, 'failed');
+        // A positive result already persisted for retry owns its pending
+        // criminal outcome; a later task's failure must not mark it failed.
+        if (deferredTasks.has(task)) continue;
+        await this.ackCriminalOutcome(task, 'failed', forgotten);
         if (forgotten()) return;
-        await this.ackProfanityOutcome(task, 'failed');
+        await this.ackProfanityOutcome(task, 'failed', forgotten);
       }
     }
   }
@@ -631,13 +669,19 @@ export class CriminalCodeAnalyzerDO {
       const remaining = current.slice(size);
       if (remaining.length) await this.scheduleQueueAlarm(0);
       await this.saveQueue(remaining);
-      return current.slice(0, size);
+      // A persisted pre-upgrade task has no token. CountersDO checks its
+      // sequence against the first allocation made by the upgraded worker.
+      return current.slice(0, size).map(task => task.sequence && task.generation === undefined
+        ? { ...task, generation: 'legacy' } : task);
     };
     // Inline flushes already run under the enqueue lock. Keep AI work outside the alarm lock.
     return reason === 'alarm' ? await this.blockConcurrencyWhile(claim) : await claim();
   }
 
-  private async processBatch(batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean) {
+  private async processBatch(
+    batch: QueuedCriminalAnalysisTask[], forgotten: () => boolean, fromAlarm: boolean,
+    deferredTasks: Set<QueuedCriminalAnalysisTask>,
+  ) {
     const prepared = await Promise.all(batch.map(async (task, index): Promise<CriminalPrefilterBatchItem> => ({
       id: String(index),
       task,
@@ -672,7 +716,7 @@ export class CriminalCodeAnalyzerDO {
       // Always ack profanity exactly once: completed vs zero (no words) vs failed (exception)
       // This is independent of criminal outcome below.
       if (profanityError !== null) {
-        await this.ackProfanityOutcome(task, 'failed');
+        await this.ackProfanityOutcome(task, 'failed', forgotten);
       } else if (profanityResult) {
         // recordProfanityCountersFromAnalysis already advanced profanity completed via /profanity increment
         // No additional ack needed - the completed increment itself resolved progress
@@ -684,25 +728,28 @@ export class CriminalCodeAnalyzerDO {
         // We distinguish: if profanity feature disabled, we still want terminal (skipped vs zero convention).
         // For criminal prefilter path, disabled profanity is not per-message but global; treat as skipped.
         if (!profanityEnabled) {
-          await this.ackProfanityOutcome(task, 'skipped');
+          await this.ackProfanityOutcome(task, 'skipped', forgotten);
         } else {
-          await this.ackProfanityOutcome(task, 'zero');
+          await this.ackProfanityOutcome(task, 'zero', forgotten);
         }
       }
+      if (forgotten()) return;
       if (!semanticPrefilter.shouldAnalyze) {
         console.log('Criminal semantic prefilter skipped RAG', {
           op: 'prefilterSkip',
         });
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
         continue;
       }
 
-      if (!(await this.canSpendFinalAnalysisRequest())) {
+      const canSpend = await this.canSpendFinalAnalysisRequest();
+      if (forgotten()) return;
+      if (!canSpend) {
         await this.recordDailyCounter(this.getSkippedFinalAnalysisUsageKey());
         console.warn('Criminal final analysis skipped by daily cap', {
           op: 'criminalSkip',
         });
-        await this.ackCriminalOutcome(task, 'skipped');
+        await this.ackCriminalOutcome(task, 'skipped', forgotten);
         continue;
       }
 
@@ -711,6 +758,7 @@ export class CriminalCodeAnalyzerDO {
       if (this.getCriminalProviderName() === 'openrouter') {
         await this.waitForFinalAnalysisInterval();
       }
+      if (forgotten()) return;
       let result: CriminalAnalysisResult;
       try {
         result = await this.performContextualAnalysis({
@@ -718,7 +766,7 @@ export class CriminalCodeAnalyzerDO {
           semanticPrefilter,
         });
       } catch {
-        await this.ackCriminalOutcome(task, 'failed');
+        await this.ackCriminalOutcome(task, 'failed', forgotten);
         console.error('Criminal contextual analysis failed', {
           op: 'criminalFailed',
           errorClass: 'Error',
@@ -729,50 +777,70 @@ export class CriminalCodeAnalyzerDO {
       if (forgotten()) return;
       if (result.hasViolations && result.violations.length > 0) {
         let storeError: unknown = null;
+        let deferred = false;
         try {
-          await this.storeViolations(
-            result.violations,
-            task.chatId,
-            task.messageId,
-            task.userId,
-            task.text,
-            task.username,
-            task.day,
-            task.sequence,
-            task.ts
-          );
+          if (task.generation !== undefined && task.sequence !== undefined) {
+            const payload = this.buildCriminalResultPayload(result.violations, task, task.text);
+            const delivery = await this.deliverCriminalResultPayload(payload);
+            if (delivery === 'retry') {
+              try {
+                await deferCriminalResult(this.state.storage, payload, result.evidence, forgotten);
+              } catch (e: unknown) {
+                console.error('Criminal result could not be queued', {
+                  op: 'resultQueueFailed', errorClass: safeErrorClass(e),
+                });
+                throw e;
+              }
+              deferred = true;
+            } else if (delivery === 'rejected') {
+              storeError = new Error('Violation result rejected');
+            }
+          } else {
+            const persist = async () => {
+              if (forgotten()) return;
+              await this.storeViolations(
+                result.violations,
+                task.chatId,
+                task.messageId,
+                task.userId,
+                task.text,
+                task.username,
+                task.day,
+                task.sequence,
+                task.ts,
+                task.generation
+              );
+            };
+            // Unsequenced work has no CountersDO acceptance. Serialize the write with
+            // analyzer erasure, which precedes D1 cleanup. Inline work holds this lock.
+            if (fromAlarm && task.generation === undefined) await this.blockConcurrencyWhile(persist);
+            else await persist();
+          }
         } catch (e: unknown) {
           storeError = e;
         }
+        if (deferred) {
+          deferredTasks.add(task);
+          if (forgotten()) return;
+          continue;
+        }
         if (storeError !== null) {
-          await this.ackCriminalOutcome(task, 'failed');
+          await this.ackCriminalOutcome(task, 'failed', forgotten);
           console.error('Criminal storeViolations failed', { op: 'storeFailed', errorClass: 'Error' });
           continue;
         }
-        await this.updateStatistics(result);
-        // Exactly-one terminal ack per criminal branch. storeViolations only
-        // emits the implicit completed signal via POST /criminal when
-        // task.userId is truthy (it gates per-user/per-article aggregates).
-        // For anonymous authors (userId === 0, e.g. Telegram's anonymous group
-        // admins) that increment is skipped, which would leave the sequence
-        // pending forever. Always ack explicitly; CountersDO's
-        // isSequenceAlreadyResolved makes this a no-op when /criminal already
-        // resolved progress, so the known-user path is unchanged.
-        await this.ackCriminalOutcome(task, 'completed');
-        try {
-          await this.sendAdminViolationReport(result, task);
-        } catch {
-          console.error('Failed to send admin criminal violation report', { op: 'adminReport', errorClass: 'Error' });
-        }
+        if (forgotten()) return;
+        await this.completeDeliveredCriminalResult(result, task, task, forgotten);
       } else if (this.hasStrongLocalSignal(task) && result.legalReferences && result.legalReferences.length > 0) {
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
+        if (forgotten()) return;
         try {
           await this.sendAdminLegalReferenceReport(result, task);
         } catch {
           console.error('Failed to send admin legal reference report', { op: 'adminReport', errorClass: 'Error' });
         }
       } else {
-        await this.ackCriminalOutcome(task, 'zero');
+        await this.ackCriminalOutcome(task, 'zero', forgotten);
       }
     }
   }
@@ -815,12 +883,136 @@ export class CriminalCodeAnalyzerDO {
     return detectLocalProfanity(text);
   }
 
-  private ackProfanityOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return sendProgressAck(this.env, task, 'profanity', outcome);
+  private ackOutcome(
+    identity: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'day' | 'messageId' | 'sequence' | 'generation'>,
+    category: 'criminal' | 'profanity', outcome: ProgressOutcome,
+    forgotten: () => boolean,
+  ) {
+    // Alarm work retains the generation from claim time, even across AI calls.
+    if (forgotten()) return;
+    return sendProgressAck(this.env, identity, category, outcome, async ack => {
+      await deferAck(this.state.storage, ack, forgotten);
+    });
   }
 
-  private ackCriminalOutcome(task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome) {
-    return sendProgressAck(this.env, task, 'criminal', outcome);
+  // Inline calls already hold the /enqueue lock for the entire operation.
+  private ackProfanityOutcome(
+    task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome, forgotten = () => false,
+  ) {
+    return this.ackOutcome(task, 'profanity', outcome, forgotten);
+  }
+
+  private ackCriminalOutcome(
+    task: QueuedCriminalAnalysisTask, outcome: ProgressOutcome, forgotten = () => false,
+  ) {
+    return this.ackOutcome(task, 'criminal', outcome, forgotten);
+  }
+
+  /**
+   * Send the exact `/criminal-result` body. Transport errors and retryable
+   * statuses stay pending for the durable result queue; other 4xx are terminal.
+   */
+  private async deliverCriminalResultPayload(payload: CriminalResultPayload): Promise<CriminalResultDelivery> {
+    try {
+      const id = this.env.COUNTERS_DO.idFromName(String(payload.chatId));
+      const response = await this.env.COUNTERS_DO.get(id).fetch('https://do/criminal-result', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (response.ok) return 'delivered';
+      if (response.status === 408 || response.status === 429 || response.status >= 500) {
+        console.warn('Criminal result delivery failed', {
+          op: 'resultDelivery', status: response.status,
+        });
+        return 'retry';
+      }
+      console.warn('Criminal result rejected', {
+        op: 'resultRejected', status: response.status,
+      });
+      return 'rejected';
+    } catch {
+      console.warn('Criminal result delivery unavailable', {
+        op: 'resultDelivery', errorClass: 'Error',
+      });
+      return 'retry';
+    }
+  }
+
+  /**
+   * Finish a result accepted by CountersDO. Anonymous violations still need the
+   * explicit completion ack; known-user results are already resolved and this
+   * ack is an idempotent no-op.
+   */
+  private async completeDeliveredCriminalResult(
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    identity: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'day' | 'messageId' | 'sequence' | 'generation'>,
+    report: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'messageId' | 'userId' | 'username'>,
+    forgotten: () => boolean,
+  ): Promise<void> {
+    if (forgotten()) return;
+    await this.acknowledgeDeliveredCriminalResult(result, identity, forgotten);
+    if (forgotten()) return;
+    await this.reportDeliveredCriminalResult(result, report);
+  }
+
+  private async acknowledgeDeliveredCriminalResult(
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    identity: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'day' | 'messageId' | 'sequence' | 'generation'>,
+    forgotten: () => boolean,
+  ): Promise<void> {
+    if (forgotten()) return;
+    await this.updateStatistics(result);
+    await this.ackOutcome(identity, 'criminal', 'completed', forgotten);
+  }
+
+  private async reportDeliveredCriminalResult(
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    report: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'messageId' | 'userId' | 'username'>,
+  ): Promise<void> {
+    try {
+      await this.sendAdminViolationReport(result, report);
+    } catch {
+      console.error('Failed to send admin criminal violation report', { op: 'adminReport', errorClass: 'Error' });
+    }
+  }
+
+  private async reportPendingCriminalResult(
+    entry: PendingCriminalResult,
+    forgotten: () => boolean,
+  ): Promise<void> {
+    if (forgotten()) return;
+    // Let the queue drain report this as `resultPostDelivery`; the result
+    // entry is already durably removed, so a failed report is not retried.
+    await this.sendAdminViolationReport(
+      { violations: entry.payload.violations, evidence: entry.evidence },
+      entry.payload,
+    );
+  }
+
+  private async deliverPendingCriminalResult(
+    entry: PendingCriminalResult,
+    forgotten: () => boolean,
+  ): Promise<CriminalResultDelivery> {
+    if (forgotten()) return 'rejected';
+    // Re-check consent before writing an already-computed positive result.
+    if (!(await this.isAnalysisAllowed()) ||
+        !(await readChatSettings(this.env, entry.payload.chatId, { fresh: true })).criminalEnabled) {
+      if (forgotten()) return 'rejected';
+      await this.ackOutcome(entry.payload, 'criminal', 'skipped', forgotten);
+      return 'rejected';
+    }
+    const delivery = await this.deliverCriminalResultPayload(entry.payload);
+    if (forgotten()) return delivery;
+    if (delivery === 'delivered') {
+      await this.acknowledgeDeliveredCriminalResult(
+        { violations: entry.payload.violations, evidence: entry.evidence },
+        entry.payload,
+        forgotten,
+      );
+    } else if (delivery === 'rejected') {
+      await this.ackOutcome(entry.payload, 'criminal', 'failed', forgotten);
+    }
+    return delivery;
   }
 
   private async isProfanityAnalysisEnabled(chatId: number): Promise<boolean> {
@@ -894,6 +1086,7 @@ export class CriminalCodeAnalyzerDO {
           count,
           words,
           sequence: input.sequence ?? input.task.sequence,
+          generation: input.task.generation,
           messageId: input.task.messageId,
         }),
       });
@@ -1744,7 +1937,7 @@ export class CriminalCodeAnalyzerDO {
         WITH events AS (
           SELECT article, severity, COALESCE(violation_ts, unixepoch(created_at)) AS event_ts
           FROM criminal_violations WHERE chat_id = ?
-          ${userId === null ? '' : 'AND user_id = ?'}
+          ${userId === null ? '' : 'AND user_id = ? AND user_id > 0'}
         )
         SELECT article, COUNT(*) AS violation_count, COUNT(severity) AS rated,
           AVG(severity) AS avg_severity, MAX(severity) AS max_severity,
@@ -2192,8 +2385,8 @@ export class CriminalCodeAnalyzerDO {
   }
 
   private async sendAdminViolationReport(
-    result: CriminalAnalysisResult,
-    task: QueuedCriminalAnalysisTask
+    result: Pick<CriminalAnalysisResult, 'violations' | 'evidence'>,
+    task: Pick<QueuedCriminalAnalysisTask, 'chatId' | 'messageId' | 'userId' | 'username'>
   ): Promise<void> {
     const adminId = this.getAdminUserId();
     if (!adminId) {
@@ -2537,6 +2730,61 @@ export class CriminalCodeAnalyzerDO {
   // 💾 DATABASE OPERATIONS
   // ========================================
 
+  private textPreviewFor(text?: string): string | null {
+    const storePreviewRaw = (this.env as any).CRIMINAL_STORE_TEXT_PREVIEW;
+    const storePreview = typeof storePreviewRaw === 'string' ? storePreviewRaw.toLowerCase() === 'true' : Boolean(storePreviewRaw);
+    const previewLenRaw = (this.env as any).CRIMINAL_TEXT_PREVIEW_LENGTH;
+    const previewLength = Number.isFinite(Number(previewLenRaw)) && Number(previewLenRaw) > 0 ? Math.floor(Number(previewLenRaw)) : 200;
+    return storePreview && text ? text.substring(0, previewLength) : null;
+  }
+
+  private canonicalViolationTime(day?: string, ts?: number): { day: string; ts: number } {
+    // Store violations in database with canonical message timestamp/day, not processing time.
+    // A valid source timestamp wins over the caller-provided day: both must represent
+    // the same original message instant, and the ts is the authoritative instant.
+    // Contract: Unix seconds (the webhook path sends Telegram `msg.date`). The operator
+    // `/analyze-test` boundary forwards any finite integer, so a caller passing
+    // `Date.now()` (milliseconds) would otherwise be stored as a year-~58000 date.
+    // Detect millisecond-scale values and rescale them to seconds so the contract
+    // always holds. Threshold 1e11 cleanly separates present-day seconds (~1.8e9)
+    // from milliseconds (~1.8e12); a seconds value above 1e11 would itself be year
+    // 5138+, so misclassifying it as milliseconds is harmless.
+    const safeTs = typeof ts === 'number' && Number.isInteger(ts) && Number.isFinite(ts) && ts >= 0 ? ts : NaN;
+    const canonicalTs = Number.isFinite(safeTs)
+      ? (safeTs > 1e11 ? Math.floor(safeTs / 1000) : safeTs)
+      : Math.floor(Date.now() / 1000);
+    const canonicalDay = Number.isFinite(safeTs)
+      ? new Date(canonicalTs * 1000).toISOString().slice(0, 10)
+      : day || new Date(canonicalTs * 1000).toISOString().slice(0, 10);
+    return { day: canonicalDay, ts: canonicalTs };
+  }
+
+  private buildCriminalResultPayload(
+    violations: CriminalViolation[],
+    task: Pick<QueuedCriminalAnalysisTask,
+      'chatId' | 'messageId' | 'userId' | 'username' | 'day' | 'ts' | 'sequence' | 'generation'>,
+    text?: string,
+  ): CriminalResultPayload {
+    const { chatId, messageId, userId, username, day, ts, sequence, generation } = task;
+    // CountersDO holds the erasure lock across validation, inserts and counters.
+    if (!chatId || !messageId || !sequence || !generation) {
+      throw new Error('Missing violation acceptance');
+    }
+    const canonical = this.canonicalViolationTime(day, ts);
+    return {
+      chatId,
+      messageId,
+      userId: userId ?? 0,
+      violations,
+      day: canonical.day,
+      ts: canonical.ts,
+      textPreview: this.textPreviewFor(text),
+      sequence,
+      generation,
+      username,
+    };
+  }
+
   private async storeViolations(
     violations: CriminalViolation[],
     chatId?: number,
@@ -2546,65 +2794,31 @@ export class CriminalCodeAnalyzerDO {
     username?: string,
     day?: string,
     sequence?: number,
-    ts?: number
+    ts?: number,
+    generation?: string
   ): Promise<void> {
     try {
-      const storePreviewRaw = (this.env as any).CRIMINAL_STORE_TEXT_PREVIEW;
-      const storePreview = typeof storePreviewRaw === 'string' ? storePreviewRaw.toLowerCase() === 'true' : Boolean(storePreviewRaw);
-      const previewLenRaw = (this.env as any).CRIMINAL_TEXT_PREVIEW_LENGTH;
-      const previewLength = Number.isFinite(Number(previewLenRaw)) && Number(previewLenRaw) > 0 ? Math.floor(Number(previewLenRaw)) : 200;
-
-      // Store violations in database with canonical message timestamp/day, not processing time.
-      // A valid source timestamp wins over the caller-provided day: both must represent
-      // the same original message instant, and the ts is the authoritative instant.
-      // Contract: Unix seconds (the webhook path sends Telegram `msg.date`). The operator
-      // `/analyze-test` boundary forwards any finite integer, so a caller passing
-      // `Date.now()` (milliseconds) would otherwise be stored as a year-~58000 date.
-      // Detect millisecond-scale values and rescale them to seconds so the contract
-      // always holds. Threshold 1e11 cleanly separates present-day seconds (~1.8e9)
-      // from milliseconds (~1.8e12); a seconds value above 1e11 would itself be year
-      // 5138+, so misclassifying it as milliseconds is harmless.
-      const safeTs = typeof ts === 'number' && Number.isInteger(ts) && Number.isFinite(ts) && ts >= 0 ? ts : NaN;
-      const canonicalTs = Number.isFinite(safeTs)
-        ? (safeTs > 1e11 ? Math.floor(safeTs / 1000) : safeTs)
-        : Math.floor(Date.now() / 1000);
-      const canonicalDay = Number.isFinite(safeTs)
-        ? new Date(canonicalTs * 1000).toISOString().slice(0, 10)
-        : day || new Date(canonicalTs * 1000).toISOString().slice(0, 10);
-      for (const violation of violations) {
-        const stmt = this.env.DB.prepare(`
-          INSERT INTO criminal_violations (
-            chat_id, message_id, user_id, article, subarticle, article_title, quote, punishment, 
-            severity, confidence, text_preview, decision, evidence_json, target_message_id,
-            context_before, context_after, context_total_messages, created_at, violation_day, violation_ts
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), ?, ?)
-        `);
-        const textPreview = storePreview && text ? text.substring(0, previewLength) : null;
-        const contextWindow = violation.contextWindow;
-
-        await stmt.bind(
-          chatId || null,
-          messageId || null,
-          userId || null,
-          violation.article,
-          violation.subarticle || null,
-          violation.articleTitle,
-          violation.quote,
-          violation.punishment,
-          violation.severity,
-          violation.confidence,
-          textPreview,
-          violation.decision || 'violation',
-          violation.evidence ? JSON.stringify(violation.evidence) : null,
-          violation.targetMessageId || messageId || null,
-          contextWindow?.before ?? null,
-          contextWindow?.after ?? null,
-          contextWindow?.totalMessages ?? null,
-          canonicalTs,
-          canonicalDay,
-          canonicalTs
-        ).run();
+      if (generation !== undefined) {
+        if (!chatId) throw new Error('Missing violation acceptance');
+        const payload = this.buildCriminalResultPayload(
+          violations,
+          { chatId, messageId, userId, username, day, ts, sequence, generation },
+          text,
+        );
+        const delivery = await this.deliverCriminalResultPayload(payload);
+        if (delivery !== 'delivered') throw new Error('Violation result rejected');
+        return;
       }
+
+      const canonical = this.canonicalViolationTime(day, ts);
+      const canonicalDay = canonical.day;
+      const canonicalTs = canonical.ts;
+      const events = {
+        chatId, messageId, userId: userId ?? 0, violations, day: canonicalDay, ts: canonicalTs,
+        textPreview: this.textPreviewFor(text),
+      };
+
+      await insertViolationEvents(this.env.DB, events);
 
       // Send data to CountersDO for KV storage updates
       if (chatId && userId && violations.length > 0) {
@@ -2623,6 +2837,7 @@ export class CriminalCodeAnalyzerDO {
             violations,
             totalSeverity,
             sequence,
+            generation,
             messageId,
           };
 
@@ -2663,7 +2878,7 @@ export class CriminalCodeAnalyzerDO {
     }
   }
 
-  private async updateStatistics(result: CriminalAnalysisResult): Promise<void> {
+  private async updateStatistics(result: Pick<CriminalAnalysisResult, 'violations'>): Promise<void> {
     try {
       // Statistics are updated automatically via database trigger
       // This method can be extended for additional statistics logic

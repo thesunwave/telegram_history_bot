@@ -236,7 +236,7 @@ export async function getAdminCriminalViolationDetails(
             context_before, context_after, text_preview,
             COALESCE(violation_ts, CAST(strftime('%s', created_at) AS INTEGER)) AS event_ts
      FROM criminal_violations
-     WHERE chat_id = ? AND user_id = ? AND (
+     WHERE chat_id = ? AND user_id = ? AND user_id > 0 AND (
        (violation_day IS NOT NULL AND violation_day >= ? AND violation_day <= ?)
        OR (violation_day IS NULL AND date(created_at) >= ? AND date(created_at) <= ?)
      )

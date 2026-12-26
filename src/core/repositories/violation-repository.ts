@@ -90,7 +90,7 @@ export class ViolationRepository implements IViolationRepository {
       const stmt = this.env.DB.prepare(`
         SELECT article, subarticle, article_title, quote, punishment, severity, confidence
         FROM criminal_violations 
-        WHERE user_id = ? AND chat_id = ?
+        WHERE user_id = ? AND user_id > 0 AND chat_id = ?
         ORDER BY created_at DESC
       `);
 
@@ -210,7 +210,7 @@ export class ViolationRepository implements IViolationRepository {
           AVG(severity) as average_severity,
           MAX(created_at) as last_violation_date
         FROM criminal_violations 
-        WHERE user_id = ? AND chat_id = ?${datePredicate}
+        WHERE user_id = ? AND user_id > 0 AND chat_id = ?${datePredicate}
       `);
 
       const userStatsResult: any = await userStatsStmt.bind(...bindArgs).first();
@@ -225,7 +225,7 @@ export class ViolationRepository implements IViolationRepository {
           COUNT(*) as count,
           AVG(severity) as average_severity
         FROM criminal_violations 
-        WHERE user_id = ? AND chat_id = ?${datePredicate}
+        WHERE user_id = ? AND user_id > 0 AND chat_id = ?${datePredicate}
         GROUP BY article, subarticle, article_title, punishment
         ORDER BY count DESC
       `);
@@ -285,7 +285,7 @@ export class ViolationRepository implements IViolationRepository {
         SELECT 
           COUNT(*) as total_violations,
           AVG(severity) as average_severity,
-          COUNT(DISTINCT user_id) as unique_users
+          COUNT(DISTINCT CASE WHEN user_id > 0 THEN user_id END) as unique_users
         FROM criminal_violations 
         WHERE chat_id = ? AND created_at >= datetime('now', '-${days} days')
       `);
@@ -314,7 +314,7 @@ export class ViolationRepository implements IViolationRepository {
         SELECT 
           COUNT(*) as total_violations,
           AVG(severity) as average_severity,
-          COUNT(DISTINCT user_id) as unique_users
+          COUNT(DISTINCT CASE WHEN user_id > 0 THEN user_id END) as unique_users
         FROM criminal_violations 
         WHERE chat_id = ? 
         AND created_at >= datetime('now', '-${days * 2} days')
@@ -409,7 +409,7 @@ export class ViolationRepository implements IViolationRepository {
           COUNT(*) as count,
           AVG(severity) as average_severity
         FROM criminal_violations 
-        WHERE chat_id = ?
+        WHERE chat_id = ? AND user_id > 0
         GROUP BY user_id
         ORDER BY count DESC
         LIMIT 5
@@ -497,7 +497,7 @@ export class ViolationRepository implements IViolationRepository {
           COUNT(*) as count,
           AVG(severity) as average_severity
         FROM criminal_violations 
-        WHERE chat_id = ? AND created_at >= datetime('now', '-${safeDays} days')
+        WHERE chat_id = ? AND user_id > 0 AND created_at >= datetime('now', '-${safeDays} days')
         GROUP BY user_id, article, subarticle, article_title, punishment
       `);
 

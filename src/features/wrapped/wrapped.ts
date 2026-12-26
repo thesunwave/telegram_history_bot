@@ -322,11 +322,12 @@ function buildStatements(db: D1Database, chatId: number, from: string, to: strin
       `SELECT word, SUM(count) AS count FROM stats_daily_profanity_word
        WHERE chat_id = ? AND day >= ? AND day <= ? GROUP BY word ORDER BY count DESC, word LIMIT 3`,
     ).bind(chatId, from, to),
+    // Anonymous rows feed the group's article mix; member-only ranks use `users` above.
     criminal: db.prepare(
       `SELECT user_id, article, subarticle, article_title, punishment,
               COUNT(*) AS count, AVG(severity) AS average_severity
        FROM criminal_violations
-       WHERE chat_id = ? AND user_id > 0 AND (
+       WHERE chat_id = ? AND (
          (violation_day IS NOT NULL AND violation_day >= ? AND violation_day <= ?)
          OR (violation_day IS NULL AND date(created_at) >= ? AND date(created_at) <= ?)
        )

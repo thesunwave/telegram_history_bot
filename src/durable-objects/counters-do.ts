@@ -1,4 +1,5 @@
-import type { DurableObjectState } from '@cloudflare/workers-types';
+import { violationEventStatements, type ViolationEvents } from '../features/criminal/violation-events';
+import type { D1PreparedStatement, DurableObjectState } from '@cloudflare/workers-types';
 import { Env } from '../core/env';
 import { Logger } from '../core/logger';
 import { normalizeProfanityWord } from '../features/profanity/local-detector';
@@ -115,6 +116,7 @@ export interface IncrementPayload {
 }
 
 export interface ProfanityIncrementPayload {
+  generation?: string;
   chatId: number;
   userId: number;
   username: string;
@@ -131,6 +133,7 @@ export interface ProfanityIncrementPayload {
 }
 
 export interface CriminalIncrementPayload {
+  generation?: string;
   chatId: number;
   userId: number;
   username: string;
@@ -148,6 +151,7 @@ export interface CriminalIncrementPayload {
 
 /** Payload for the `/ack` progress-only endpoint (zero/skipped/failed branches). */
 export interface ProgressAckPayload {
+  generation?: string;
   chatId: number;
   day: string;
   category: ProgressCategory;
@@ -485,7 +489,16 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        const result = await this.state.blockConcurrencyWhile(() => this.incrementCounters(payload));
+        const result = await this.state.blockConcurrencyWhile(async () => {
+          // /forget clears this token with the sequence mappings. Reaccepting the same
+          // Telegram message can then reuse its sequence but never its generation.
+          let generation = await this.storage().get<string>('ackGeneration');
+          if (!generation) {
+            generation = crypto.randomUUID();
+            await this.storage().put('ackGeneration', generation);
+          }
+          return { ...await this.incrementCounters(payload), generation };
+        });
         return new Response(JSON.stringify({ ok: true, ...result }), {
           headers: { 'content-type': 'application/json' },
         });
@@ -502,12 +515,19 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.incrementProfanityCounters(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) return false;
+          await this.incrementProfanityCounters(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale result', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('profanity', err);
         return new Response('error', { status: 500 });
       }
       return new Response('ok');
+    } else if (endpoint === '/criminal-result') {
+      return this.acceptCriminalResult(request);
     } else if (endpoint === '/criminal') {
       let payload: CriminalIncrementPayload;
       try {
@@ -517,13 +537,18 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.incrementCriminalCounters(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) return false;
+          await this.incrementCriminalCounters(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale result', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('criminal', err);
         return new Response('error', { status: 500 });
       }
       return new Response('ok');
-    } else if (endpoint === '/ack') {
+    } else if (endpoint === '/ack' || endpoint === '/ack-replay') {
       let payload: ProgressAckPayload;
       try {
         payload = (await request.json()) as ProgressAckPayload;
@@ -532,7 +557,13 @@ export class CountersDO {
         return new Response('Bad request', { status: 400 });
       }
       try {
-        await this.state.blockConcurrencyWhile(() => this.ackProgress(payload));
+        const accepted = await this.state.blockConcurrencyWhile(async () => {
+          if ((endpoint === '/ack-replay' || payload.generation !== undefined) &&
+              !await this.matchesAcceptance(payload)) return false;
+          await this.ackProgress(payload);
+          return true;
+        });
+        if (!accepted) return new Response('Stale acknowledgement', { status: 409 });
       } catch (err: unknown) {
         logCounterOperationError('ack', err);
         return new Response('error', { status: 500 });
@@ -639,6 +670,99 @@ export class CountersDO {
       if (value !== undefined && (!Number.isInteger(value) || value < 0))
         throw new Error('invalid media metric');
     }
+  }
+
+  /** Called under the same lock as the mutation, including after chat erasure. */
+  private async matchesAcceptance(
+    { day, messageId, sequence, generation }: Pick<ProgressAckPayload, 'day' | 'messageId' | 'sequence' | 'generation'>,
+  ): Promise<boolean> {
+    if (!messageId || !sequence || !generation) return false;
+    if (await this.storageGetNumber(this.msgSeqKey(day, messageId)) !== sequence) return false;
+    if (generation === 'legacy') {
+      // Unmodified pre-upgrade days have no boundary. After /forget the very
+      // first acceptance writes a boundary of 1 before recreating any mapping.
+      const first = await this.storage().get<number>(`generationStart:${day}`);
+      return first === undefined || sequence < first;
+    }
+    return generation === await this.storage().get<string>('ackGeneration');
+  }
+
+  private async acceptCriminalResult(request: Request): Promise<Response> {
+    const result = await request.json<ViolationEvents & {
+      generation: string; sequence: number; username?: string;
+    }>().catch(() => null);
+    if (!result?.chatId || !result.messageId || !result.generation ||
+        !result.day || !Number.isInteger(result.ts) ||
+        !Array.isArray(result.violations) || !result.violations.length) {
+      return new Response('Bad request', { status: 400 });
+    }
+    const { chatId, messageId, userId, violations } = result;
+    const finishCommitted = async () => {
+      // The result's D1 batch already committed rows, aggregates and progress.
+      // Only a transient DO-storage failure can leave the marker behind; sync
+      // the cached totals from the authoritative aggregate instead of adding
+      // the same violation count to them a second time.
+      if (userId) {
+        const totals = await readCriminalCounterTotals(this.env.DB, {
+          chatId, day: result.day, userId,
+        });
+        await this.storage().put(this.totCriminalKey(result.day, userId), totals);
+      }
+      await this.storage().put(this.criminalDoneKey(result.day, messageId), 1);
+    };
+    try {
+      return await this.state.blockConcurrencyWhile(async () => {
+        if (!await this.matchesAcceptance(result)) return new Response('Stale result', { status: 409 });
+        const done = this.criminalDoneKey(result.day, messageId);
+        if (await this.storage().get(done) !== undefined) return new Response('ok');
+        if (await this.hasViolationRows(chatId, messageId)) {
+          await finishCommitted();
+          return new Response('ok');
+        }
+        const statements = violationEventStatements(this.env.DB, result);
+        try {
+          if (userId) {
+            await this.incrementCriminalCounters({
+              chatId, userId, day: result.day, messageId, sequence: result.sequence,
+              username: result.username || 'unknown',
+              totalSeverity: violations.reduce((sum, item) => sum + item.severity, 0),
+              violations: violations.map(({ article, severity }) => ({ article, severity, count: 1 })),
+            }, { violationStatements: statements, strict: true });
+          } else {
+            // Anonymous violations still need durable rows, but no user aggregate.
+            await this.env.DB.batch(statements);
+            await this.storage().put(done, 1);
+          }
+        } catch (error) {
+          let committed = false;
+          try {
+            committed = await this.hasViolationRows(chatId, messageId);
+          } catch {
+            // A D1 outage also makes the batch failure unrecoverable now. The
+            // strict increment left its totals marked pending, so a retry
+            // reseeds from D1 instead of counting the result twice.
+          }
+          if (committed) {
+            await finishCommitted();
+            return new Response('ok');
+          }
+          throw error;
+        }
+        return new Response('ok');
+      });
+    } catch (error) {
+      logCounterOperationError('criminal', error);
+      return new Response('error', { status: 500 });
+    }
+  }
+
+  /** True when a previous attempt committed this message's violation rows. */
+  private async hasViolationRows(chatId: number, messageId: number): Promise<boolean> {
+    const { results } = await this.env.DB.prepare(
+      `SELECT 1 AS present FROM criminal_violations
+       WHERE chat_id = ? AND message_id = ? LIMIT 1`
+    ).bind(chatId, messageId).all();
+    return Array.isArray(results) && results.length > 0;
   }
 
   private validateProfanity(p: ProfanityIncrementPayload) {
@@ -758,6 +882,10 @@ export class CountersDO {
 
     const currentSeq = await this.storageGetNumber(this.seqKey(day));
     sequence = currentSeq + 1;
+    const boundary = `generationStart:${day}`;
+    if (await this.storage().get<number>(boundary) === undefined) {
+      await this.storage().put(boundary, sequence);
+    }
     // Integrity fence: arm and persist the all-category base D1 attempt BEFORE
     // any acceptance becomes durable (sequence, message->sequence map, proof
     // marker, running totals, D1 work). A crash after arm but before acceptance
@@ -959,8 +1087,13 @@ export class CountersDO {
   }
 
   private async readCriminalTotals(chatId: number, userId: number, day: string): Promise<CriminalCounterTotals> {
-    const cached = await this.storage().get<CriminalCounterTotals>(this.totCriminalKey(day, userId));
-    if (cached) return cached;
+    const cached = await this.storage().get<CriminalCounterTotals & { pending?: boolean }>(
+      this.totCriminalKey(day, userId),
+    );
+    // A strict result increment marks its cached totals pending until the D1
+    // batch commits. If that write (or the marker write after it) fails, the
+    // retry must reseed from D1 rather than count the result twice.
+    if (cached && !cached.pending) return { count: cached.count, severity: cached.severity };
     return this.env.DB ? readCriminalCounterTotals(this.env.DB, { chatId, userId, day }) : { count: 0, severity: 0 };
   }
 
@@ -1103,7 +1236,10 @@ export class CountersDO {
     return normalizeProfanityWord(rawWord);
   }
 
-  private async incrementCriminalCounters(payload: CriminalIncrementPayload) {
+  private async incrementCriminalCounters(
+    payload: CriminalIncrementPayload,
+    options: { violationStatements?: D1PreparedStatement[]; strict?: boolean } = {},
+  ) {
     const { chatId, userId, username, day, violations, totalSeverity, sequence, messageId } = payload;
     const hasMessageId = Number.isInteger(messageId) && (messageId as number) > 0;
     if (hasMessageId) {
@@ -1123,7 +1259,11 @@ export class CountersDO {
     const current = await this.readCriminalTotals(chatId, userId, day);
     const nextUserCount = current.count + violations.length;
     const nextSeverity = current.severity + totalSeverity;
-    await this.storage().put(this.totCriminalKey(day, userId), { count: nextUserCount, severity: nextSeverity });
+    const nextTotals = { count: nextUserCount, severity: nextSeverity };
+    await this.storage().put(
+      this.totCriminalKey(day, userId),
+      options.strict ? { ...nextTotals, pending: true } : nextTotals,
+    );
 
     if (this.env.DB) {
       // Sequence-bearing criminal event: the aggregate batch also acks the
@@ -1141,6 +1281,7 @@ export class CountersDO {
               day,
               violationCount: nextUserCount,
               totalSeverity: nextSeverity,
+              violationStatements: options.violationStatements,
               progress,
             });
             await this.saveProgressState(day, 'criminal', progress.nextState);
@@ -1154,7 +1295,7 @@ export class CountersDO {
             throw new AggregateWriteFailure();
           }
         } catch (e: unknown) {
-          if (e instanceof AggregateWriteFailure) throw e;
+          if (e instanceof AggregateWriteFailure || options.strict) throw e;
           logD1AggregateWriteError('criminal', chatId, e);
         }
       } else {
@@ -1166,11 +1307,16 @@ export class CountersDO {
             day,
             violationCount: nextUserCount,
             totalSeverity: nextSeverity,
+            violationStatements: options.violationStatements,
           });
         } catch (e: unknown) {
+          if (options.strict) throw e;
           logD1AggregateWriteError('criminal', chatId, e);
         }
       }
+    }
+    if (options.strict) {
+      await this.storage().put(this.totCriminalKey(day, userId), nextTotals);
     }
     if (hasMessageId) {
       await this.storage().put(this.criminalDoneKey(day, messageId as number), 1);
@@ -1417,6 +1563,7 @@ export class CountersDO {
         if (batchData.profanity && Array.isArray(batchData.profanity)) {
           for (const payload of batchData.profanity) {
             this.validateProfanity(payload);
+            if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) continue;
             await this.incrementProfanityCounters(payload);
           }
         }
@@ -1425,6 +1572,7 @@ export class CountersDO {
         if (batchData.criminal && Array.isArray(batchData.criminal)) {
           for (const payload of batchData.criminal) {
             this.validateCriminal(payload);
+            if (payload.generation !== undefined && !await this.matchesAcceptance(payload)) continue;
             await this.incrementCriminalCounters(payload);
           }
         }

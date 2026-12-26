@@ -7,6 +7,7 @@ import type { CriminalPrefilterReason } from '../prefilter';
 import type { LocalProfanityResult } from '../../profanity/local-detector';
 
 export interface QueuedCriminalAnalysisTask {
+  generation?: string;
   text: string;
   chatId: number;
   userId?: number;

@@ -671,6 +671,56 @@ describe('D1 admin stats reader', () => {
     await expect(getAdminChatStatsFromD1(db, 1, range('week', days))).rejects.toThrow(AdminUnavailable);
   });
 
+  it('excludes anonymous violations from preset sentence leaders', async () => {
+    const sqlite = harness.sqlite;
+    const d1 = dayAt(-6);
+    const days = Array.from({ length: 7 }, (_, i) => dayAt(-6 + i));
+    for (const day of days) {
+      insertUser(sqlite, { day, user_id: 100, message_count: 1, word_count: 5, criminal_count: 1 });
+    }
+    insertProfile(sqlite, 1, 100, 'alice', 1000);
+    insertCriminalViolation(sqlite, {
+      chatId: 1, userId: 0, article: '119', punishment: 'лишение свободы на срок до 10 лет', severity: 9,
+      createdAt: '2026-08-25 00:00:00',
+    });
+    insertCriminalViolation(sqlite, {
+      chatId: 1, userId: 100, article: '105', punishment: 'лишение свободы на срок до 10 лет', severity: 9,
+      createdAt: '2026-08-25 00:00:00',
+    });
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('week', days));
+
+    expect(result.criminal.topUsers).toEqual([
+      { userId: 100, username: 'alice', count: 1, totalYears: 10, lifeSentences: 0 },
+    ]);
+  });
+
+  it('excludes anonymous aggregate rows from custom criminal top users', async () => {
+    const sqlite = harness.sqlite;
+    const d1 = dayAt(-1);
+    insertUser(sqlite, { day: d1, user_id: 0, message_count: 1, criminal_count: 1 });
+    insertUser(sqlite, { day: d1, user_id: 100, message_count: 1, criminal_count: 1 });
+    insertProfile(sqlite, 1, 100, 'alice', 1000);
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [d1]));
+
+    expect(result.criminal.topUsers).toEqual([{ userId: 100, username: 'alice', count: 1 }]);
+  });
+
+  it('does not require member sentence details for anonymous-only criminal aggregates', async () => {
+    const sqlite = harness.sqlite;
+    const d1 = dayAt(-1);
+    insertUser(sqlite, { day: d1, user_id: 0, message_count: 1, criminal_count: 1 });
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [d1]));
+    expect(result.criminal.topUsers).toEqual([]);
+
+    const preset = await getAdminChatStatsFromD1(
+      db, 1, range('week', Array.from({ length: 7 }, (_, i) => dayAt(-6 + i))),
+    );
+    expect(preset.criminal.topUsers).toEqual([]);
+  });
+
   it('preset with zero criminal aggregates and no violations returns empty criminal list', async () => {
     const sqlite = harness.sqlite;
     const days = Array.from({ length: 7 }, (_, i) => dayAt(-6 + i));

@@ -559,6 +559,14 @@ describe('Criminal Statistics E2E Integration Tests', () => {
       ];
 
       const usernameRows = ['111', '222', '333'].map((id) => ({ user_id: Number(id), username: `user${id}` }));
+      const mockArticleRows = [{
+        article: '119',
+        subarticle: null,
+        article_title: 'Угроза убийством',
+        punishment: 'лишение свободы до 2 лет',
+        count: 10,
+        average_severity: 7,
+      }];
 
       mockDB.prepare.mockImplementation((query: string) => ({
         bind: vi.fn().mockReturnValue({
@@ -566,7 +574,9 @@ describe('Criminal Statistics E2E Integration Tests', () => {
           all: vi.fn().mockResolvedValue({
             results: query.includes('stats_chat_user_profile')
               ? usernameRows
-              : query.includes('GROUP BY user_id') ? mockTopUsers : [],
+              : query.includes('GROUP BY user_id')
+                ? mockTopUsers
+                : query.includes('GROUP BY article') ? mockArticleRows : [],
           }),
           run: vi.fn().mockResolvedValue({ success: true }),
         }),

@@ -5,6 +5,8 @@ import type { CriminalAnalysisResult } from '../src/core/env';
 import type { CriminalPrefilterReason } from '../src/features/criminal/prefilter';
 import { ProviderFactory } from "../src/core/providers/provider-factory";
 import { Logger } from '../src/core/logger';
+import { resetChatSettingsCache } from '../src/core/chat-settings';
+import { deferCriminalResult, drainCriminalResults } from '../src/features/criminal/result-queue';
 import { buildContextMessages } from "../src/features/criminal/analyzer/context-messages";
 import { evaluateFinalJudgeMeaning, isQuoteGroundedInTarget, isUsefulFinalJudgeReference, selectFinalJudgeReferences } from "../src/features/criminal/analyzer/legal-references";
 import { buildSemanticPrefilterPayload, buildSemanticPrefilterSystemPrompt, normalizeSemanticPrefilterResult } from "../src/features/criminal/analyzer/semantic-prefilter";
@@ -118,6 +120,52 @@ const createMockEnv = () => ({
   OPENAI_API_KEY: "test-key",
   DEBUG_LOGS: "true",
 });
+
+function createTransactionalStorage(initial: Map<string, unknown> = new Map()) {
+  const data = initial;
+  let alarm: number | null = null;
+  const storage: any = {
+    get: vi.fn(async (key: string) => data.get(key)),
+    put: vi.fn(async (key: string, value: unknown) => { data.set(key, structuredClone(value)); }),
+    delete: vi.fn(async (key: string | string[]) => {
+      const keys = Array.isArray(key) ? key : [key];
+      return keys.reduce((removed, item) => removed + (data.delete(item) ? 1 : 0), 0);
+    }),
+    deleteAll: vi.fn(async () => { data.clear(); }),
+    list: vi.fn(async ({ prefix = '', limit = Number.MAX_SAFE_INTEGER }: {
+      prefix?: string; limit?: number;
+    } = {}) => new Map(
+      [...data].filter(([key]) => key.startsWith(prefix)).sort().slice(0, limit),
+    )),
+    getAlarm: vi.fn(async () => alarm),
+    setAlarm: vi.fn(async (at: number) => { alarm = at; }),
+    deleteAlarm: vi.fn(async () => { alarm = null; }),
+    transaction: vi.fn(async (run: (tx: any) => Promise<unknown>) => {
+      const snapshot = new Map(data);
+      const alarmSnapshot = alarm;
+      const restore = () => {
+        data.clear();
+        for (const [key, value] of snapshot) data.set(key, value);
+        alarm = alarmSnapshot;
+      };
+      const tx = {
+        get: storage.get,
+        put: storage.put,
+        delete: storage.delete,
+        getAlarm: storage.getAlarm,
+        setAlarm: storage.setAlarm,
+        rollback: restore,
+      };
+      try {
+        return await run(tx);
+      } catch (error) {
+        restore();
+        throw error;
+      }
+    }),
+  };
+  return { data, storage, getAlarm: () => alarm };
+}
 
 describe("CriminalCodeAnalyzerDO", () => {
   let analyzer: CriminalCodeAnalyzerDO;
@@ -303,6 +351,23 @@ describe("CriminalCodeAnalyzerDO", () => {
     await instance.alarm();
     expect(storage.get('criminal_analysis_queue')).toEqual([]);
     expect(pref).not.toHaveBeenCalled();
+  });
+
+  it('stops before spending AI budget when erasure wins during profanity recording', async () => {
+    const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+    const task = { text: 'fixture', chatId: 12345, messageId: 1, userId: 55, day: '2026-10-16',
+      sequence: 1, ts: 1792100000, enqueuedAt: Date.now(), reasons: ['semantic_prefilter'] };
+    mockState.storage.get.mockResolvedValue([task]);
+    vi.spyOn(instance as any, 'buildContextInput').mockResolvedValue({});
+    vi.spyOn(instance as any, 'runSemanticPrefilterBatch')
+      .mockResolvedValue(new Map([['0', { shouldAnalyze: true }]]));
+    vi.spyOn(instance as any, 'recordProfanityCountersFromAnalysis').mockImplementation(async () => {
+      await instance.fetch(new Request('https://do/forget', { method: 'POST' }));
+      return null;
+    });
+    const budget = vi.spyOn(instance as any, 'canSpendFinalAnalysisRequest').mockResolvedValue(false);
+    await instance.alarm();
+    expect(budget).not.toHaveBeenCalled();
   });
 
   it('keeps new work enqueued while the alarm waits for the policy read', async () => {
@@ -3464,8 +3529,10 @@ describe("CriminalCodeAnalyzerDO", () => {
       expect(ackPayload.outcome).not.toBe("zero");
     });
 
-    it("acks criminal failed when violation persistence rejects for a sequenced queued task", async () => {
+    it("falls back to criminal failed when a transient result failure cannot be queued", async () => {
       const storage = new Map<string, any>();
+      // Legacy lightweight double without transactions: the durable retry queue
+      // cannot be written, so failed remains the only safe terminal outcome.
       mockState.storage = {
         get: vi.fn((key: string) => Promise.resolve(storage.get(key))),
         put: vi.fn((key: string, value: any) => {
@@ -3474,7 +3541,8 @@ describe("CriminalCodeAnalyzerDO", () => {
         }),
         setAlarm: vi.fn().mockResolvedValue(undefined),
       };
-      const counterFetch = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+      const counterFetch = vi.fn(async (url: string, _init?: RequestInit) =>
+        new Response(null, { status: url.endsWith('/criminal-result') ? 500 : 200 }));
       mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 1;
       mockEnv.CRIMINAL_AI_PREFILTER_ENABLED = false;
       mockEnv.CRIMINAL_FINAL_JUDGE_ENABLED = false;
@@ -3482,15 +3550,6 @@ describe("CriminalCodeAnalyzerDO", () => {
         idFromName: vi.fn().mockReturnValue("test-id"),
         get: vi.fn().mockReturnValue({ fetch: counterFetch }),
       };
-      // Persistence failure: the DB insert rejects, which storeViolations rethrows
-      // so flushQueue's failed-ack branch runs instead of implicit completion.
-      mockEnv.DB.prepare = vi.fn().mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          run: vi.fn().mockRejectedValue(new Error("DB write failed")),
-          all: vi.fn().mockResolvedValue({ results: [] }),
-          first: vi.fn().mockResolvedValue(null),
-        }),
-      });
       const confirmedProvider = {
         getProviderInfo: vi.fn().mockReturnValue({ name: "openrouter", model: "mock" }),
         validateConfig: vi.fn(),
@@ -3535,12 +3594,9 @@ describe("CriminalCodeAnalyzerDO", () => {
         headers: { "Content-Type": "application/json" },
       }));
 
-      // Persistence failed, so the criminal completed increment must NOT happen:
-      // no /criminal POST and exactly one /ack with category criminal + failed.
-      const criminalIncrementCalls = counterFetch.mock.calls.filter((call) =>
-        (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
-      );
-      expect(criminalIncrementCalls).toHaveLength(0);
+      // The serialized result write failed. No independent counter increment may follow.
+      expect(counterFetch.mock.calls.filter(([url]) => url.endsWith('/criminal-result'))).toHaveLength(1);
+      expect(counterFetch.mock.calls.some(([url]) => url.endsWith('/criminal'))).toBe(false);
       const criminalAckCalls = counterFetch.mock.calls.filter((call) => {
         const requestInit = call[1] as RequestInit;
         if (requestInit.method !== "POST" || !(call[0] as string).includes("/ack")) {
@@ -3562,28 +3618,15 @@ describe("CriminalCodeAnalyzerDO", () => {
       expect(ackPayload.outcome).not.toBe("completed");
     });
 
-    it("acks criminal failed when the CountersDO /criminal increment rejects with a non-OK response for a sequenced queued task", async () => {
-      const storage = new Map<string, any>();
-      mockState.storage = {
-        get: vi.fn((key: string) => Promise.resolve(storage.get(key))),
-        put: vi.fn((key: string, value: any) => {
-          storage.set(key, value);
-          return Promise.resolve();
-        }),
-        setAlarm: vi.fn().mockResolvedValue(undefined),
-      };
-      // DB insert succeeds; the CountersDO /criminal increment then rejects
-      // with a non-OK HTTP response (simulating aggregate/progress resolution
-      // being absent). storeViolations must propagate that as an error so
-      // flushQueue's failed-ack branch runs instead of implicit completion.
-      const counterFetch = vi.fn()
-        .mockResolvedValueOnce(new Response("ok", { status: 200 })) // unused /ack or other
-        .mockImplementation(async (url: string, init?: RequestInit) => {
-          if (String(url).includes("/criminal")) {
-            return new Response("Internal Server Error", { status: 500 });
-          }
-          return new Response("ok", { status: 200 });
-        });
+    it("falls back to criminal failed when the durable result queue transaction fails", async () => {
+      const { storage } = createTransactionalStorage();
+      (storage.transaction as any).mockRejectedValueOnce(new Error("temporary storage failure"));
+      mockState.storage = storage;
+      // The result endpoint fails once, then the fallback transaction that would
+      // persist the positive payload also fails. Failed is then the only safe
+      // terminal outcome, never an implicit completion.
+      const counterFetch = vi.fn(async (url: string, _init?: RequestInit) =>
+        new Response(null, { status: String(url).endsWith("/criminal-result") ? 500 : 200 }));
       mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 1;
       mockEnv.CRIMINAL_AI_PREFILTER_ENABLED = false;
       mockEnv.CRIMINAL_FINAL_JUDGE_ENABLED = false;
@@ -3635,13 +3678,10 @@ describe("CriminalCodeAnalyzerDO", () => {
         headers: { "Content-Type": "application/json" },
       }));
 
-      // The non-OK /criminal increment was attempted once, and the failed
-      // terminal must be acked exactly once with the original sequence: never
-      // zero/completed, never implicit completion.
-      const criminalIncrementCalls = counterFetch.mock.calls.filter((call) =>
-        (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
+      const criminalResultCalls = counterFetch.mock.calls.filter((call) =>
+        (call[1] as RequestInit).method === "POST" && (call[0] as string).endsWith("/criminal-result")
       );
-      expect(criminalIncrementCalls).toHaveLength(1);
+      expect(criminalResultCalls).toHaveLength(1);
       const criminalAckCalls = counterFetch.mock.calls.filter((call) => {
         const requestInit = call[1] as RequestInit;
         if (requestInit.method !== "POST" || !(call[0] as string).includes("/ack")) {
@@ -4003,17 +4043,15 @@ describe("CriminalCodeAnalyzerDO", () => {
         headers: { "Content-Type": "application/json" },
       }));
 
-      // Anonymous author (userId 0): storeViolations' per-user guard
-      // (chatId && userId && violations.length) is false, so the implicit
-      // /criminal increment is suppressed — per-user/per-article aggregate
-      // writes stay absent (not corrupted) for the anonymous case.
-      const criminalIncrementCalls = counterFetch.mock.calls.filter((call) =>
-        (call[1] as RequestInit).method === "POST" && (call[0] as string).includes("/criminal")
-      );
-      expect(criminalIncrementCalls).toHaveLength(0);
-
-      // The criminal_violations D1 row is still inserted for the anonymous message.
-      expect(mockEnv.DB.prepare).toHaveBeenCalledWith(
+      // Anonymous events also require the CountersDO erasure lock, without a user increment.
+      const writes = counterFetch.mock.calls.filter(([url]) => url.endsWith('/criminal-result'));
+      expect(writes).toHaveLength(1);
+      expect(JSON.parse(writes[0][1].body)).toMatchObject({
+        userId: 0,
+        sequence: 82,
+        generation: "legacy",
+      });
+      expect(mockEnv.DB.prepare).not.toHaveBeenCalledWith(
         expect.stringContaining("INSERT INTO criminal_violations")
       );
 
@@ -4040,6 +4078,329 @@ describe("CriminalCodeAnalyzerDO", () => {
       expect(ackPayload.outcome).not.toBe("failed");
       expect(ackPayload.outcome).not.toBe("zero");
       expect(ackPayload.userId).toBeUndefined();
+    });
+  });
+
+  describe("criminal positive result redelivery", () => {
+    const generation = "11111111-1111-4111-8111-111111111111";
+    const baseTask = {
+      text: "я тебя убью, это сообщение достаточно длинное для обхода локального детектора",
+      chatId: 12345,
+      userId: 67890,
+      messageId: 2021,
+      username: "testuser",
+      day: "2026-05-18",
+      sequence: 91,
+      generation,
+    };
+
+    function setup(resultStatuses: Array<number | "throw"> = []) {
+      const { data, storage, getAlarm } = createTransactionalStorage();
+      mockState.storage = storage;
+      resetChatSettingsCache();
+      mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 1;
+      mockEnv.CRIMINAL_AI_PREFILTER_ENABLED = false;
+      mockEnv.CRIMINAL_FINAL_JUDGE_ENABLED = false;
+      mockEnv.ENABLE_PROFANITY_FROM_CRIMINAL_PREFILTER = false;
+      const statuses = [...resultStatuses];
+      const resultCalls: any[] = [];
+      const ackCalls: any[] = [];
+      const counterFetch = vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/criminal-result") {
+          resultCalls.push(JSON.parse(String(init?.body)));
+          const status = statuses.shift() ?? 200;
+          if (typeof status === "string") throw new Error("Counter disconnected");
+          return new Response(status === 200 ? "ok" : null, { status });
+        }
+        if (path === "/ack") ackCalls.push(JSON.parse(String(init?.body)));
+        return new Response("ok", { status: 200 });
+      });
+      mockEnv.COUNTERS_DO = {
+        idFromName: vi.fn().mockReturnValue("test-id"),
+        get: vi.fn().mockReturnValue({ fetch: counterFetch }),
+      };
+      const provider = {
+        getProviderInfo: vi.fn().mockReturnValue({ name: "openrouter", model: "mock" }),
+        validateConfig: vi.fn(),
+        analyzeCriminalCodeWithContext: vi.fn().mockResolvedValue({
+          hasViolations: true,
+          violations: [{
+            article: "119",
+            subarticle: null,
+            articleTitle: "Угроза убийством или причинением тяжкого вреда здоровью",
+            quote: "я тебя убью",
+            punishment: "обязательные работы",
+            severity: 7,
+            confidence: 0.91,
+            decision: "violation",
+            evidence: {
+              subject: "author",
+              object: "victim",
+              intent: "threat",
+              contextSummary: "direct threat",
+              whyNotBenign: "literal threat"
+            }
+          }],
+          totalSeverity: 7,
+          riskLevel: "high",
+          analysisTimestamp: Date.now()
+        }),
+      };
+      ProviderFactory.createProvider = vi.fn().mockReturnValue(provider);
+      return {
+        data, storage, getAlarm, resultCalls, ackCalls, provider, counterFetch,
+        async enqueue(
+          overrides: Record<string, unknown> = {},
+          before?: (instance: CriminalCodeAnalyzerDO) => void,
+        ) {
+          const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+          before?.(instance);
+          const response = await instance.fetch(new Request("http://localhost/enqueue", {
+            method: "POST",
+            body: JSON.stringify({ ...baseTask, ...overrides }),
+            headers: { "Content-Type": "application/json" },
+          }));
+          expect(response.status).toBe(200);
+          return instance;
+        },
+        async tick() {
+          const due = getAlarm();
+          expect(typeof due).toBe("number");
+          await storage.deleteAlarm();
+          vi.setSystemTime(due as number);
+          await new CriminalCodeAnalyzerDO(mockState, mockEnv).alarm();
+        },
+      };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const resultKeys = (data: Map<string, unknown>) =>
+      [...data.keys()].filter(key => key.startsWith("criminal-result:") ||
+        key.startsWith("pending-criminal-result:"));
+
+    it("queues a transient /criminal-result failure and replays it without another AI call", async () => {
+      const h = setup([500]);
+
+      await h.enqueue();
+
+      expect(h.provider.analyzeCriminalCodeWithContext).toHaveBeenCalledTimes(1);
+      expect(h.resultCalls).toHaveLength(1);
+      expect(h.ackCalls.filter(call => call.category === "criminal")).toEqual([]);
+      expect(resultKeys(h.data)).toHaveLength(2);
+      const entry = [...h.data.values()].find((value: any) =>
+        Array.isArray(value?.payload?.violations)) as any;
+      expect(entry.payload).toEqual(h.resultCalls[0]);
+      expect(h.getAlarm()).toBe(Date.now() + 60_000);
+
+      await h.tick();
+
+      expect(h.resultCalls).toHaveLength(2);
+      expect(h.resultCalls[1]).toEqual(h.resultCalls[0]);
+      expect(h.provider.analyzeCriminalCodeWithContext).toHaveBeenCalledTimes(1);
+      const criminalAcks = h.ackCalls.filter(call => call.category === "criminal");
+      expect(criminalAcks).toHaveLength(1);
+      expect(criminalAcks[0]).toMatchObject({
+        chatId: 12345,
+        day: "2026-05-18",
+        messageId: 2021,
+        sequence: 91,
+        generation,
+        outcome: "completed",
+      });
+      expect(resultKeys(h.data)).toEqual([]);
+      expect(h.getAlarm()).toBeNull();
+    });
+
+    it("backs off repeated transient failures and eventually delivers the original payload", async () => {
+      const h = setup([500, 503]);
+
+      await h.enqueue();
+      expect(h.resultCalls).toHaveLength(1);
+      expect(h.getAlarm()).toBe(Date.now() + 60_000);
+
+      await h.tick();
+      expect(h.resultCalls).toHaveLength(2);
+      expect(h.getAlarm()).toBe(Date.now() + 120_000);
+      expect(h.ackCalls.filter(call => call.category === "criminal")).toEqual([]);
+
+      await h.tick();
+      expect(h.resultCalls).toHaveLength(3);
+      expect(h.resultCalls[2]).toEqual(h.resultCalls[0]);
+      expect(h.provider.analyzeCriminalCodeWithContext).toHaveBeenCalledTimes(1);
+      expect(h.ackCalls.filter(call => call.category === "criminal")).toHaveLength(1);
+      expect(resultKeys(h.data)).toEqual([]);
+      expect(h.getAlarm()).toBeNull();
+    });
+
+    it("does not fail a deferred result when a later task in the batch is interrupted", async () => {
+      const h = setup([500]);
+      mockEnv.CRIMINAL_QUEUE_BATCH_SIZE = 2;
+      await h.enqueue({ messageId: 2021, sequence: 91 });
+      let analysisCalls = 0;
+      const instance = await h.enqueue(
+        { messageId: 2022, sequence: 92, username: "second" },
+        (target) => {
+          vi.spyOn(target as any, "recordFinalAnalysisRequest").mockImplementation(async () => {
+            analysisCalls++;
+            if (analysisCalls >= 2) throw new Error("KV failure");
+          });
+        },
+      );
+
+      expect(analysisCalls).toBe(2);
+      expect(h.resultCalls).toHaveLength(1);
+      expect(h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2021 && call.outcome === "failed")).toEqual([]);
+      const secondFailure = h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2022);
+      expect(secondFailure).toHaveLength(1);
+      expect(secondFailure[0].outcome).toBe("failed");
+
+      const entry = [...h.data.values()].find((value: any) =>
+        value?.payload?.messageId === 2021) as any;
+      expect(entry).toBeDefined();
+      await h.storage.deleteAlarm();
+      vi.setSystemTime(entry.due);
+      await instance.alarm();
+      const firstAcks = h.ackCalls.filter(call => call.category === "criminal" &&
+        call.messageId === 2021);
+      expect(firstAcks).toHaveLength(1);
+      expect(firstAcks[0].outcome).toBe("completed");
+      expect(h.resultCalls).toHaveLength(2);
+      expect(resultKeys(h.data)).toEqual([]);
+    });
+
+    it("treats a permanent /criminal-result rejection as failed without queueing", async () => {
+      const h = setup([409]);
+
+      await h.enqueue();
+
+      expect(h.resultCalls).toHaveLength(1);
+      const criminalAcks = h.ackCalls.filter(call => call.category === "criminal");
+      expect(criminalAcks).toHaveLength(1);
+      expect(criminalAcks[0]).toMatchObject({
+        chatId: 12345,
+        day: "2026-05-18",
+        messageId: 2021,
+        sequence: 91,
+        generation,
+        outcome: "failed",
+      });
+      expect(resultKeys(h.data)).toEqual([]);
+      expect(h.getAlarm()).toBeNull();
+    });
+
+    it("drops queued positive results on /forget without redelivering them", async () => {
+      const h = setup([500]);
+
+      await h.enqueue();
+      expect(resultKeys(h.data)).toHaveLength(2);
+      expect(h.getAlarm()).not.toBeNull();
+
+      const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
+      const response = await instance.fetch(new Request("https://do/forget", { method: "POST" }));
+      expect(response.status).toBe(200);
+      expect(h.data.size).toBe(0);
+      expect(h.getAlarm()).toBeNull();
+
+      await new CriminalCodeAnalyzerDO(mockState, mockEnv).alarm();
+      expect(h.resultCalls).toHaveLength(1);
+      expect(h.provider.analyzeCriminalCodeWithContext).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips a queued result after the chat disables criminal analysis", async () => {
+      const h = setup([500]);
+      await h.enqueue();
+
+      const rows: Record<string, { version: number; storageMode: string; criminalEnabled: boolean }> = {
+        global: { version: 1, storageMode: "history", criminalEnabled: true },
+        "chat:12345": { version: 1, storageMode: "history", criminalEnabled: false },
+      };
+      mockEnv.DB.prepare = vi.fn(() => ({
+        bind: vi.fn((scope: string) => ({
+          first: vi.fn(async () => (
+            rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
+          )),
+        })),
+      }));
+      resetChatSettingsCache();
+
+      await h.tick();
+
+      expect(h.resultCalls).toHaveLength(1);
+      const criminalAcks = h.ackCalls.filter(call => call.category === "criminal");
+      expect(criminalAcks).toHaveLength(1);
+      expect(criminalAcks[0]).toMatchObject({ outcome: "skipped", sequence: 91 });
+      expect(resultKeys(h.data)).toEqual([]);
+      expect(h.getAlarm()).toBeNull();
+    });
+
+    it("does not rewrite a queued result after /forget wins during a replay", async () => {
+      const h = setup([500]);
+      const instance = await h.enqueue();
+      const due = h.getAlarm();
+      expect(typeof due).toBe("number");
+      await h.storage.deleteAlarm();
+      vi.setSystemTime(due as number);
+      h.counterFetch.mockImplementationOnce(async () => {
+        await instance.fetch(new Request("https://do/forget", { method: "POST" }));
+        throw new Error("disconnected");
+      });
+
+      await instance.alarm();
+
+      expect(h.data.size).toBe(0);
+      expect(h.getAlarm()).toBeNull();
+    });
+
+    it("removes a delivered result before running its admin report hook", async () => {
+      const { data, storage, getAlarm } = createTransactionalStorage();
+      const payload = {
+        chatId: 12345,
+        messageId: 2021,
+        userId: 67890,
+        violations: [{
+          article: "119",
+          subarticle: null,
+          articleTitle: "Угроза убийством",
+          quote: "я тебя убью",
+          punishment: "обязательные работы",
+          severity: 7,
+          confidence: 0.91,
+        }],
+        day: "2026-05-18",
+        ts: 1778112000,
+        textPreview: null,
+        sequence: 91,
+        generation,
+        username: "testuser",
+      };
+      await deferCriminalResult(storage, payload, undefined);
+      vi.setSystemTime(getAlarm() as number);
+      (storage.transaction as any).mockRejectedValueOnce(new Error("cleanup failed"));
+      const deliver = vi.fn(async () => "delivered" as const);
+      const afterDelivered = vi.fn(async () => {});
+
+      await expect(
+        drainCriminalResults(storage, deliver, () => false, afterDelivered),
+      ).rejects.toThrow("cleanup failed");
+      expect(deliver).toHaveBeenCalledTimes(1);
+      expect(afterDelivered).not.toHaveBeenCalled();
+      expect([...data.keys()].some(key => key.startsWith("criminal-result:"))).toBe(true);
+
+      await drainCriminalResults(storage, deliver, () => false, afterDelivered);
+      expect(deliver).toHaveBeenCalledTimes(2);
+      expect(afterDelivered).toHaveBeenCalledTimes(1);
+      expect([...data.keys()].some(key => key.startsWith("criminal-result:") ||
+        key.startsWith("pending-criminal-result:"))).toBe(false);
     });
   });
 
