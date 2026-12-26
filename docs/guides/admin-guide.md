@@ -41,7 +41,8 @@ verification. Chat-scoped endpoints re-check access before serving data.
 
 The instance owner also has `/admin/installations`: search and filters for known chats, bot
 membership dates, and aggregate group activity (message and writer totals for the last 7/30 UTC
-days plus a 14-day chart from D1). This overview has no message text or per-user rows and does not
-show activity for private dialogs or channels. Detailed chat statistics still require a successful
-Telegram membership check, even for the owner. See
+days plus a 14-day chart from D1). Writer totals count identified users (`user_id > 0`);
+anonymous posts stay in message totals only. This overview has no message text or per-user rows
+and does not show activity for private dialogs or channels. Detailed chat statistics still
+require a successful Telegram membership check, even for the owner. See
 [Bot Installations](bot-installations.md) for the exact access and data rules.

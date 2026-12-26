@@ -26,6 +26,7 @@ beforeEach(async () => {
     ADMIN_BASIC_USER: 'owner', ADMIN_BASIC_PASSWORD: 'password', ADMIN_USER_ID: '42' });
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await bindings.mf.dispose();
   database.sqlite.close();
 });
@@ -55,7 +56,9 @@ describe('bot installations', () => {
     expect(() => new Function(html.split('<script>')[1].split('</script>')[0])).not.toThrow();
   });
 
-  it('shows aggregate activity for groups only, aligned to the last 14 UTC days', async () => {
+  it('shows aggregate activity for groups only, without anonymous writers or private dialogs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T23:59:59.500Z'));
     env.ENABLE_ACTIVITY_TRACKING = 'true';
     env.RAW_MESSAGE_STORAGE_MODE = 'stats_only';
     await recordBotMembership(env, event(100));
@@ -73,16 +76,17 @@ describe('bot installations', () => {
     seedUserDay(database, { chatId: -100, userId: 2, day: days[13], messages: 2 });
     seedUserDay(database, { chatId: -100, userId: 3, day: dayAt(20), messages: 10 });
     seedUserDay(database, { chatId: -100, userId: 4, day: dayAt(31), messages: 99 });
+    seedUserDay(database, { chatId: -100, userId: 0, day: days[13], messages: 7 });
     seedUserDay(database, { chatId: 42, userId: 7, day: days[13], messages: 50 });
 
     const rows = await listBotInstallations(env);
     const group = rows.find(row => row.chatId === -100)!;
     expect(group.activity).toEqual({
-      messages7d: 13,
+      messages7d: 20,
       writers7d: 2,
-      messages30d: 23,
+      messages30d: 30,
       writers30d: 3,
-      chart: [0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 3, 5],
+      chart: [0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 3, 12],
     });
     expect(Object.keys(group.activity!).sort()).toEqual([
       'chart', 'messages30d', 'messages7d', 'writers30d', 'writers7d',
@@ -108,6 +112,22 @@ describe('bot installations', () => {
     } finally {
       batch.mockRestore();
     }
+  });
+
+  it('falls back when the activity chart batch result has no results array', async () => {
+    env.ENABLE_ACTIVITY_TRACKING = 'true';
+    env.RAW_MESSAGE_STORAGE_MODE = 'stats_only';
+    await recordBotMembership(env, event(100));
+    vi.spyOn(env.DB, 'batch').mockResolvedValue([
+      {
+        success: true,
+        results: [{ chat_id: -100, messages7d: 10, writers7d: 2, messages30d: 20, writers30d: 3 }],
+        meta: {},
+      } as any,
+      { success: true, meta: {} } as any,
+    ]);
+    const [chat] = await listBotInstallations(env);
+    expect(chat.activity).toBeNull();
   });
 
   it('lets the bot owner activate only the selected installation without granting access to its statistics', async () => {

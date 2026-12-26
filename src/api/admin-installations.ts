@@ -183,9 +183,10 @@ async function readInstallationActivity(
   const summary = env.DB.prepare(`
     SELECT chat_id,
            SUM(CASE WHEN day >= ? THEN message_count ELSE 0 END) AS messages7d,
-           COUNT(DISTINCT CASE WHEN day >= ? AND message_count > 0 THEN user_id END) AS writers7d,
+           COUNT(DISTINCT CASE WHEN day >= ? AND message_count > 0 AND user_id > 0
+                               THEN user_id END) AS writers7d,
            SUM(message_count) AS messages30d,
-           COUNT(DISTINCT CASE WHEN message_count > 0 THEN user_id END) AS writers30d
+           COUNT(DISTINCT CASE WHEN message_count > 0 AND user_id > 0 THEN user_id END) AS writers30d
       FROM stats_daily_user
      WHERE chat_id IN (SELECT value FROM json_each(?)) AND day >= ? AND day <= ?
      GROUP BY chat_id
@@ -201,8 +202,11 @@ async function readInstallationActivity(
   let chartRows: Array<Record<string, unknown>>;
   try {
     const [summaryResult, chartResult] = await env.DB.batch([summary, chart]);
-    summaryRows = (summaryResult.results ?? []) as unknown as Array<Record<string, unknown>>;
-    chartRows = (chartResult.results ?? []) as unknown as Array<Record<string, unknown>>;
+    if (!Array.isArray(summaryResult.results) || !Array.isArray(chartResult.results)) {
+      throw new Error('Incomplete installation activity results');
+    }
+    summaryRows = summaryResult.results as unknown as Array<Record<string, unknown>>;
+    chartRows = chartResult.results as unknown as Array<Record<string, unknown>>;
   } catch (error) {
     // The installation list stays useful when aggregate tables are unavailable.
     Logger.warn('Installation activity unavailable', {
