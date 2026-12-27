@@ -785,7 +785,7 @@ describe("webhook", () => {
 
   it("serves zero-filled stats for a long custom range when D1 aggregates are empty only after valid auth", async () => {
     mockTelegramMembership("member"); // valid access; selection happens after auth/access
-    const isInChatSpy = vi.spyOn(adminChatsModule, "isTelegramUserInChat");
+    const roleSpy = vi.spyOn(adminChatsModule, "getTelegramChatRole");
 
     // D1 aggregate success with no rows: the range is served directly as
     // zero-filled stats (no not-ready rejection, no legacy KV fallback).
@@ -828,7 +828,7 @@ describe("webhook", () => {
     expect(body.profanity.topUsers).toEqual([]);
     expect(body.criminal.topUsers).toEqual([]);
     // Auth + access must precede historical selection (no pre-auth rejection).
-    expect(isInChatSpy).toHaveBeenCalled();
+    expect(roleSpy).toHaveBeenCalled();
   });
 
   it("rejects a long not-ready custom range with 403 before stats when access is denied", async () => {

@@ -19,8 +19,9 @@ import {
 import {
   readAdminChatTitle,
   isTelegramUserChatAdmin,
-  isTelegramUserInChat,
+  getTelegramChatRole,
   listAdminChatsWithRoleForTelegramUser,
+  type TelegramChatRole,
 } from './admin-chats';
 import { buildChatOverview, readInstanceModules } from './admin-groups';
 import { parseChatSettingsInput, readChatSettings, saveChatSettings } from '../core/chat-settings';
@@ -37,7 +38,12 @@ import {
   LiveProgressUnavailable,
 } from '../features/stats/admin-stats-errors';
 import { renderAdminHtml } from './admin-html';
-import { enableInstallationAchievements, listBotInstallations, listSelfHostedInstallations } from './admin-installations';
+import {
+  enableInstallationAchievements,
+  listBotInstallations,
+  listSelfHostedInstallations,
+  updateChatAchievements,
+} from './admin-installations';
 import { renderInstallationsHtml } from './admin-installations-html';
 import { renderWrappedHtml } from './admin-wrapped-html';
 import { defaultWrappedYear, isWrappedSeason, parseWrappedYear } from '../features/wrapped/wrapped';
@@ -163,25 +169,32 @@ async function authenticateAdminRequest(req: Request, env: Env): Promise<AdminPr
   return (await authenticateTelegramSession(req, env)) || authenticateAdmin(req, env);
 }
 
+async function telegramChatAccess(
+  env: Env,
+  principal: AdminPrincipal,
+  chatId: number,
+): Promise<{ denied: Response; role: TelegramChatRole | null } | { denied: null; role: TelegramChatRole }> {
+  if (principal.type !== 'telegram' || !principal.telegramId) {
+    return { denied: unauthorizedAdminResponse(), role: null };
+  }
+
+  const role = await getTelegramChatRole(env, chatId, principal.telegramId);
+  if (role === 'none') {
+    return { denied: jsonError('chat is not available for this Telegram user', 403), role };
+  }
+  if ((await readChatSettings(env, chatId)).dashboardAccess === 'admins' && role !== 'admin') {
+    return { denied: jsonError('this chat dashboard is open to administrators only', 403), role };
+  }
+
+  return { denied: null, role };
+}
+
 async function requireTelegramChatAccess(
   env: Env,
   principal: AdminPrincipal,
   chatId: number,
 ): Promise<Response | null> {
-  if (principal.type !== 'telegram' || !principal.telegramId) {
-    return unauthorizedAdminResponse();
-  }
-
-  const allowed = await isTelegramUserInChat(env, chatId, principal.telegramId);
-  if (!allowed) {
-    return jsonError('chat is not available for this Telegram user', 403);
-  }
-  if ((await readChatSettings(env, chatId)).dashboardAccess === 'admins' &&
-      !(await isTelegramUserChatAdmin(env, chatId, principal.telegramId))) {
-    return jsonError('this chat dashboard is open to administrators only', 403);
-  }
-
-  return null;
+  return (await telegramChatAccess(env, principal, chatId)).denied;
 }
 
 async function requireTelegramChatAdmin(
@@ -540,18 +553,47 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
   }
 
   const secretPoster = url.pathname === `${ADMIN_PATH}/api/achievements/secret-poster`;
-  if (url.pathname === `${ADMIN_PATH}/api/achievements` || secretPoster) {
-    if (req.method !== 'GET') {
-      return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } });
+  const achievementsData = url.pathname === `${ADMIN_PATH}/api/achievements`;
+  const achievementsSettings = url.pathname === `${ADMIN_PATH}/api/achievements/settings`;
+  if (achievementsData || secretPoster || achievementsSettings) {
+    const allowedMethod = achievementsSettings ? 'POST' : 'GET';
+    if (req.method !== allowedMethod) {
+      return new Response('Method not allowed', {
+        status: 405, headers: { Allow: allowedMethod, 'Cache-Control': 'no-store' },
+      });
     }
     const chatId = parseChatId(url);
     if (chatId === null || chatId >= 0) return jsonError('a group chatId is required', 400);
     if (url.searchParams.has('userId') || url.searchParams.has('user_id')) return jsonError('user selection is unavailable', 400);
-    const denied = await requireTelegramChatAccess(env, principal, chatId);
-    if (denied) return denied;
+    if (achievementsSettings) {
+      const adminDenied = await requireTelegramChatAdmin(
+        env,
+        principal,
+        chatId,
+        'only chat administrators can change achievements',
+      );
+      if (adminDenied) return adminDenied;
+      let payload: unknown;
+      try {
+        payload = await req.json();
+      } catch {
+        return jsonError('Invalid JSON', 400);
+      }
+      const enabled = (payload as { enabled?: unknown } | null)?.enabled;
+      if (typeof enabled !== 'boolean') return jsonError('enabled must be a boolean', 400);
+      const result = await updateChatAchievements(env, chatId, enabled);
+      if (!result.ok) return jsonError(result.error, result.status);
+      return Response.json({ ok: true, enabled: result.enabled }, {
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    const access = await telegramChatAccess(env, principal, chatId);
+    if (access.denied) return access.denied;
     if (secretPoster) return getAdminSecretPoster(env, chatId, principal.telegramId!);
     const data = await getAdminAchievements(env, chatId, principal.telegramId!, resolveAdminLanguage(req));
-    return Response.json(data, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Accept-Language' } });
+    return Response.json({ ...data, canEdit: access.role === 'admin' }, {
+      headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Accept-Language' },
+    });
   }
 
   if (url.pathname === `${ADMIN_PATH}/api/member-achievements`) {

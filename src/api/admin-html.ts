@@ -1157,6 +1157,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       achievementRequestId: 0,
       achievementPending: 0,
       achievementChatId: null,
+      achievementSaving: false,
       currentActivity: null,
       leaderMetric: 'messages',
       peoplePage: 1,
@@ -2344,7 +2345,58 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       return shelf;
     }
 
-    function renderAchievements({ group, personal }, chatId = state.chatId) {
+    function achievementToggleCard(enabled, chatId) {
+      const card = el('section', 'card');
+      const row = el('label', 'switchRow');
+      const text = el('span', 'switchText');
+      text.append(
+        el('strong', '', ${js('Достижения в чате')}),
+        el('span', '', ${js('Считать коллекцию и выдавать бейджи участникам')})
+      );
+      const input = el('input', 'switch');
+      input.type = 'checkbox';
+      input.id = 'chatAchievements';
+      input.role = 'switch';
+      input.checked = Boolean(enabled);
+      input.disabled = false;
+      input.setAttribute('aria-label', ${js('Достижения в чате')});
+      input.onchange = () => { void saveChatAchievements(input.checked, input, chatId); };
+      row.append(text, input);
+      card.append(row);
+      return card;
+    }
+
+    async function saveChatAchievements(enabled, input, chatId) {
+      if (state.achievementSaving) {
+        input.checked = !enabled;
+        return;
+      }
+      const status = document.getElementById('achievementStatus');
+      state.achievementSaving = true;
+      input.disabled = true;
+      status.textContent = ${js('Сохранение...')};
+      try {
+        const res = await fetch('/admin/api/achievements/settings?chatId=' + encodeURIComponent(chatId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled })
+        });
+        if (res.status === 401) {
+          redirectToLogin();
+          return;
+        }
+        if (!res.ok) throw new Error('achievement settings unavailable');
+        await loadAchievements();
+      } catch {
+        input.checked = !enabled;
+        status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
+      } finally {
+        state.achievementSaving = false;
+        input.disabled = false;
+      }
+    }
+
+    function renderAchievements({ group, personal, canEdit }, chatId = state.chatId) {
       const groupHint = group.enabled
         ? [group.weekStart ? fmt(${js('Неделя с {date}')}, { date: group.weekStart }) + '.' : '', group.dayNote].filter(Boolean).join(' ')
         : ${js('Недельные карточки выключены. Администратор группы может включить их в Telegram командой /achievements.')};
@@ -2376,7 +2428,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (social.length) personalShelf.append(achievementShelf(${js('Разговор')}, social,
         ${js('Для учёта ответов оба участника включают полку «Разговор» в личных альбомах.')},
         { nested: true, counted: preview ? [] : social }));
-      document.getElementById('achievementAlbum').replaceChildren(groupShelf, personalShelf);
+      const sections = [];
+      if (canEdit) sections.push(achievementToggleCard(group.enabled, chatId));
+      sections.push(groupShelf, personalShelf);
+      document.getElementById('achievementAlbum').replaceChildren(...sections);
     }
 
     async function loadAchievements(background = false) {

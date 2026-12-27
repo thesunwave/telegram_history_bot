@@ -254,6 +254,8 @@ The anonymous install ping is described [below](#anonymous-usage-ping).
 ### Achievement albums
 
 In a group, an administrator opens `/achievements` and enables the shared collection.
+A chat administrator can also switch achievements on or off in the dashboard's
+**Достижения** (Achievements) view; other members see the collection read-only.
 The bot owner can also enable it on the **Установки бота** (Bot installations)
 page in the **Достижения** (Achievements) column for a connected group.
 Group badges count Monday–Sunday UTC weeks from the first full week after enabling.

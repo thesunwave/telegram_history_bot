@@ -276,4 +276,140 @@ describe('dashboard achievements access', () => {
     env.ENABLE_CONVERSATION_ACHIEVEMENTS = 'false';
     expect(await readSpark()).toBeUndefined();
   });
+
+  describe('chat administrator achievements switch', () => {
+    const settingsPath = '/admin/api/achievements/settings?chatId=';
+
+    function toggle(
+      env: Env,
+      cookie: string | null,
+      chatId: number,
+      body: unknown,
+      method = 'POST',
+      extraHeaders: Record<string, string> = {},
+    ) {
+      const headers: Record<string, string> = { ...extraHeaders };
+      if (cookie) headers.Cookie = cookie;
+      if (method === 'POST') headers['Content-Type'] = 'application/json';
+      return handleAdminRequest(new Request('https://example.test' + settingsPath + chatId, {
+        method,
+        headers,
+        body: method === 'POST' ? JSON.stringify(body) : undefined,
+      }), env);
+    }
+
+    function telegram(
+      viewerStatus = 'administrator',
+      botStatus = 'member',
+      chatType = 'supergroup',
+      getMeId = 12345,
+    ) {
+      const calls: Array<{ method: string; body: Record<string, unknown> | null }> = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        const method = String(url).split('/').at(-1) || '';
+        const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
+        calls.push({ method, body });
+        if (method === 'getChatMember') {
+          if (body?.user_id === viewer) return Response.json({ ok: true, result: { status: viewerStatus } });
+          if (body?.user_id === getMeId) return Response.json({ ok: true, result: { status: botStatus } });
+        }
+        if (method === 'getChat') return Response.json({ ok: true, result: { type: chatType } });
+        if (method === 'getMe') return Response.json({ ok: true, result: { id: getMeId } });
+        return new Response('unexpected Telegram call', { status: 500 });
+      }));
+      return calls;
+    }
+
+    it('exposes the switch state and lets a chat administrator turn achievements off and on', async () => {
+      const { env, sqlite, request, cookie } = await fixture();
+      membership('member');
+      expect((await (await request('chatId=' + chat)).json() as { canEdit: boolean }).canEdit).toBe(false);
+      membership('administrator');
+      expect((await (await request('chatId=' + chat)).json() as { canEdit: boolean }).canEdit).toBe(true);
+
+      telegram();
+      const disabled = await toggle(env, cookie, chat, { enabled: false });
+      expect(disabled.status).toBe(200);
+      expect(await disabled.json()).toEqual({ ok: true, enabled: false });
+      expect(sqlite.prepare('SELECT enabled FROM achievement_groups WHERE chat_id=?').get(chat))
+        .toEqual({ enabled: 0 });
+      expect(sqlite.prepare(`SELECT enabled,paused_by_group,progress_json FROM achievement_enrollments
+        WHERE chat_id=? AND user_id=?`).get(chat, viewer))
+        .toEqual({ enabled: 0, paused_by_group: 1, progress_json: '[]' });
+
+      const enabled = await toggle(env, cookie, chat, { enabled: true });
+      expect(enabled.status).toBe(200);
+      expect(await enabled.json()).toEqual({ ok: true, enabled: true });
+      expect(sqlite.prepare('SELECT enabled FROM achievement_groups WHERE chat_id=?').get(chat))
+        .toEqual({ enabled: 1 });
+      expect(sqlite.prepare(`SELECT enabled,paused_by_group FROM achievement_enrollments
+        WHERE chat_id=? AND user_id=?`).get(chat, viewer))
+        .toEqual({ enabled: 1, paused_by_group: 0 });
+    });
+
+    it('rejects members, anonymous/Basic callers and malformed requests without changing the group', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      const state = () => sqlite.prepare('SELECT enabled FROM achievement_groups WHERE chat_id=?').get(chat);
+      telegram('member');
+      expect((await toggle(env, cookie, chat, { enabled: false })).status).toBe(403);
+      expect(state()).toEqual({ enabled: 1 });
+
+      expect((await toggle(env, null, chat, { enabled: false })).status).toBe(401);
+      expect((await toggle(env, null, chat, { enabled: false }, 'POST', {
+        Authorization: 'Basic ' + btoa('operator:test-password'),
+      })).status).toBe(401);
+
+      telegram('administrator');
+      expect((await toggle(env, null, chat, { enabled: false })).status).toBe(401);
+      expect((await toggle(env, cookie, chat, { enabled: 'yes' })).status).toBe(400);
+      expect((await toggle(env, cookie, chat, {})).status).toBe(400);
+      expect((await toggle(env, cookie, chat, {}, 'GET')).status).toBe(405);
+      for (const chatId of [0, viewer]) {
+        expect((await toggle(env, cookie, chatId, { enabled: false })).status).toBe(400);
+      }
+      const invalidJson = await handleAdminRequest(new Request(
+        'https://example.test' + settingsPath + chat,
+        { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: '{' },
+      ), env);
+      expect(invalidJson.status).toBe(400);
+      expect(state()).toEqual({ enabled: 1 });
+    });
+
+    it('requires active statistics and a connected bot to enable, while disabling stays available', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      const state = () => sqlite.prepare('SELECT enabled FROM achievement_groups WHERE chat_id=?').get(chat);
+      const membershipRow = sqlite.prepare(`INSERT INTO app_settings(scope,settings_json)
+        VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET settings_json=excluded.settings_json`);
+      telegram();
+
+      env.ENABLE_ACTIVITY_TRACKING = 'false';
+      expect((await toggle(env, cookie, chat, { enabled: false })).status).toBe(200);
+      expect(state()).toEqual({ enabled: 0 });
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(409);
+      expect(state()).toEqual({ enabled: 0 });
+      env.ENABLE_ACTIVITY_TRACKING = 'true';
+
+      membershipRow.run('bot_membership:' + chat, JSON.stringify({
+        status: 'kicked', active: false, statusChangedAt: 1,
+      }));
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(409);
+      expect(state()).toEqual({ enabled: 0 });
+
+      membershipRow.run('bot_membership:' + chat, JSON.stringify({
+        status: 'member', active: true, statusChangedAt: 1,
+      }));
+      telegram('administrator', 'member', 'channel');
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(404);
+      expect(state()).toEqual({ enabled: 0 });
+
+      sqlite.prepare('DELETE FROM app_settings WHERE scope=?').run('bot_membership:' + chat);
+      telegram('administrator', 'left');
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(409);
+      expect(state()).toEqual({ enabled: 0 });
+
+      telegram('administrator', 'member');
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(200);
+      expect(state()).toEqual({ enabled: 1 });
+    });
+  });
 });
