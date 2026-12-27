@@ -2386,6 +2386,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           return;
         }
         if (!res.ok) throw new Error('achievement settings unavailable');
+        state.achievementSaving = false;
         await loadAchievements();
       } catch {
         input.checked = !enabled;
@@ -2437,7 +2438,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     async function loadAchievements(background = false) {
       const chatId = document.getElementById('chatSelect').value || state.chatId;
       if (!chatId || state.view !== 'achievements') return;
-      if (background && (document.hidden || state.achievementPending)) return;
+      if (background && (document.hidden || state.achievementPending || state.achievementSaving)) return;
       const requestId = ++state.achievementRequestId;
       state.achievementPending = requestId;
       const status = document.getElementById('achievementStatus');
@@ -2469,6 +2470,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (!res.ok) throw new Error('achievement album unavailable');
         const album = await res.json();
         if (requestId !== state.achievementRequestId) return;
+        if (background && state.achievementSaving) return;
         renderAchievements(album, chatId);
         state.achievementChatId = chatId;
         status.textContent = '';

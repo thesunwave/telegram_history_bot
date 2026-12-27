@@ -288,12 +288,11 @@ async function achievementsEnableProblem(
       const live = await callTelegram<{ type: string }>(env, 'getChat', { chat_id: chatId });
       if (!isGroup(live.type)) return { status: 404, error: 'Достижения доступны только в группах.' };
     }
-    if (!installation) {
-      const bot = await callTelegram<{ id: number }>(env, 'getMe', {});
-      if (!Number.isSafeInteger(bot.id) || bot.id <= 0) throw new Error('Bot identity unavailable');
-      if (!await isTelegramUserInChat(env, chatId, bot.id)) {
-        return { status: 409, error: 'Бот больше не подключён к этой группе.' };
-      }
+    // Webhook membership can lag behind a removal, so check Telegram on every enable.
+    const bot = await callTelegram<{ id: number }>(env, 'getMe', {});
+    if (!Number.isSafeInteger(bot.id) || bot.id <= 0) throw new Error('Bot identity unavailable');
+    if (!await isTelegramUserInChat(env, chatId, bot.id)) {
+      return { status: 409, error: 'Бот больше не подключён к этой группе.' };
     }
   } catch {
     return { status: 503, error: 'Telegram не подтвердил подключение бота. Попробуйте ещё раз.' };

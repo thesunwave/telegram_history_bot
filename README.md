@@ -254,8 +254,9 @@ The anonymous install ping is described [below](#anonymous-usage-ping).
 ### Achievement albums
 
 In a group, an administrator opens `/achievements` and enables the shared collection.
-A chat administrator can also switch achievements on or off in the dashboard's
-**Достижения** (Achievements) view; other members see the collection read-only.
+Only Telegram-confirmed chat administrators can switch achievements on or off in the
+dashboard's **Достижения** (Achievements) view. Other members with dashboard access
+see the collection read-only; an administrators-only dashboard hides it from them.
 The bot owner can also enable it on the **Установки бота** (Bot installations)
 page in the **Достижения** (Achievements) column for a connected group.
 Group badges count Monday–Sunday UTC weeks from the first full week after enabling.
@@ -465,4 +466,3 @@ See `docs/README.md` for documentation structure and naming rules.
 ## License
 
 History Bot is released under the [MIT License](LICENSE). Copyright © 2026 Artur Malev.
-

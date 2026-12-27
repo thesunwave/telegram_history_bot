@@ -138,9 +138,12 @@ describe('bot installations', () => {
     await saveChatSettings(env, -100, {
       dashboardAccess: 'admins', profanityEnabled: true, criminalEnabled: true, summaryEnabled: false,
     }, 'fixture');
-    const telegram = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ ok: true, result: { status: 'member' } }),
-    );
+    const telegram = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      if (String(request).endsWith('/getMe')) {
+        return Response.json({ ok: true, result: { id: 12345 } });
+      }
+      return Response.json({ ok: true, result: { status: 'member' } });
+    });
     const headers = { Cookie: await sessionCookie(), Origin: 'https://bot' };
     expect((await listBotInstallations(env)).find(row => row.chatId === -100)?.achievementsEnabled).toBe(false);
     expect((await enable(-100, headers)).status).toBe(200);
@@ -149,7 +152,7 @@ describe('bot installations', () => {
     expect((await enable(-100, headers)).status).toBe(200);
     expect(database.rows('SELECT chat_id,enabled,start_day,generation FROM achievement_groups')).toEqual([stored]);
     expect((await listBotInstallations(env)).find(row => row.chatId === -100)?.achievementsEnabled).toBe(true);
-    expect(telegram).not.toHaveBeenCalled();
+    expect(telegram).toHaveBeenCalled();
 
     const achievements = await handleAdminRequest(new Request('https://bot/admin/api/achievements?chatId=-100', {
       headers,

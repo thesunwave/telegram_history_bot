@@ -398,6 +398,10 @@ describe('dashboard achievements access', () => {
       membershipRow.run('bot_membership:' + chat, JSON.stringify({
         status: 'member', active: true, statusChangedAt: 1,
       }));
+      telegram('administrator', 'left');
+      expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(409);
+      expect(state()).toEqual({ enabled: 0 });
+
       telegram('administrator', 'member', 'channel');
       expect((await toggle(env, cookie, chat, { enabled: true })).status).toBe(404);
       expect(state()).toEqual({ enabled: 0 });

@@ -28,10 +28,13 @@ Set `ADMIN_BASIC_USER` as a Worker variable. The password should stay in secrets
    is unavailable, the UI shows an unavailable-state message and suggests trying
    again later.
 4. Use the dashboard to view activity, profanity, and criminal-code stats.
-5. Chat administrators can enable or disable group achievements with the switch in the
-   **Достижения** (Achievements) view. The switch is shown only to Telegram-confirmed
-   administrators of that chat; other members see the collection read-only. The bot
-   owner can still enable achievements for a connected group in `/admin/installations`.
+5. Chat administrators can disable group achievements at any time, or enable them when
+   statistics collection is enabled, the chat is a group, and Telegram confirms the bot
+   is still in the group, using the switch in the **Достижения** (Achievements) view.
+   Only Telegram-confirmed administrators of that chat see the switch. Other members
+   with dashboard access see the collection read-only; an administrators-only dashboard
+   hides it from them. The bot owner can still enable achievements for a connected group
+   in `/admin/installations`.
 6. In **"Ритм участников"**, any verified member of the selected chat can compare each
    participant's typical activity by weekday and by **night, morning, day, and evening** (UTC).
    Select a participant to see the same qualitative pattern by date. The view uses only
