@@ -230,6 +230,19 @@ describe('live achievement progress', () => {
 });
 
 describe('achievement persistence and calibration', () => {
+  it('uses the maximum across all 28 prior days without mixing it into this week', async ({ onTestFinished }) => {
+    const f = fixture();
+    onTestFinished(() => { f.sqlite.close(); });
+    seed(f);
+    await setGroupEnabled(f.db, chat, true, new Date(monday + 'T00:00:00Z'));
+    const insert = f.sqlite.prepare('INSERT INTO stats_daily_hour VALUES (?,?,10,?)');
+    insert.run(chat, shiftDay(monday, -28), 41);
+    insert.run(chat, shiftDay(monday, -1), 2);
+    const report = await evaluateWeek(f.env, chat, monday);
+    expect(report?.peak).toEqual({ day: monday, hour: 10, count: 41 });
+    expect(report?.badges.map(score => score.id)).not.toContain('rush-hour');
+  });
+
   it('commits all six unlocks with the report in priority order and safely replays', async () => {
     const f = fixture(); seed(f);
     await setGroupEnabled(f.db, chat, true, new Date(monday + 'T00:00:00Z'));

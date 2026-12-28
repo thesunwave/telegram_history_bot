@@ -136,13 +136,19 @@ export async function evaluatePersonal(env: Env, chat: number, owner: number, da
 
 function weeklyBaseline(monday: string, hours: Hour[], verified: Set<string>): number | null {
   return daysBetween(shiftDay(monday, -28), shiftDay(monday, -1)).every(day => verified.has(day))
-    ? Math.max(0, ...hours.filter(hour => hour.day < monday).map(hour => hour.count)) : null;
+    ? (hours.find(hour => hour.day < monday)?.count ?? 0) : null;
 }
 
 function weeklyEvidenceStatements(env: Env, chat: number, monday: string, end: string) {
   return [env.DB.prepare(GROUP_DAY_SQL).bind(chat, monday, end),
+    // Only the peak count is used before Monday. SQLite returns day/hour from
+    // a row attaining MAX; ties are immaterial and an empty window emits no row.
     env.DB.prepare(`SELECT day,hour,message_count AS count FROM stats_daily_hour
-      WHERE chat_id=? AND day BETWEEN ? AND ?`).bind(chat, shiftDay(monday, -28), end)];
+      WHERE chat_id=? AND day BETWEEN ? AND ?
+      UNION ALL
+      SELECT day,hour,MAX(message_count) AS count FROM stats_daily_hour
+      WHERE chat_id=? AND day>=? AND day<? HAVING count IS NOT NULL`)
+      .bind(chat, monday, end, chat, shiftDay(monday, -28), monday)];
 }
 
 async function weeklyPrefix(env: Env, chat: number, startDay: string, today: string, zone?: string) {

@@ -1,9 +1,9 @@
 import type { Env } from '../core/env';
 import { BOT_MEMBERSHIP_PREFIX } from '../core/consts';
 import { Logger } from '../core/logger';
-import { getGroup, pauseGroupDependents, setGroupEnabled } from '../features/achievements/repository';
+import { pauseGroupDependents, setGroupEnabled } from '../features/achievements/repository';
 import { callTelegram } from '../features/achievements/settings';
-import { readStartSource, type StartSource } from './start-source';
+import { decodeStartSource, START_SOURCE_PREFIX, type StartSource } from './start-source';
 import { isTelegramUserInChat, listAdminChats, saveAdminChatMeta, type AdminChatMeta } from './admin-chats';
 
 const MEMBER_STATUSES = ['creator', 'administrator', 'member', 'restricted', 'left', 'kicked'];
@@ -79,7 +79,10 @@ function isActive(member: MembershipUpdate['new_chat_member']): boolean {
 async function readInstallation(env: Env, chatId: number): Promise<InstallationState | null> {
   const row = await env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
     .bind(`${BOT_MEMBERSHIP_PREFIX}${chatId}`).first<{ settings_json: string }>();
-  const raw = row?.settings_json;
+  return decodeInstallation(row?.settings_json);
+}
+
+function decodeInstallation(raw?: string | null): InstallationState | null {
   if (!raw) return null;
   try {
     const state = JSON.parse(raw) as InstallationState;
@@ -377,19 +380,25 @@ async function readInstallationActivity(
 /** Lists all known chat installations; the caller must authenticate the bot owner. */
 export async function listBotInstallations(env: Env): Promise<BotInstallation[]> {
   const chats = await listAdminChats(env);
-  const installations: Array<Omit<BotInstallation, 'activity'>> = [];
-  for (let offset = 0; offset < chats.length; offset += 10) {
-    installations.push(...await Promise.all(chats.slice(offset, offset + 10).map(async chat => {
-      const [membership, achievements, startSource] = await Promise.all([
-        readInstallation(env, chat.chatId),
-        canBeGroup(chat) ? getGroup(env.DB, chat.chatId) : null,
-        readStartSource(env, chat.chatId).catch(() => null),
-      ]);
-      const achievementsEnabled = canBeGroup(chat) && membership?.active !== false
-        ? Boolean(achievements?.enabled) : null;
-      return { ...chat, membership, achievementsEnabled, startSource };
-    })));
-  }
+  if (!chats.length) return [];
+  // One indexed lookup per joined key, without three D1 round trips per group.
+  const { results } = await env.DB.prepare(`
+    SELECT ids.value AS chat_id, m.settings_json AS membership,
+           s.settings_json AS source, g.enabled
+    FROM json_each(?) ids
+    LEFT JOIN app_settings m ON m.scope = ? || ids.value
+    LEFT JOIN app_settings s ON s.scope = ? || ids.value
+    LEFT JOIN achievement_groups g ON g.chat_id = ids.value
+  `).bind(JSON.stringify(chats.map(chat => chat.chatId)), BOT_MEMBERSHIP_PREFIX, START_SOURCE_PREFIX)
+    .all<{ chat_id: number; membership: string | null; source: string | null; enabled: number | null }>();
+  const byId = new Map(results.map(row => [row.chat_id, row]));
+  const installations = chats.map(chat => {
+    const row = byId.get(chat.chatId);
+    const membership = decodeInstallation(row?.membership);
+    const achievementsEnabled = canBeGroup(chat) && membership?.active !== false
+      ? Boolean(row?.enabled) : null;
+    return { ...chat, membership, achievementsEnabled, startSource: decodeStartSource(row?.source) };
+  });
   const [liveMemberships, activity] = await Promise.all([
     resolveLiveMemberships(
       env,

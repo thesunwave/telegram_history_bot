@@ -1593,6 +1593,7 @@ describe("webhook", () => {
   });
 
   it("responds with help text", async () => {
+    const timing = vi.spyOn(console, 'info');
     const fetchMock = vi
       .spyOn(global, "fetch")
       .mockResolvedValue(new Response(null, { status: 200 }));
@@ -1618,6 +1619,10 @@ describe("webhook", () => {
     expect(response.status).toBe(200);
     await waitForAllAsync();
 
+    expect(timing).toHaveBeenCalledWith('telegram_command_timing', {
+      route: 'standard', completed: true, setupMs: expect.any(Number),
+      handlerMs: expect.any(Number), totalMs: expect.any(Number),
+    });
     const calls = fetchMock.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
     const lastCall = calls[calls.length - 1];

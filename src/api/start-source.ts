@@ -60,9 +60,14 @@ export async function recordStartSource(env: Env, chatId: number, text: string, 
 export async function readStartSource(env: Env, chatId: number): Promise<StartSource | null> {
   const row = await env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
     .bind(START_SOURCE_PREFIX + chatId).first<{ settings_json: string }>();
-  if (!row?.settings_json) return null;
+  return decodeStartSource(row?.settings_json);
+}
+
+/** Decode the optional acquisition label from an app_settings row. */
+export function decodeStartSource(raw?: string | null): StartSource | null {
+  if (!raw) return null;
   try {
-    const state = JSON.parse(row.settings_json) as StartSource;
+    const state = JSON.parse(raw) as StartSource;
     return typeof state.first === 'string' && Number.isFinite(state.firstAt) ? state : null;
   } catch {
     return null;

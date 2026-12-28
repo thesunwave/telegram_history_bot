@@ -45,6 +45,17 @@ const enable = (chatId: number, headers: Record<string, string> = {}) => handleA
 );
 
 describe('bot installations', () => {
+  it('keeps D1 query count constant across multiple pages of groups', async () => {
+    for (let id = 1; id <= 25; id++) {
+      await recordBotMembership(env, { ...event(100), chat: { ...event(100).chat, id: -id } });
+    }
+    const prepare = vi.spyOn(env.DB, 'prepare');
+    const rows = await listBotInstallations(env);
+    expect(rows).toHaveLength(25);
+    expect(rows.every(row => row.membership?.active)).toBe(true);
+    expect(prepare).toHaveBeenCalledTimes(4);
+  });
+
   it('renders executable browser code and both installation tables', () => {
     const html = renderInstallationsHtml();
     expect(html).toContain('id="selfHostedRows"');
