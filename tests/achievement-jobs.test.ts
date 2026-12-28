@@ -30,6 +30,19 @@ describe('achievement job delivery', () => {
     return { ...d1, env, dispatch };
   }
 
+  it('keeps the photo retryable when muted during a rate-limited send', async () => {
+    const { env, dispatch, rows, db } = await setup();
+    const { setWeeklyReport } = await import('../src/features/achievements/repository');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      await setWeeklyReport(db, -44, false);
+      return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
+        { status: 429 });
+    });
+    await runAchievementJobs(env, dispatch);
+    await setWeeklyReport(db, -44, true);
+    expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'ready' }]);
+  });
+
   it('reserves before delivery and suppresses concurrent or ambiguous repeats', async () => {
     const { env, dispatch, rows } = await setup();
     const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('connection lost'));

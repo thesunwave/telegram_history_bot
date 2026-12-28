@@ -199,6 +199,55 @@ describe('dashboard achievement collections', () => {
     expect(node('achievementStatus').textContent).toBe('');
   });
 
+  it('ignores a failed notification save after switching to a different chat', async () => {
+    const { ui, node, state, fetch } = view();
+    ui.renderAchievements({ ...data, canEdit: true });
+    const input = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    let finish!: (r: Response) => void;
+    fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    input.checked = false;
+    input.onchange!();
+    state.chatId = '-456';
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await ui.loadAchievements();
+    expect(node('achievementStatus').textContent).toBe('');
+    finish(new Response(null, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(node('achievementStatus').textContent).toBe('');
+  });
+
+  it('does not let an old chat failure disturb a new chat save', async () => {
+    const { ui, node, state, fetch } = view();
+    ui.renderAchievements({ ...data, canEdit: true });
+    let finishOld!: (r: Response) => void;
+    let finishNew!: (r: Response) => void;
+    fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finishOld = resolve; }));
+    const oldInput = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    oldInput.checked = false;
+    oldInput.onchange!();
+
+    state.chatId = '-456';
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await ui.loadAchievements();
+    const newInput = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finishNew = resolve; }));
+    newInput.checked = false;
+    newInput.onchange!();
+    expect(node('achievementStatus').textContent).toBe('Saving...');
+
+    finishOld(new Response(null, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(node('achievementStatus').textContent).toBe('Saving...');
+    expect(newInput.disabled).toBe(true);
+
+    finishNew(Response.json({ ok: true }));
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(node('achievementStatus').textContent).toBe(''));
+    const rendered = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    expect(rendered.disabled).toBe(false);
+  });
+
   it('keeps the switch in place while a save is in flight and skips background refreshes', async () => {
     const { ui, node, fetch } = view();
     ui.renderAchievements({ ...data, canEdit: true });

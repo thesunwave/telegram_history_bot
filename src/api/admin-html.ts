@@ -2367,12 +2367,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     async function saveChatAchievements(enabled, input, chatId) {
-      if (state.achievementSaving) {
+      if (state.achievementSaving?.chatId === chatId) {
         input.checked = !enabled;
         return;
       }
       const status = document.getElementById('achievementStatus');
-      state.achievementSaving = true;
+      const owner = { chatId };
+      state.achievementSaving = owner;
       input.disabled = true;
       status.textContent = ${js('Сохранение...')};
       try {
@@ -2381,19 +2382,21 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled })
         });
+        if (state.achievementSaving !== owner || chatId !== state.chatId) return;
         if (res.status === 401) {
           redirectToLogin();
           return;
         }
         if (!res.ok) throw new Error('achievement settings unavailable');
-        state.achievementSaving = false;
         await loadAchievements();
       } catch {
+        if (state.achievementSaving !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
         status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
       } finally {
-        state.achievementSaving = false;
-        input.disabled = false;
+        const owned = state.achievementSaving === owner;
+        if (owned) state.achievementSaving = false;
+        if (owned && chatId === state.chatId) input.disabled = false;
       }
     }
 
@@ -2425,12 +2428,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     async function saveChatAchievementNotification(key, enabled, input, chatId) {
-      if (state.achievementSaving) {
+      if (state.achievementSaving?.chatId === chatId) {
         input.checked = !enabled;
         return;
       }
       const status = document.getElementById('achievementStatus');
-      state.achievementSaving = true;
+      const owner = { chatId };
+      state.achievementSaving = owner;
       input.disabled = true;
       status.textContent = ${js('Сохранение...')};
       try {
@@ -2439,19 +2443,21 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [key]: enabled })
         });
+        if (state.achievementSaving !== owner || chatId !== state.chatId) return;
         if (res.status === 401) {
           redirectToLogin();
           return;
         }
         if (!res.ok) throw new Error('achievement notifications unavailable');
-        state.achievementSaving = false;
         await loadAchievements();
       } catch {
+        if (state.achievementSaving !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
         status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
       } finally {
-        state.achievementSaving = false;
-        input.disabled = false;
+        const owned = state.achievementSaving === owner;
+        if (owned) state.achievementSaving = false;
+        if (owned && chatId === state.chatId) input.disabled = false;
       }
     }
 

@@ -520,7 +520,33 @@ describe('dashboard achievements access', () => {
         .toEqual({
           weekly_report: 1, title_posts: 1, quest_posts: 1,
           next_report_check: 0, next_title_check: 0,
-        });
+      });
+    });
+
+    it('preserves only explicit Telegram retry deadlines when notifications are enabled', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      adminTelegram();
+      const { generation } = sqlite.prepare('SELECT generation FROM achievement_groups WHERE chat_id=?')
+        .get(chat) as { generation: string };
+      sqlite.prepare(`UPDATE achievement_groups SET title_posts=0,quest_posts=0,next_title_check=999
+        WHERE chat_id=?`).run(chat);
+      sqlite.prepare(`INSERT INTO achievement_title_ceremonies(chat_id,week,state)
+        VALUES (?,'2026-02-02','ready')`).run(chat);
+      sqlite.prepare(`INSERT INTO achievement_quests
+        (chat_id,week,quest_id,generation,target,baseline,post_state)
+        VALUES (?,'2026-02-09','messages',?,100,0,'ready')`).run(chat, generation);
+
+      await notify(env, cookie, chat, { titlePosts: true, questPosts: true });
+      expect(sqlite.prepare('SELECT next_title_check FROM achievement_groups WHERE chat_id=?').get(chat))
+        .toEqual({ next_title_check: 0 });
+
+      sqlite.prepare(`UPDATE achievement_groups SET title_posts=0,quest_posts=0,next_title_check=999
+        WHERE chat_id=?`).run(chat);
+      sqlite.prepare(`UPDATE achievement_title_ceremonies SET state='retry' WHERE chat_id=?`).run(chat);
+      sqlite.prepare(`UPDATE achievement_quests SET post_state='retry' WHERE chat_id=?`).run(chat);
+      await notify(env, cookie, chat, { titlePosts: true, questPosts: true });
+      expect(sqlite.prepare('SELECT next_title_check FROM achievement_groups WHERE chat_id=?').get(chat))
+        .toEqual({ next_title_check: 999 });
     });
 
     it('freezes legacy notification defaults before changing badge cards', async () => {

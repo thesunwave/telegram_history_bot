@@ -162,7 +162,7 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
   AND g.enabled=1 AND COALESCE(g.title_posts,g.award_cards)=1 AND g.generation=?)`;
 
-/** Send a ready ceremony once. Returns when to look again, or null when there is nothing to retry. */
+/** Send a ceremony once, or defer while its current generation is already pending. */
 export async function sendCeremony(env: Env, chat: number, week: string, generation: string, spicy: boolean,
   now: number): Promise<number | null> {
   // Prepare everything before the claim, so a failed read cannot strand the row in 'sending'.
@@ -172,8 +172,15 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
   const { text, entities } = ceremonyMessage(week, rows.filter(visible), before.filter(visible),
     await displayNames(env.DB, chat, ids), spicy);
   const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
-    WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
-  if (!claim.meta.changes) return null;
+    WHERE chat_id=? AND week=? AND state IN ('ready','retry') AND ${groupGuard}`).bind(chat, week, generation).run();
+  if (!claim.meta.changes) {
+    // A concurrent sender may still be finishing, or may just have persisted its retry deadline.
+    // Ready/terminal rows are not pending: muted work must not block the quest forever.
+    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_title_ceremonies
+      WHERE chat_id=? AND week=? AND state IN ('sending','retry') AND ${groupGuard}`)
+      .bind(chat, week, generation).first();
+    return pending ? now + SHORT_LEASE : null;
+  }
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
     WHERE chat_id=? AND enabled=1 AND COALESCE(title_posts,award_cards)=1 AND generation=?`)
     .bind(chat, generation).first();
@@ -183,10 +190,12 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
     return null;
   }
   const result = await sendText(env, chat, text, entities);
-  const state = result.status === 'retry' ? 'ready' : result.status;
+  const state = result.status;
+  // Notification changes do not invalidate a dispatched answer, but pause+resume changes generation.
+  // Only the worker that owns the sending state in this generation may record its result.
   await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state=?,telegram_message_id=?
-    WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`)
-    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week, generation).run();
+    WHERE chat_id=? AND week=? AND state='sending' AND ${activeGroup}`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week, chat, generation).run();
   if (result.status !== 'sent') console.warn({ event: 'title_ceremony', status: result.status });
   return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
 }
@@ -195,21 +204,22 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
 async function crownGroup(env: Env, group: {
   chat_id: number; generation: string; spicy_titles: number; title_posts: number; quest_posts: number;
 },
-  week: string, now: number): Promise<number> {
+  week: string, now: number): Promise<{ next: number; deferred: boolean }> {
   const nextWeek = ceremonyTime(shiftDay(week, 7));
   // The weekly report exists only once every day of the week is verified.
   const verified = await env.DB.prepare('SELECT 1 FROM achievement_reports WHERE chat_id=? AND week=?')
     .bind(group.chat_id, week).first();
-  if (!verified) return now + HOUR;
+  if (!verified) return { next: now + HOUR, deferred: false };
   const spicy = Boolean(group.spicy_titles);
   await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.title_posts));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
   // Telegram's rate limit is per chat: a limited ceremony holds the quest back until its own retry.
-  if (retry !== null) return retry;
+  if (retry !== null) return { next: retry, deferred: true };
   // The quest shares the verified week: close last week's, then open the new one right after the titles.
   const announce = Boolean(group.quest_posts);
   await closeQuest(env, group.chat_id, week, group.generation, announce);
-  return (await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now)) ?? nextWeek;
+  const questRetry = await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now);
+  return { next: questRetry ?? nextWeek, deferred: questRetry !== null };
 }
 
 /** Process one due group per run. Each group's lease keeps concurrent runs apart. */
@@ -225,10 +235,17 @@ export async function titleStep(env: Env, time: Date) {
     .first<{ chat_id: number; generation: string; spicy_titles: number; title_posts: number; quest_posts: number }>();
   if (!group) return;
   let next = now + HOUR;
+  let deferred = false;
   try {
-    next = await crownGroup(env, group, week, now);
+    ({ next, deferred } = await crownGroup(env, group, week, now));
   } catch {
     console.warn('Weekly titles deferred');
+  }
+  if (deferred) {
+    // Neither a settings reset nor a parallel nextWeek may overtake an in-flight send or Telegram retry.
+    await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=MAX(next_title_check,?)
+      WHERE chat_id=? AND generation=?`).bind(next, group.chat_id, group.generation).run();
+    return;
   }
   await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=?
     WHERE chat_id=? AND generation=? AND next_title_check=?`)
