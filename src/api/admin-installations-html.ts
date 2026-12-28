@@ -186,7 +186,7 @@ export function renderInstallationsHtml(): string {
       </table>
     </div>
     <p class="muted" id="startSourceSummary"></p>
-    <p class="footnote">Статусы бота фиксируются с момента включения учёта. Для старых чатов дата установки и статус могут быть неизвестны. «direct» — /start без метки.</p>
+    <p class="footnote">Статусы бота фиксируются по событиям Telegram. Для старых чатов без событий статус проверяется через Telegram при загрузке (кэш 5 минут), а дата добавления остаётся неизвестной. «direct» — /start без метки.</p>
   </section>
 
   <details class="panel telemetry" id="selfHostedPanel" hidden>
@@ -402,12 +402,17 @@ export function renderInstallationsHtml(): string {
       const membership = row.membership;
       if (!membership) {
         td.append(el('span', 'badge unknown', 'Неизвестно'));
-        td.append(el('div', 'cellSub', 'Статус ещё не фиксировался'));
+        td.append(el('div', 'cellSub', 'Статус ещё не подтверждён'));
         return td;
       }
       const label = (statusLabels[membership.status] || membership.status) +
         (membership.active ? ' · активен' : ' · неактивен');
       td.append(el('span', 'badge ' + (membership.active ? 'ok' : 'bad'), label));
+      if (membership.source === 'live') {
+        td.append(el('div', 'cellSub', 'Проверено: ' + formatDateTime(membership.checkedAt)));
+        td.append(el('div', 'cellSub', 'Добавлен: неизвестно'));
+        return td;
+      }
       td.append(el('div', 'cellSub', 'Добавлен: ' +
         (membership.installedAt ? formatDateTime(membership.installedAt) : 'неизвестно')));
       td.append(el('div', 'cellSub', 'Статус изменён: ' + formatDateTime(membership.statusChangedAt)));

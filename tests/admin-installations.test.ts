@@ -13,6 +13,7 @@ import { createKVBindings, spyableKVBinding } from './helpers/miniflare-kv';
 import { renderInstallationsHtml } from '../src/api/admin-installations-html';
 import { createRealD1, seedUserDay } from './helpers/real-d1';
 import { resetChatSettingsCache, saveChatSettings } from '../src/core/chat-settings';
+import { setGroupEnabled } from '../src/features/achievements/repository';
 
 let env: ReturnType<typeof createMockEnv>;
 let bindings: Awaited<ReturnType<typeof createKVBindings>>;
@@ -53,6 +54,9 @@ describe('bot installations', () => {
     expect(html).toContain('id="chatSearch"');
     expect(html).toContain('id="sortOrder"');
     expect(html).toContain('Что здесь видно владельцу');
+    expect(html).toContain("membership.source === 'live'");
+    expect(html).toContain('Проверено: ');
+    expect(html).toContain('Статус ещё не подтверждён');
     expect(() => new Function(html.split('<script>')[1].split('</script>')[0])).not.toThrow();
   });
 
@@ -262,7 +266,7 @@ describe('bot installations', () => {
   it('retains install date when promoted and handles restricted membership', async () => {
     await recordBotMembership(env, event(100));
     await recordBotMembership(env, event(110, 'administrator', 'member'));
-    expect((await listBotInstallations(env))[0].membership?.installedAt).toBe(100);
+    expect((await listBotInstallations(env))[0].membership).toMatchObject({ installedAt: 100 });
     const restricted = event(120, 'restricted', 'administrator');
     await recordBotMembership(env, restricted);
     expect((await listBotInstallations(env))[0].membership?.active).toBe(false);
@@ -271,9 +275,154 @@ describe('bot installations', () => {
     expect((await listBotInstallations(env))[0].membership?.active).toBe(true);
   });
 
-  it('shows legacy chats with unknown membership', async () => {
-    await saveAdminChatMeta(env, event(100).chat, 100);
-    expect((await listBotInstallations(env))[0].membership).toBeNull();
+  it('checks Telegram for legacy chats without a membership record', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date('2026-12-28T14:45:00.000Z');
+    vi.setSystemTime(now);
+    await recordBotMembership(env, event(100));
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    await saveAdminChatMeta(env, { id: -300, title: 'Restricted legacy', type: 'group' }, 100);
+    await saveAdminChatMeta(env, { id: -400, title: 'Active restricted legacy', type: 'group' }, 100);
+    const statuses = new Map<number, unknown>([
+      [-200, { status: 'member' }],
+      [-300, { status: 'restricted', is_member: false }],
+      [-400, { status: 'restricted', is_member: true }],
+    ]);
+    const telegram = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, init) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      const body = JSON.parse(String(init?.body)) as { chat_id: number; user_id: number };
+      expect(body.user_id).toBe(12345);
+      return Response.json({ ok: true, result: statuses.get(body.chat_id) });
+    });
+
+    const rows = await listBotInstallations(env);
+    const checkedAt = Math.floor(now.getTime() / 1000);
+    expect(rows.find(row => row.chatId === -200)?.membership).toEqual({
+      source: 'live', status: 'member', active: true, checkedAt,
+    });
+    expect(rows.find(row => row.chatId === -300)?.membership).toEqual({
+      source: 'live', status: 'restricted', active: false, checkedAt,
+    });
+    expect(rows.find(row => row.chatId === -400)?.membership).toEqual({
+      source: 'live', status: 'restricted', active: true, checkedAt,
+    });
+    expect(rows.find(row => row.chatId === -100)?.membership)
+      .toMatchObject({ active: true, status: 'member' });
+    expect((rows.find(row => row.chatId === -100)?.membership as { source?: string }).source)
+      .toBeUndefined();
+
+    const methods = telegram.mock.calls.map(([request]) => String(request).split('/').at(-1));
+    expect(methods.filter(method => method === 'getMe')).toHaveLength(1);
+    const checkedChats = telegram.mock.calls
+      .filter(([request]) => String(request).endsWith('/getChatMember'))
+      .map(([, init]) => (JSON.parse(String(init?.body)) as { chat_id: number }).chat_id)
+      .sort((a, b) => a - b);
+    expect(checkedChats).toEqual([-400, -300, -200]);
+  });
+
+  it('suppresses achievements controls when a live check finds the bot removed', async () => {
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    await setGroupEnabled(env.DB, -200, true);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      return Response.json({ ok: true, result: { status: 'left' } });
+    });
+
+    const [row] = await listBotInstallations(env);
+    expect(row.membership).toMatchObject({ source: 'live', active: false, status: 'left' });
+    expect(row.achievementsEnabled).toBeNull();
+  });
+
+  it('keeps legacy membership unknown on Telegram failures and unexpected answers', async () => {
+    const failures: Array<(body: { chat_id: number; user_id: number }) => Response> = [
+      () => Response.json({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, { status: 400 }),
+      () => Response.json({ ok: false, result: { status: 'member' } }),
+      () => Response.json({ ok: true, result: { status: 'unexpected' } }),
+      () => new Response('upstream error', { status: 502 }),
+    ];
+    for (const [index, respond] of failures.entries()) {
+      const chatId = -201 - index;
+      await saveAdminChatMeta(env, { id: chatId, title: 'Legacy ' + index, type: 'supergroup' }, 100);
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, init) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      const body = JSON.parse(String(init?.body)) as { chat_id: number; user_id: number };
+      return failures[-201 - body.chat_id](body);
+    });
+
+    const rows = await listBotInstallations(env);
+    expect(rows).toHaveLength(failures.length);
+    for (const row of rows) expect(row.membership).toBeNull();
+  });
+
+  it('keeps unknown membership when the bot identity cannot be resolved', async () => {
+    await recordBotMembership(env, event(100));
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    const telegram = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ ok: false, error_code: 401, description: 'Unauthorized' }, { status: 401 }));
+
+    const rows = await listBotInstallations(env);
+    expect(rows.find(row => row.chatId === -200)?.membership).toBeNull();
+    expect(rows.find(row => row.chatId === -100)?.membership).toMatchObject({ active: true });
+    const methods = telegram.mock.calls.map(([request]) => String(request).split('/').at(-1));
+    expect(methods).toEqual(['getMe']);
+  });
+
+  it('reuses a successful live check and refreshes it after the cache expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = new Date('2026-12-28T14:45:00.000Z');
+    vi.setSystemTime(start);
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    let status = 'member';
+    let memberCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      memberCalls += 1;
+      return Response.json({ ok: true, result: { status } });
+    });
+
+    const first = await listBotInstallations(env);
+    expect(first[0].membership).toEqual({
+      source: 'live', status: 'member', active: true, checkedAt: Math.floor(start.getTime() / 1000),
+    });
+    expect(memberCalls).toBe(1);
+    await listBotInstallations(env);
+    expect(memberCalls).toBe(1);
+    vi.setSystemTime(new Date(start.getTime() + 5 * 60 * 1000));
+    status = 'left';
+    const refreshed = await listBotInstallations(env);
+    expect(refreshed[0].membership).toMatchObject({ source: 'live', status: 'left', active: false });
+    expect(memberCalls).toBe(2);
+  });
+
+  it('returns live membership when the KV cache is unavailable', async () => {
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    const get = env.HISTORY.get.bind(env.HISTORY);
+    const put = env.HISTORY.put.bind(env.HISTORY);
+    vi.spyOn(env.HISTORY, 'get').mockImplementation((async (key: string, ...args: unknown[]) => {
+      if (String(key).startsWith('bot_live_membership:')) throw new Error('KV unavailable');
+      return (get as (...params: unknown[]) => Promise<unknown>)(key, ...args);
+    }) as typeof env.HISTORY.get);
+    vi.spyOn(env.HISTORY, 'put').mockImplementation(async (key, value, options) => {
+      if (String(key).startsWith('bot_live_membership:')) throw new Error('KV unavailable');
+      return put(key, value, options);
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      return Response.json({ ok: true, result: { status: 'member' } });
+    });
+
+    const rows = await listBotInstallations(env);
+    expect(rows[0].membership).toMatchObject({ source: 'live', status: 'member', active: true });
   });
 
   it('orders membership changes within the same second by update ID', async () => {
@@ -327,25 +476,44 @@ describe('bot installations', () => {
     expect(await listBotInstallations(env)).toEqual([]);
   });
 
-  it('opens the full list through the owner Telegram session without membership lookups', async () => {
+  it('opens the full list through the owner Telegram session, checking only unknown bot membership', async () => {
     await recordBotMembership(env, event(100));
     await saveAdminChatMeta(env, { id: -200, title: 'Another chat' }, 100);
-    const fetch = vi.spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('unexpected membership lookup'));
+    const telegram = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, init) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      expect(JSON.parse(String(init?.body))).toEqual({ chat_id: -200, user_id: 12345 });
+      return Response.json({ ok: true, result: { status: 'member' } });
+    });
     const headers = { Cookie: await sessionCookie() };
     const response = await handleAdminRequest(new Request('https://bot/admin/api/installations', { headers }), env);
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    const body = await response.json() as { scope: string; installations: unknown[] };
+    const body = await response.json() as {
+      scope: string;
+      installations: Array<{ chatId: number; membership: { source?: string; active?: boolean } | null }>;
+    };
     expect(body.scope).toBe('all');
     expect(body.installations).toHaveLength(2);
+    expect(body.installations.find(row => row.chatId === -200)?.membership)
+      .toMatchObject({ source: 'live', active: true, status: 'member' });
+    expect(body.installations.find(row => row.chatId === -100)?.membership)
+      .toMatchObject({ active: true, status: 'member' });
+    expect(body.installations.find(row => row.chatId === -100)?.membership?.source).toBeUndefined();
+    expect(telegram.mock.calls.map(([request, init]) => ({
+      method: String(request).split('/').at(-1),
+      body: init?.body ? JSON.parse(String(init.body)) : null,
+    }))).toEqual([
+      { method: 'getMe', body: {} },
+      { method: 'getChatMember', body: { chat_id: -200, user_id: 12345 } },
+    ]);
     for (const path of ['/admin/installations', '/admin/installations?scope=member']) {
       const page = await handleAdminRequest(new Request('https://bot' + path, { headers }), env);
       expect(page.status).toBe(200);
       expect(page.headers.has('WWW-Authenticate')).toBe(false);
       expect(await page.text()).not.toContain('вход администратора');
     }
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each(['/admin/installations', '/admin/installations?scope=member', '/admin/api/installations'])(
