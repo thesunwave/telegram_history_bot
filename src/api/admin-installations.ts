@@ -262,33 +262,69 @@ export async function listBotInstallations(env: Env): Promise<BotInstallation[]>
   }));
 }
 
+interface ChatAchievementsProblem {
+  status: number;
+  error: string;
+}
+
+export type ChatAchievementsResult =
+  | { ok: true; enabled: boolean }
+  | ({ ok: false } & ChatAchievementsProblem);
+
+/** Verify that achievements may collect activity for this group right now. */
+async function achievementsEnableProblem(
+  env: Env,
+  chatId: number,
+  knownType?: string,
+): Promise<ChatAchievementsProblem | null> {
+  if (String(env.ENABLE_ACTIVITY_TRACKING) === 'false' || env.RAW_MESSAGE_STORAGE_MODE === 'unconfigured') {
+    return { status: 409, error: 'Сначала включите сбор статистики в настройках бота.' };
+  }
+  const installation = await readInstallation(env, chatId);
+  if (installation?.active === false) return { status: 409, error: 'Бот больше не подключён к этой группе.' };
+
+  try {
+    if (!knownType) {
+      const live = await callTelegram<{ type: string }>(env, 'getChat', { chat_id: chatId });
+      if (!isGroup(live.type)) return { status: 404, error: 'Достижения доступны только в группах.' };
+    }
+    // Webhook membership can lag behind a removal, so check Telegram on every enable.
+    const bot = await callTelegram<{ id: number }>(env, 'getMe', {});
+    if (!Number.isSafeInteger(bot.id) || bot.id <= 0) throw new Error('Bot identity unavailable');
+    if (!await isTelegramUserInChat(env, chatId, bot.id)) {
+      return { status: 409, error: 'Бот больше не подключён к этой группе.' };
+    }
+  } catch {
+    return { status: 503, error: 'Telegram не подтвердил подключение бота. Попробуйте ещё раз.' };
+  }
+  return null;
+}
+
+/** Change a group's achievements from the dashboard; disabling is always allowed. */
+export async function updateChatAchievements(
+  env: Env,
+  chatId: number,
+  enabled: boolean,
+): Promise<ChatAchievementsResult> {
+  if (enabled) {
+    const problem = await achievementsEnableProblem(env, chatId);
+    if (problem) return { ok: false, ...problem };
+  }
+  const updated = await setGroupEnabled(env.DB, chatId, enabled);
+  if (enabled && !updated?.enabled) {
+    return { ok: false, status: 409, error: 'Бот больше не подключён к этой группе.' };
+  }
+  return { ok: true, enabled: Boolean(updated?.enabled) };
+}
+
 /** Activate a known group for the verified bot owner. Bot removal still fences the write. */
 export async function enableInstallationAchievements(env: Env, chatId: number): Promise<Response> {
   const json = (body: { ok: true } | { error: string }, status = 200) =>
     Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
   const chat = (await listAdminChats(env)).find(entry => entry.chatId === chatId);
   if (!chat || !canBeGroup(chat)) return json({ error: 'Этой группы нет в установках бота.' }, 404);
-  if (String(env.ENABLE_ACTIVITY_TRACKING) === 'false' || env.RAW_MESSAGE_STORAGE_MODE === 'unconfigured') {
-    return json({ error: 'Сначала включите сбор статистики в настройках бота.' }, 409);
-  }
-  const installation = await readInstallation(env, chatId);
-  if (installation?.active === false) return json({ error: 'Бот больше не подключён к этой группе.' }, 409);
-
-  try {
-    if (!chat.type) {
-      const live = await callTelegram<{ type: string }>(env, 'getChat', { chat_id: chatId });
-      if (!isGroup(live.type)) return json({ error: 'Достижения доступны только в группах.' }, 404);
-    }
-    if (!installation) {
-      const bot = await callTelegram<{ id: number }>(env, 'getMe', {});
-      if (!Number.isSafeInteger(bot.id) || bot.id <= 0) throw new Error('Bot identity unavailable');
-      if (!await isTelegramUserInChat(env, chatId, bot.id)) {
-        return json({ error: 'Бот больше не подключён к этой группе.' }, 409);
-      }
-    }
-  } catch {
-    return json({ error: 'Telegram не подтвердил подключение бота. Попробуйте ещё раз.' }, 503);
-  }
+  const problem = await achievementsEnableProblem(env, chatId, chat.type);
+  if (problem) return json({ error: problem.error }, problem.status);
 
   const updated = await setGroupEnabled(env.DB, chatId, true);
   return updated?.enabled ? json({ ok: true }) : json({ error: 'Бот больше не подключён к этой группе.' }, 409);

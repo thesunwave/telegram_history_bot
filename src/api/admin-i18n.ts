@@ -48,6 +48,8 @@ const ADMIN_EN: Record<string, string> = {
   'Голос': 'Voice',
   'Репосты': 'Forwards',
   'Достижения': 'Achievements',
+  'Достижения в чате': 'Chat achievements',
+  'Считать коллекцию и выдавать бейджи участникам': 'Track the collection and award badges to members',
   'Коллекция чата': 'Group collection',
   'Мой альбом': 'My album',
   'Открыть личный альбом в Telegram': 'Open my album in Telegram',

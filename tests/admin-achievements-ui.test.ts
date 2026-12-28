@@ -20,6 +20,13 @@ class Element {
   all(): Element[] { return [this, ...this.children.flatMap(child => child.all())]; }
 }
 
+type Toggle = Element & {
+  id?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  onchange?: () => void;
+};
+
 function view() {
   const html = renderAdminHtml({ language: 'en', principal });
   const script = html.split('// ---------- achievements ----------')[1].split('// ---------- forwards ----------')[0];
@@ -134,6 +141,90 @@ describe('dashboard achievement collections', () => {
     ]));
     expect(all.filter(el => el.tag === 'progress')).toMatchObject([{ value: 3, max: 3 }, { value: 2, max: 3 }]);
     expect(html).toContain('window.setInterval(refreshVisibleAchievements, 60_000)');
+  });
+
+  it('lets a chat administrator switch achievements off and on from the collection', async () => {
+    const { ui, node, fetch } = view();
+    ui.renderAchievements(data);
+    expect(node('achievementAlbum').all().some(e => e.tag === 'input')).toBe(false);
+
+    ui.renderAchievements({ ...data, canEdit: true });
+    let album = node('achievementAlbum');
+    const toggle = album.all().find(e => e.tag === 'input') as Toggle;
+    expect(toggle).toBeDefined();
+    expect(toggle).toMatchObject({ id: 'chatAchievements', checked: true });
+    expect(album.all().map(e => e.textContent)).toEqual(expect.arrayContaining([
+      'Chat achievements', 'Track the collection and award badges to members',
+    ]));
+
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true, enabled: false }) });
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      ...data, canEdit: true, group: { ...data.group, enabled: false },
+    }) });
+    toggle.checked = false;
+    toggle.onchange!();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(fetch).toHaveBeenNthCalledWith(1,
+      '/admin/api/achievements/settings?chatId=-123',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+    expect(fetch).toHaveBeenNthCalledWith(2,
+      '/admin/api/achievements?chatId=-123', { cache: 'no-store' });
+    album = node('achievementAlbum');
+    await vi.waitFor(() => expect(
+      (album.all().find(e => e.tag === 'input') as Toggle | undefined)?.checked,
+    ).toBe(false));
+    const refreshed = album.all().find(e => e.tag === 'input') as Toggle;
+    expect(refreshed.disabled).toBe(false);
+
+    fetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ok: false, error: 'no' }) });
+    refreshed.checked = true;
+    refreshed.onchange!();
+    await vi.waitFor(() => expect(node('achievementStatus').textContent)
+      .toBe('Could not save settings. Please try again.'));
+    expect(refreshed.checked).toBe(false);
+    expect(refreshed.disabled).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true, enabled: true }) });
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...data, canEdit: true }) });
+    refreshed.checked = true;
+    refreshed.onchange!();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
+    expect(fetch).toHaveBeenNthCalledWith(4,
+      '/admin/api/achievements/settings?chatId=-123',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+    await vi.waitFor(() => expect(
+      (node('achievementAlbum').all().find(e => e.tag === 'input') as Toggle | undefined)?.checked,
+    ).toBe(true));
+    expect(node('achievementStatus').textContent).toBe('');
+  });
+
+  it('keeps the switch in place while a save is in flight and skips background refreshes', async () => {
+    const { ui, node, fetch } = view();
+    ui.renderAchievements({ ...data, canEdit: true });
+    const album = node('achievementAlbum');
+    const children = album.children;
+    const toggle = album.all().find(e => e.tag === 'input') as Toggle;
+    let finish!: (res: unknown) => void;
+    fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      ...data, canEdit: true, group: { ...data.group, enabled: false },
+    }) });
+    toggle.checked = false;
+    toggle.onchange!();
+    expect(toggle.disabled).toBe(true);
+
+    await ui.loadAchievements(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(album.children).toBe(children);
+
+    finish({ ok: true, status: 200, json: async () => ({ ok: true, enabled: false }) });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => {
+      const refreshed = node('achievementAlbum').all().find(e => e.tag === 'input') as Toggle | undefined;
+      expect(refreshed?.checked).toBe(false);
+      expect(refreshed?.disabled).toBe(false);
+    });
   });
 
   it('refreshes a visible collection in place and clears it if access is revoked', async () => {
