@@ -23,6 +23,17 @@ interface InstallationState {
   updateId?: number;
 }
 
+/** Membership confirmed by a live getChatMember call instead of a webhook event. */
+export interface LiveInstallationState {
+  source: 'live';
+  status: string;
+  active: boolean;
+  /** Unix seconds when Telegram answered the check. */
+  checkedAt: number;
+}
+
+export type InstallationMembership = InstallationState | LiveInstallationState;
+
 /** Aggregate group activity shown in the owner's installation overview. */
 export interface InstallationActivity {
   messages7d: number;
@@ -34,7 +45,7 @@ export interface InstallationActivity {
 }
 
 export interface BotInstallation extends AdminChatMeta {
-  membership: InstallationState | null;
+  membership: InstallationMembership | null;
   achievementsEnabled: boolean | null;
   startSource: StartSource | null;
   /** Never contains text or per-user rows; null for personal dialogs. */
@@ -44,6 +55,9 @@ export interface BotInstallation extends AdminChatMeta {
 const ACTIVITY_CHART_DAYS = 14;
 const ACTIVITY_LONG_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const LIVE_MEMBERSHIP_CACHE_PREFIX = 'bot_live_membership:';
+const LIVE_MEMBERSHIP_CACHE_TTL_SECONDS = 5 * 60;
+const LIVE_MEMBERSHIP_CONCURRENCY = 5;
 
 /** UTC days covered by the 14-bar activity chart; shared with the page renderer. */
 export function installationActivityChartDays(now = new Date()): string[] {
@@ -74,6 +88,130 @@ async function readInstallation(env: Env, chatId: number): Promise<InstallationS
   } catch {
     return null;
   }
+}
+
+function liveMembershipCacheKey(botId: number, chatId: number): string {
+  return `${LIVE_MEMBERSHIP_CACHE_PREFIX}${botId}:${chatId}`;
+}
+
+function parseLiveMembership(value: unknown): LiveInstallationState | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<LiveInstallationState>;
+  if (typeof raw.status !== 'string' || !MEMBER_STATUSES.includes(raw.status) ||
+      typeof raw.active !== 'boolean' || typeof raw.checkedAt !== 'number' ||
+      !Number.isFinite(raw.checkedAt)) return null;
+  return { source: 'live', status: raw.status, active: raw.active, checkedAt: raw.checkedAt };
+}
+
+/** Reuse a recent check so repeated dashboard loads do not hammer getChatMember. */
+async function readCachedLiveMembership(
+  env: Env,
+  botId: number,
+  chatId: number,
+): Promise<LiveInstallationState | null> {
+  try {
+    const cached = await env.HISTORY.get(liveMembershipCacheKey(botId, chatId), 'json');
+    const state = parseLiveMembership(cached);
+    if (!state) return null;
+    const ageSeconds = Date.now() / 1000 - state.checkedAt;
+    return ageSeconds >= 0 && ageSeconds < LIVE_MEMBERSHIP_CACHE_TTL_SECONDS ? state : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns null on any Telegram error so callers keep the status unknown. */
+async function fetchLiveMembership(
+  env: Env,
+  chatId: number,
+  botId: number,
+): Promise<LiveInstallationState | null> {
+  try {
+    const member = await callTelegram<{ status?: unknown; is_member?: unknown }>(
+      env, 'getChatMember', { chat_id: chatId, user_id: botId },
+    );
+    if (typeof member?.status !== 'string' || !MEMBER_STATUSES.includes(member.status)) return null;
+    return {
+      source: 'live',
+      status: member.status,
+      active: isActive({ status: member.status, is_member: member.is_member === true }),
+      checkedAt: Math.floor(Date.now() / 1000),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function cacheLiveMembership(
+  env: Env,
+  botId: number,
+  chatId: number,
+  membership: LiveInstallationState,
+): Promise<void> {
+  try {
+    await env.HISTORY.put(liveMembershipCacheKey(botId, chatId), JSON.stringify(membership), {
+      expirationTtl: LIVE_MEMBERSHIP_CACHE_TTL_SECONDS,
+    });
+  } catch {
+    // The cache is best effort; this request still returns the live result.
+  }
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
+ * Confirms bot membership for chats that never received a my_chat_member event.
+ * Only successful Telegram answers are returned; failures stay absent (unknown).
+ */
+async function resolveLiveMemberships(
+  env: Env,
+  chatIds: number[],
+): Promise<Map<number, LiveInstallationState>> {
+  const byChat = new Map<number, LiveInstallationState>();
+  if (chatIds.length === 0 || !env.TOKEN) return byChat;
+
+  let botId: number;
+  try {
+    const me = await callTelegram<{ id?: unknown }>(env, 'getMe', {});
+    if (!Number.isSafeInteger(me?.id) || (me.id as number) <= 0) {
+      throw new Error('Bot identity unavailable');
+    }
+    botId = me.id as number;
+  } catch (error) {
+    Logger.warn('Live bot membership unavailable', {
+      op: 'admin_installations_membership',
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return byChat;
+  }
+
+  const misses: number[] = [];
+  await Promise.all(chatIds.map(async chatId => {
+    const cached = await readCachedLiveMembership(env, botId, chatId);
+    if (cached) byChat.set(chatId, cached);
+    else misses.push(chatId);
+  }));
+  await runWithConcurrency(misses, LIVE_MEMBERSHIP_CONCURRENCY, async chatId => {
+    const live = await fetchLiveMembership(env, chatId, botId);
+    if (!live) return;
+    byChat.set(chatId, live);
+    await cacheLiveMembership(env, botId, chatId, live);
+  });
+  return byChat;
 }
 
 function isGroup(type?: string): boolean {
@@ -252,11 +390,18 @@ export async function listBotInstallations(env: Env): Promise<BotInstallation[]>
       return { ...chat, membership, achievementsEnabled, startSource };
     })));
   }
-  const activity = await readInstallationActivity(
-    env,
-    new Set(installations.filter(canBeGroup).map(row => row.chatId)),
-  );
-  return installations.map(row => ({
+  const [liveMemberships, activity] = await Promise.all([
+    resolveLiveMemberships(
+      env,
+      installations.filter(row => row.membership === null).map(row => row.chatId),
+    ),
+    readInstallationActivity(env, new Set(installations.filter(canBeGroup).map(row => row.chatId))),
+  ]);
+  const resolved = installations.map(row => ({
+    ...row,
+    membership: row.membership ?? liveMemberships.get(row.chatId) ?? null,
+  }));
+  return resolved.map(row => ({
     ...row,
     activity: canBeGroup(row) ? activity.get(row.chatId) ?? null : null,
   }));
