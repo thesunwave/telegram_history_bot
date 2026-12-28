@@ -120,14 +120,13 @@ interface AdminChatCandidate {
 }
 
 async function listAdminChatCandidates(env: Env): Promise<AdminChatCandidate[]> {
-  const storedChats = await listStoredChatMeta(env);
+  const [storedChats, statsChatIds] = await Promise.all([listStoredChatMeta(env), listStatsChatIds(env)]);
   const byId = new Map<number, AdminChatCandidate>();
 
   for (const chat of storedChats) {
     byId.set(chat.chatId, { chat });
   }
 
-  const statsChatIds = await listStatsChatIds(env);
   for (const chatId of statsChatIds) {
     if (!byId.has(chatId)) {
       byId.set(chatId, {

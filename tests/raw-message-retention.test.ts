@@ -24,6 +24,20 @@ function message(ts: number) {
 }
 
 describe('fallback raw message retention', () => {
+  it('starts raw storage even while chat metadata is pending', async () => {
+    const { env, put } = makeEnv();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    put.mockImplementationOnce(() => pending);
+    const recording = recordMessage(message(Math.floor(Date.now() / 1000)), env);
+    try {
+      expect(put.mock.calls.some(([key]) => key.startsWith('msg:'))).toBe(true);
+    } finally {
+      release();
+      await recording;
+    }
+  });
+
   it('expires stored content relative to the original message timestamp', async () => {
     const { env, put } = makeEnv();
     const ts = Math.floor(Date.now() / 1000) - 3600;

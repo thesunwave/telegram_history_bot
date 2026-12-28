@@ -92,7 +92,30 @@ function adminUnavailableResponse(requestId: string): Response {
   );
 }
 
-async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionContext, origin: string) {
+// Measure handler completion, not Telegram client delivery. Never log command text or IDs.
+async function timeCommand<T>(
+  env: Env, started: number, route: 'achievements' | 'standard', run: () => Promise<T>,
+): Promise<T> {
+  const dispatched = Date.now();
+  let completed = false;
+  let declined = false;
+  try {
+    const result = await run();
+    declined = route === 'achievements' && result === false;
+    completed = true;
+    return result;
+  } finally {
+    const finished = Date.now();
+    if (!declined) Logger.info(env, 'telegram_command_timing', {
+      route, completed, setupMs: dispatched - started,
+      handlerMs: finished - dispatched, totalMs: finished - started,
+    });
+  }
+}
+
+async function acceptTelegramUpdate(
+  update: unknown, env: Env, ctx: ExecutionContext, origin: string, started: number,
+) {
   const message = getTextMessage(update);
   // An ephemeral command is invisible to the chat: answer it, but never store or count it.
   const invisible = Boolean(message && incomingEphemeralId(message));
@@ -104,9 +127,17 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
       return new Response("Chat member directory temporarily unavailable", { status: 503 });
     }
   }
-  if (await handleAchievementUpdate(env, update)) return Response.json({});
+  const command = message?.text?.startsWith('/');
+  const achievement = () => handleAchievementUpdate(env, update);
+  const handled = command
+    ? await timeCommand(env, started, 'achievements', achievement)
+    : await achievement();
+  if (handled) return Response.json({});
+  const dispatch = () => handleUpdate(message, env, origin);
+  const schedule = () => ctx.waitUntil(command
+    ? timeCommand(env, started, 'standard', dispatch) : dispatch());
   if (invisible) {
-    ctx.waitUntil(handleUpdate(message, env, origin));
+    schedule();
     return Response.json({});
   }
   if (!(await recordForwardedUpdate(update, env))) {
@@ -139,7 +170,7 @@ async function acceptTelegramUpdate(update: unknown, env: Env, ctx: ExecutionCon
     Logger.warn('Achievement activity unavailable', { op: 'observeAchievementActivity' });
   }
   await recordMessage(message, env, ctx);
-  ctx.waitUntil(handleUpdate(message, env, origin));
+  schedule();
   return Response.json({});
 }
 
@@ -149,6 +180,7 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    const started = Date.now();
     const url = new URL(req.url);
     const isAdminRequest = url.pathname === "/admin" || url.pathname.startsWith("/admin/");
     const poster = /^\/admin\/badge-art\/([a-z0-9-]+)\.png$/.exec(url.pathname);
@@ -191,7 +223,7 @@ export default {
       if ((update as any).my_chat_member) {
         await recordBotMembership(env, (update as any).my_chat_member, (update as any).update_id);
       }
-      return acceptTelegramUpdate(update, env, ctx, url.origin);
+      return acceptTelegramUpdate(update, env, ctx, url.origin, started);
     }
 
     if (url.pathname === TELEMETRY_PATH && req.method === "POST") {
@@ -400,7 +432,7 @@ export default {
         })
         .catch(() => Logger.warn("Legacy webhook migration failed", { op: "webhookMigration" })));
 
-      return acceptTelegramUpdate(update, env, ctx, url.origin);
+      return acceptTelegramUpdate(update, env, ctx, url.origin, started);
     }
 
 

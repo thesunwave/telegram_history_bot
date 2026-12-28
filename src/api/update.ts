@@ -212,7 +212,9 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     ? msg.video_note.duration
     : 0;
   if (env.RAW_MESSAGE_STORAGE_MODE === 'unconfigured') return;
-  await saveAdminChatMeta(env, msg.chat, ts);
+  // Metadata is best-effort and independent of history and counters.
+  const metadata = saveAdminChatMeta(env, msg.chat, ts);
+  if (ctx) ctx.waitUntil(metadata);
   const stored = {
     chat: chatId,
     user: userId,
@@ -357,6 +359,8 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       op: 'activitySkip',
     });
   }
+
+  if (!ctx) await metadata;
 
   // Define day for analysis usage if not already defined (in case activity tracking was skipped)
   const day = new Date(ts * 1000).toISOString().slice(0, 10);
