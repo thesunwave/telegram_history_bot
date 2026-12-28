@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { daysBetween, shiftDay } from '../src/features/achievements/calendar';
-import { setGroupEnabled, setAwardCards } from '../src/features/achievements/repository';
+import { setGroupEnabled, setAwardCards, setQuestPosts } from '../src/features/achievements/repository';
 import { ceremonyTime, titleStep } from '../src/features/achievements/title-ceremony';
 import { QUEST_REFRESH, questStep, readQuestWeeks } from '../src/features/achievements/quest-job';
 import {
@@ -207,7 +207,7 @@ describe('weekly quest job', () => {
     expect(calls.filter(call => call.body.text?.startsWith('✅ Квест недели выполнен'))).toHaveLength(1);
   });
 
-  it('stays out of quiet chats and chats with announcements off', async () => {
+  it('stays out of quiet chats and chats with quest posts off', async () => {
     const f = fixture();
     await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
     f.busyWeek(week1, people.slice(0, 2));
@@ -218,10 +218,22 @@ describe('weekly quest job', () => {
 
     f.busyWeek(week2);
     f.verify(week2);
-    await setAwardCards(f.db, chat, false);
+    await setQuestPosts(f.db, chat, false);
     await titleStep(f.env, new Date(ceremonyTime(week2) * 1000));
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_quests')).toEqual([{ n: 0 }]);
-    expect(calls).toHaveLength(0);
+    expect(quests(calls)).toHaveLength(0);
+  });
+
+  it('posts the quest when badge cards are off but quest posts are on', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.verify(week1);
+    const calls = telegram();
+    await setAwardCards(f.db, chat, false);
+    await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
+    expect(quests(calls)).toHaveLength(1);
+    expect(f.rows('SELECT COUNT(*) AS n FROM achievement_quests')).toEqual([{ n: 1 }]);
   });
 
   it('reads live totals per week, including voices and daily authors', async () => {

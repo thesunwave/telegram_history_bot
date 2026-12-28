@@ -227,6 +227,22 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, forward('ach:cards-off:' + group, group));
     expect(JSON.stringify(sent.at(-1))).toContain('ach:cards-on:' + group);
     expect(database.rows('SELECT award_cards FROM achievement_groups')).toEqual([{ award_cards: 0 }]);
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:weekly-off:' + group);
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:titles-off:' + group);
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:quests-off:' + group);
+    role = 'member';
+    await handleAchievementUpdate(env, forward('ach:weekly-off:' + group, group));
+    expect(database.rows('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups'))
+      .toEqual([{ weekly_report: 1, title_posts: 1, quest_posts: 1 }]);
+    role = 'administrator';
+    await handleAchievementUpdate(env, forward('ach:weekly-off:' + group, group));
+    expect(database.rows('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups'))
+      .toEqual([{ weekly_report: 0, title_posts: 1, quest_posts: 1 }]);
+    expect(JSON.stringify(sent.at(-1))).toContain('ach:weekly-on:' + group);
+    await handleAchievementUpdate(env, forward('ach:titles-off:' + group, group));
+    await handleAchievementUpdate(env, forward('ach:quests-off:' + group, group));
+    expect(database.rows('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups'))
+      .toEqual([{ weekly_report: 0, title_posts: 0, quest_posts: 0 }]);
   });
 
   it('shows current counters in the collection, refreshes them for a member and includes them in the badge caption', async () => {

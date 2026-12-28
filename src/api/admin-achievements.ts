@@ -1,6 +1,9 @@
 import type { Env } from '../core/env';
 import { Logger } from '../core/logger';
-import { getEnrollment, getGroup, listAwards, type Award } from '../features/achievements/repository';
+import {
+  getEnrollment, getGroup, groupNotifications, listAwards, setAwardCards, setQuestPosts, setTitlePosts,
+  setWeeklyReport, type Award, type GroupNotifications,
+} from '../features/achievements/repository';
 import { mondayOf } from '../features/achievements/calendar';
 import { GROUP_BADGES, PERSONAL_BADGES, type Badge } from '../features/achievements/rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress,
@@ -90,6 +93,7 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
       enabled,
       weekStart: settings?.enabled && monday >= settings.start_day ? monday : null,
       dayNote: dayNote(zone, language),
+      notifications: groupNotifications(settings),
       badges: badgeList(language, GROUP_BADGES, groupAwards, weekly, zone),
     },
     personal: {
@@ -105,6 +109,38 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
       ],
     },
   };
+}
+
+export const ACHIEVEMENT_NOTIFICATION_FIELDS = ['awardCards', 'weeklyReport', 'titlePosts', 'questPosts'] as const;
+export type AchievementNotificationField = typeof ACHIEVEMENT_NOTIFICATION_FIELDS[number];
+export type AchievementNotificationPatch = Partial<Record<AchievementNotificationField, boolean>>;
+
+/** Validate a strict partial update; unknown keys and non-boolean values are rejected. */
+export function parseAchievementNotificationPatch(input: unknown): AchievementNotificationPatch | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const entries = Object.entries(input as Record<string, unknown>);
+  if (!entries.length) return null;
+  const patch: AchievementNotificationPatch = {};
+  for (const [key, value] of entries) {
+    if (!ACHIEVEMENT_NOTIFICATION_FIELDS.includes(key as AchievementNotificationField) ||
+        typeof value !== 'boolean') return null;
+    patch[key as AchievementNotificationField] = value;
+  }
+  return patch;
+}
+
+export async function updateAdminAchievementNotifications(
+  env: Env,
+  chat: number,
+  patch: AchievementNotificationPatch,
+): Promise<{ ok: true; notifications: GroupNotifications } | { ok: false; status: number; error: string }> {
+  const group = await getGroup(env.DB, chat);
+  if (!group?.enabled) return { ok: false, status: 409, error: 'Сначала включите достижения в чате.' };
+  if (patch.awardCards !== undefined) await setAwardCards(env.DB, chat, patch.awardCards);
+  if (patch.weeklyReport !== undefined) await setWeeklyReport(env.DB, chat, patch.weeklyReport);
+  if (patch.titlePosts !== undefined) await setTitlePosts(env.DB, chat, patch.titlePosts);
+  if (patch.questPosts !== undefined) await setQuestPosts(env.DB, chat, patch.questPosts);
+  return { ok: true, notifications: groupNotifications(await getGroup(env.DB, chat)) };
 }
 
 /** Show any group member the badges another member has earned. Progress and the secret poster stay private. */

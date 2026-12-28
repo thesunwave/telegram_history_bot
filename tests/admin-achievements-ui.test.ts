@@ -227,6 +227,48 @@ describe('dashboard achievement collections', () => {
     });
   });
 
+  it('lets a chat administrator toggle each achievement notification type', async () => {
+    const { ui, node, fetch } = view();
+    const notifications = { awardCards: true, weeklyReport: true, titlePosts: true, questPosts: true };
+    ui.renderAchievements({
+      ...data, canEdit: true, group: { ...data.group, notifications },
+    });
+    const album = node('achievementAlbum');
+    const weekly = album.all().find(e =>
+      e.tag === 'input' && (e as Toggle).id === 'chatAchievementWeeklyReport') as Toggle;
+    expect(weekly).toBeDefined();
+    expect(weekly.checked).toBe(true);
+    expect(album.all().map(e => e.textContent)).toEqual(expect.arrayContaining([
+      'Achievement notifications', 'Weekly card', 'Final photo card for the closed week',
+    ]));
+
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      ok: true, notifications: { ...notifications, weeklyReport: false },
+    }) });
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({
+      ...data, canEdit: true, group: { ...data.group, notifications: { ...notifications, weeklyReport: false } },
+    }) });
+    weekly.checked = false;
+    weekly.onchange!();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(fetch).toHaveBeenNthCalledWith(1, '/admin/api/achievements/notifications?chatId=-123', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ weeklyReport: false }),
+    });
+    await vi.waitFor(() => expect(
+      (node('achievementAlbum').all().find(e =>
+        e.tag === 'input' && (e as Toggle).id === 'chatAchievementWeeklyReport') as Toggle | undefined)?.checked,
+    ).toBe(false));
+
+    ui.renderAchievements({ ...data, canEdit: false, group: { ...data.group, notifications } });
+    expect(album.all().some(e => e.tag === 'input')).toBe(false);
+    ui.renderAchievements({
+      ...data, canEdit: true, group: { ...data.group, enabled: false, notifications },
+    });
+    expect(album.all().filter(e => e.tag === 'input')).toHaveLength(1);
+  });
+
   it('refreshes a visible collection in place and clears it if access is revoked', async () => {
     const { ui, node, state, fetch, document } = view();
     const collection = node('achievementAlbum');

@@ -7,7 +7,7 @@ import { awardLine } from './flavor';
 import { setSpicyTitles } from './title-ceremony';
 import {
   eraseAlbum, getEnrollment, getGroup, listAwards, resumeParticipant, setAwardCards, setEnrolled, setGroupEnabled,
-  setGroupTimeZone,
+  setGroupTimeZone, setQuestPosts, setTitlePosts, setWeeklyReport,
 } from './repository';
 import { COMEBACK, GROUP_BADGES, PERSONAL_BADGES } from './rules';
 import { conversationProgress, groupProgress, personalProgress, type AchievementProgress } from './progress';
@@ -30,9 +30,12 @@ interface Message {
 }
 interface Callback { id?: string; from?: Actor; message?: Message; data?: string }
 interface Request { action: string; group: number; extra?: string; target?: Actor }
-const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off',
-  'profile', 'zones', 'zone']);
-const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off', 'spicy-on', 'spicy-off', 'zones']);
+const GROUP_ACTIONS = new Set(['group', 'group-card', 'on', 'off', 'group-social', 'group-unsocial',
+  'cards-on', 'cards-off', 'weekly-on', 'weekly-off', 'titles-on', 'titles-off', 'quests-on', 'quests-off',
+  'spicy-on', 'spicy-off', 'profile', 'zones', 'zone']);
+const ADMIN_ACTIONS = new Set(['on', 'off', 'group-social', 'group-unsocial', 'cards-on', 'cards-off',
+  'weekly-on', 'weekly-off', 'titles-on', 'titles-off', 'quests-on', 'quests-off',
+  'spicy-on', 'spicy-off', 'zones']);
 /** A rendered collection that may replace the shared group message it was opened from. */
 type GroupView = View & { collection?: boolean };
 
@@ -140,6 +143,12 @@ async function groupAction(
     await setGroupTimeZone(env.DB, group, zone.id);
   } else if (action === 'cards-on' || action === 'cards-off') {
     await setAwardCards(env.DB, group, action === 'cards-on');
+  } else if (action === 'weekly-on' || action === 'weekly-off') {
+    await setWeeklyReport(env.DB, group, action === 'weekly-on');
+  } else if (action === 'titles-on' || action === 'titles-off') {
+    await setTitlePosts(env.DB, group, action === 'titles-on');
+  } else if (action === 'quests-on' || action === 'quests-off') {
+    await setQuestPosts(env.DB, group, action === 'quests-on');
   } else if (action === 'spicy-on' || action === 'spicy-off') {
     await setSpicyTitles(env.DB, group, action === 'spicy-on');
   } else if (action === 'group-social' || action === 'group-unsocial') {

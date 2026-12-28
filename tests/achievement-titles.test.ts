@@ -154,7 +154,7 @@ describe('Monday title job', () => {
     expect((await memberTitles(f.db, chat, masha, false)).held).toEqual([]);
   });
 
-  it('waits for verified statistics and stays silent when announcements are off', async () => {
+  it('waits for verified statistics and stays silent when title posts are off', async () => {
     const f = fixture();
     await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
     enroll(f);
@@ -164,11 +164,28 @@ describe('Monday title job', () => {
     expect(f.rows('SELECT * FROM achievement_title_ceremonies')).toEqual([]);
 
     f.seed(week1, [[masha, 10, 1], [vasya, 3, 0], [petya, 2, 0]]);
-    f.sqlite.prepare('UPDATE achievement_groups SET award_cards=0, next_title_check=0').run();
+    f.sqlite.prepare('UPDATE achievement_groups SET title_posts=0, next_title_check=0').run();
     await titleStep(f.env, new Date(ceremonyTime(week1) * 1000 + 3600_000));
-    expect(send).not.toHaveBeenCalled();
+    const bodies = send.mock.calls.map(([, init]) => String((init as RequestInit).body));
+    expect(bodies.some(body => body.includes('Переходящие титулы'))).toBe(false);
     expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'muted' }]);
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_titles')).toEqual([{ n: 3 }]);
+  });
+
+  it('posts the title ceremony when badge cards are off but title posts are on', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    enroll(f);
+    f.seed(week1, [[masha, 10, 1], [vasya, 3, 0], [petya, 2, 0]]);
+    f.sqlite.prepare('UPDATE achievement_groups SET award_cards=0, quest_posts=0, next_title_check=0').run();
+    const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/getChatMember')) return Response.json({ ok: true, result: { status: 'member' } });
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    await titleStep(f.env, new Date(ceremonyTime(week1) * 1000 + 3600_000));
+    expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'sent' }]);
+    const bodies = send.mock.calls.map(([, init]) => String((init as RequestInit).body));
+    expect(bodies.some(body => body.includes('Переходящие титулы'))).toBe(true);
   });
 });
 

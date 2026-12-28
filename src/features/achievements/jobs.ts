@@ -18,18 +18,28 @@ function midnight(day: string): number {
   return Date.parse(day + 'T00:00:00Z') / 1000;
 }
 
-async function processGroup(env: Env, chat: number, generation: string, week: string, now: number): Promise<number> {
+async function processGroup(
+  env: Env,
+  chat: number,
+  generation: string,
+  week: string,
+  now: number,
+  weeklyReport: boolean,
+): Promise<number> {
   const nextWeek = midnight(shiftDay(week, 14));
   const report = await evaluateWeek(env, chat, week);
   if (!report) return now + 6 * HOUR;
-  if (!report.messages) return nextWeek;
+  // The report row still records the closed week for titles and quests when its photo is off.
+  if (!report.messages || !weeklyReport) return nextWeek;
   const count = (await listAwards(env.DB, chat)).length;
   // A persisted reservation represents an ambiguous delivery after a crash.
   // Only an explicit transport refusal can safely return it to the ready state.
   const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
     AND enabled=1 AND generation=? AND start_day<=achievement_reports.week)`;
+  const claimGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
+    AND enabled=1 AND weekly_report=1 AND generation=? AND start_day<=achievement_reports.week)`;
   const claim = await env.DB.prepare(`UPDATE achievement_reports SET state='sending'
-    WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${groupGuard}`)
+    WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${claimGuard}`)
     .bind(chat, week, now, generation).run();
   if (!claim.meta.changes) {
     const row = await env.DB.prepare('SELECT state,next_send_at FROM achievement_reports WHERE chat_id=? AND week=?')
@@ -54,10 +64,10 @@ async function weeklyStep(env: Env, today: string, now: number) {
   const week = shiftDay(mondayOf(today), -7);
   const row = await env.DB.prepare(`UPDATE achievement_groups SET next_report_check=? WHERE chat_id=(
     SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_report_check<=? AND start_day<=?
-    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation`)
-    .bind(now + SHORT_LEASE, now, week).first<{chat_id: number; generation: string}>();
+    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation,weekly_report`)
+    .bind(now + SHORT_LEASE, now, week).first<{chat_id: number; generation: string; weekly_report: number}>();
   if (!row) return;
-  const next = await processGroup(env, row.chat_id, row.generation, week, now);
+  const next = await processGroup(env, row.chat_id, row.generation, week, now, Boolean(row.weekly_report));
   await env.DB.prepare(`UPDATE achievement_groups SET next_report_check=?
     WHERE chat_id=? AND generation=? AND next_report_check=?`)
     .bind(next, row.chat_id, row.generation, now + SHORT_LEASE).run();

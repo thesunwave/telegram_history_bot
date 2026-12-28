@@ -5,6 +5,19 @@ import { eligibleDay, mondayOf, shiftDay } from './calendar';
 import { COMEBACK, type BadgeProgress } from './rules';
 
 export interface GroupState { enabled: number; start_day: string; generation: string; time_zone?: string }
+export interface GroupSettings extends GroupState {
+  award_cards: number;
+  spicy_titles: number;
+  weekly_report: number;
+  title_posts: number;
+  quest_posts: number;
+}
+export interface GroupNotifications {
+  awardCards: boolean;
+  weeklyReport: boolean;
+  titlePosts: boolean;
+  questPosts: boolean;
+}
 export interface Enrollment extends GroupState {
   last_day: string | null;
   progress_json: string;
@@ -22,8 +35,19 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone FROM achievement_groups WHERE chat_id=?')
-    .bind(chatId).first<GroupState & { award_cards: number; spicy_titles: number }>();
+  return db.prepare(`SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone,
+    weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?`)
+    .bind(chatId).first<GroupSettings>();
+}
+
+/** Read the four chat notification switches; missing rows keep the permissive defaults. */
+export function groupNotifications(group: GroupSettings | null): GroupNotifications {
+  return {
+    awardCards: Boolean(group?.award_cards ?? 1),
+    weeklyReport: Boolean(group?.weekly_report ?? 1),
+    titlePosts: Boolean(group?.title_posts ?? 1),
+    questPosts: Boolean(group?.quest_posts ?? 1),
+  };
 }
 
 /** Clear pending work and consent atomically with the group pause that owns this generation. */
@@ -135,6 +159,24 @@ export async function setAwardCards(db: D1Database, chat: number, enabled: boole
     WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at>0 OR comeback_reply_at IS NOT NULL)`)
     .bind(chat));
   await db.batch(statements);
+}
+
+/** Weekly photo is independent from badge cards and the title/quest ceremonies. */
+export async function setWeeklyReport(db: D1Database, chat: number, enabled: boolean) {
+  await db.prepare('UPDATE achievement_groups SET weekly_report=? WHERE chat_id=?')
+    .bind(Number(enabled), chat).run();
+}
+
+/** Monday title ceremony posts; titles are still assigned when this is off. */
+export async function setTitlePosts(db: D1Database, chat: number, enabled: boolean) {
+  await db.prepare('UPDATE achievement_groups SET title_posts=? WHERE chat_id=?')
+    .bind(Number(enabled), chat).run();
+}
+
+/** Weekly quest message and its progress updates. */
+export async function setQuestPosts(db: D1Database, chat: number, enabled: boolean) {
+  await db.prepare('UPDATE achievement_groups SET quest_posts=? WHERE chat_id=?')
+    .bind(Number(enabled), chat).run();
 }
 export async function eraseAlbum(db: D1Database, chatId: number, userId: number, generation?: string) {
   if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error('invalid album owner');

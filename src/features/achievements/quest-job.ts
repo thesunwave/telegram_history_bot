@@ -135,7 +135,7 @@ export async function startQuest(env: Env, chat: number, week: string, generatio
 }
 
 const postGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
-  AND g.enabled=1 AND g.award_cards=1 AND g.generation=achievement_quests.generation)`;
+  AND g.enabled=1 AND g.quest_posts=1 AND g.generation=achievement_quests.generation)`;
 
 async function sendQuest(env: Env, chat: number, week: string, generation: string, now: number) {
   const quest = await getQuest(env.DB, chat, week);

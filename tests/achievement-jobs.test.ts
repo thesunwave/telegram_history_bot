@@ -117,4 +117,24 @@ describe('achievement job delivery', () => {
     await runAchievementJobs(env, dispatch);
     expect(warn).toHaveBeenCalledWith('Album evaluation deferred', { op: 'achievementAlbum', errorClass: 'TypeError' });
   });
+
+  it('skips the weekly photo when weekly reports are off while still recording the week', async () => {
+    const { env, dispatch, rows, sqlite } = await setup();
+    sqlite.prepare('UPDATE achievement_groups SET weekly_report=0').run();
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected send'));
+    await runAchievementJobs(env, dispatch);
+    expect(send).not.toHaveBeenCalled();
+    expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'ready' }]);
+    expect(evaluateWeek).toHaveBeenCalled();
+  });
+
+  it('keeps the weekly photo independent from badge card announcements', async () => {
+    const { env, dispatch, rows, sqlite } = await setup();
+    sqlite.prepare('UPDATE achievement_groups SET award_cards=0').run();
+    const send = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ ok: true, result: { message_id: 17 } }));
+    await runAchievementJobs(env, dispatch);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'sent' }]);
+  });
 });
