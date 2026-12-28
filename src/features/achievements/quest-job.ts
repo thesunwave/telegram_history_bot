@@ -154,12 +154,19 @@ async function sendQuest(env: Env, chat: number, week: string, generation: strin
   const claim = await env.DB.prepare(`UPDATE achievement_quests SET post_state='sending'
     WHERE chat_id=? AND week=? AND post_state IN ('ready','retry') AND ${postGuard}`).bind(chat, week).run();
   if (!claim.meta.changes) {
-    // Do not schedule nextWeek while another sender owns this generation or has just stored its 429.
-    // Ready/terminal states and disabled or replaced generations fall through without postponement.
-    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_quests
-      WHERE chat_id=? AND week=? AND post_state IN ('sending','retry') AND ${postGuard}`)
-      .bind(chat, week).first();
-    return pending ? now + SHORT_LEASE : null;
+    // Do not progress while another sender owns this generation, even if the switch is off.
+    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_quests q
+      WHERE q.chat_id=? AND q.week=? AND q.post_state='sending' AND q.generation=?
+        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=q.chat_id
+          AND g.enabled=1 AND g.generation=q.generation)`).bind(chat, week, generation).first();
+    if (pending) return now + SHORT_LEASE;
+    // Release a due retry while quest posts are off so enabling them wakes it immediately.
+    await env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
+      WHERE chat_id=? AND post_state='retry' AND generation=?
+        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
+          AND g.enabled=1 AND g.generation=? AND COALESCE(g.quest_posts,g.award_cards)=0)`)
+      .bind(chat, generation, generation).run();
+    return null;
   }
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
     WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)

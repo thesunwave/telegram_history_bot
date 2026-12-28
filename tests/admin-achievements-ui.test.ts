@@ -35,7 +35,10 @@ function view() {
     if (!elements.has(id)) elements.set(id, new Element('div'));
     return elements.get(id)!;
   };
-  const state = { chatId: '-123', view: 'achievements', achievementRequestId: 0 };
+  const state = {
+    chatId: '-123', view: 'achievements', achievementRequestId: 0,
+    achievementSaving: {} as Record<string, { chatId: string }>,
+  };
   const fetch = vi.fn(), redirectToLogin = vi.fn();
   const document = { getElementById: node, hidden: false };
   const ui = runInNewContext(script + '\n({ renderAchievements, loadAchievements })', {
@@ -234,11 +237,14 @@ describe('dashboard achievement collections', () => {
     newInput.checked = false;
     newInput.onchange!();
     expect(node('achievementStatus').textContent).toBe('Saving...');
+    const currentOwner = state.achievementSaving['-456'];
 
     finishOld(new Response(null, { status: 503 }));
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(node('achievementStatus').textContent).toBe('Saving...');
     expect(newInput.disabled).toBe(true);
+    expect(state.achievementSaving['-456']).toBe(currentOwner);
+    expect(state.achievementSaving['-123']).toBeUndefined();
 
     finishNew(Response.json({ ok: true }));
     fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
@@ -246,6 +252,45 @@ describe('dashboard achievement collections', () => {
     await vi.waitFor(() => expect(node('achievementStatus').textContent).toBe(''));
     const rendered = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
     expect(rendered.disabled).toBe(false);
+  });
+
+  it('keeps a chat save callback after switching away and returning', async () => {
+    const { ui, node, state, fetch } = view();
+    ui.renderAchievements({ ...data, canEdit: true });
+    let finishFirst!: (r: Response) => void;
+    fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finishFirst = resolve; }));
+    const firstInput = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    firstInput.checked = false;
+    firstInput.onchange!();
+
+    state.chatId = '-456';
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await ui.loadAchievements();
+    let finishSecond!: (r: Response) => void;
+    fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finishSecond = resolve; }));
+    const secondInput = node('achievementAlbum').all().filter(e => e.tag === 'input')[1] as Toggle;
+    secondInput.checked = false;
+    secondInput.onchange!();
+
+    state.chatId = '-123';
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await ui.loadAchievements();
+    finishFirst(new Response(null, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(node('achievementStatus').textContent).toBe('Could not save settings. Please try again.');
+    expect(state.achievementSaving['-123']).toBeUndefined();
+    expect(state.achievementSaving['-456']).toBeDefined();
+
+    fetch.mockResolvedValueOnce(Response.json({ ...data, canEdit: true }));
+    await ui.loadAchievements(true);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(node('achievementStatus').textContent).toBe('');
+
+    const calls = fetch.mock.calls.length;
+    finishSecond(Response.json({ ok: true }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    expect(state.achievementSaving).toEqual({});
   });
 
   it('keeps the switch in place while a save is in flight and skips background refreshes', async () => {

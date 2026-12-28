@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
 import { daysBetween, shiftDay } from '../src/features/achievements/calendar';
-import { setGroupEnabled, setAwardCards, setQuestPosts } from '../src/features/achievements/repository';
+import { setGroupEnabled, setAwardCards, setQuestPosts, setTitlePosts } from '../src/features/achievements/repository';
 import { ceremonyTime, titleStep } from '../src/features/achievements/title-ceremony';
 import { QUEST_REFRESH, questStep, readQuestWeeks, startQuest } from '../src/features/achievements/quest-job';
 import {
@@ -128,7 +128,7 @@ describe('weekly quest job', () => {
         return Response.json({ ok: true, result: { status: 'member' } });
       }
       const quest = JSON.parse(String(init?.body)).text.startsWith('🎯');
-      if (quest === (mode === 'quest')) {
+      if (quest === (mode === 'quest' || mode === 'limit')) {
         calls++;
         if (mode === 'limit') {
           return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
@@ -184,6 +184,86 @@ describe('weekly quest job', () => {
     expect({ titles, quests }).toEqual({ titles: 2, quests: 1 });
     expect(f.rows('SELECT state,telegram_message_id FROM achievement_title_ceremonies'))
       .toEqual([{ state: 'sent', telegram_message_id: 321 }]);
+    expect(f.rows('SELECT post_state,telegram_message_id FROM achievement_quests'))
+      .toEqual([{ post_state: 'sent', telegram_message_id: 322 }]);
+  });
+
+  it('releases a title retry when titles are off at its deadline and wakes it on re-enable', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.write(week1, people[0], 100);
+    f.verify(week1);
+    let titles = 0;
+    let quests = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/getChatMember')) {
+        return Response.json({ ok: true, result: { status: 'member' } });
+      }
+      const isTitle = JSON.parse(String(init?.body)).text.startsWith('🏆');
+      if (isTitle) {
+        titles++;
+        if (titles === 1) {
+          return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
+            { status: 429 });
+        }
+        return Response.json({ ok: true, result: { message_id: 321 } });
+      }
+      quests++;
+      return Response.json({ ok: true, result: { message_id: 322 } });
+    });
+    const time = ceremonyTime(week1);
+    await titleStep(f.env, new Date(time * 1000));
+    expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'retry' }]);
+    await setTitlePosts(f.db, chat, false);
+    await titleStep(f.env, new Date((time + 600) * 1000));
+    expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'ready' }]);
+    expect(titles).toBe(1);
+    expect(quests).toBe(1);
+
+    await setTitlePosts(f.db, chat, true);
+    expect(f.rows('SELECT next_title_check FROM achievement_groups'))
+      .toEqual([{ next_title_check: 0 }]);
+    await titleStep(f.env, new Date((time + 601) * 1000));
+    expect({ titles, quests }).toEqual({ titles: 2, quests: 1 });
+    expect(f.rows('SELECT state,telegram_message_id FROM achievement_title_ceremonies'))
+      .toEqual([{ state: 'sent', telegram_message_id: 321 }]);
+  });
+
+  it('releases a quest retry when quests are off at its deadline and wakes it on re-enable', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.write(week1, people[0], 100);
+    f.verify(week1);
+    let quests = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/getChatMember')) {
+        return Response.json({ ok: true, result: { status: 'member' } });
+      }
+      if (JSON.parse(String(init?.body)).text.startsWith('🏆')) {
+        return Response.json({ ok: true, result: { message_id: 321 } });
+      }
+      quests++;
+      if (quests === 1) {
+        return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
+          { status: 429 });
+      }
+      return Response.json({ ok: true, result: { message_id: 322 } });
+    });
+    const time = ceremonyTime(week1);
+    await titleStep(f.env, new Date(time * 1000));
+    expect(f.rows('SELECT post_state FROM achievement_quests')).toEqual([{ post_state: 'retry' }]);
+    await setQuestPosts(f.db, chat, false);
+    await titleStep(f.env, new Date((time + 600) * 1000));
+    expect(f.rows('SELECT post_state FROM achievement_quests')).toEqual([{ post_state: 'ready' }]);
+    expect(quests).toBe(1);
+
+    await setQuestPosts(f.db, chat, true);
+    expect(f.rows('SELECT next_title_check FROM achievement_groups'))
+      .toEqual([{ next_title_check: 0 }]);
+    await titleStep(f.env, new Date((time + 601) * 1000));
+    expect(quests).toBe(2);
     expect(f.rows('SELECT post_state,telegram_message_id FROM achievement_quests'))
       .toEqual([{ post_state: 'sent', telegram_message_id: 322 }]);
   });

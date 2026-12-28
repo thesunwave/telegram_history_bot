@@ -174,12 +174,20 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
   const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
     WHERE chat_id=? AND week=? AND state IN ('ready','retry') AND ${groupGuard}`).bind(chat, week, generation).run();
   if (!claim.meta.changes) {
-    // A concurrent sender may still be finishing, or may just have persisted its retry deadline.
-    // Ready/terminal rows are not pending: muted work must not block the quest forever.
-    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_title_ceremonies
-      WHERE chat_id=? AND week=? AND state IN ('sending','retry') AND ${groupGuard}`)
-      .bind(chat, week, generation).first();
-    return pending ? now + SHORT_LEASE : null;
+    // An unresolved send remains pending regardless of notification switches.
+    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_title_ceremonies c
+      WHERE c.chat_id=? AND c.week=? AND c.state='sending'
+        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=c.chat_id
+          AND g.enabled=1 AND g.generation=?)`).bind(chat, week, generation).first();
+    if (pending) return now + SHORT_LEASE;
+    // A retry that was due while titles were off is no longer pending. Release it so
+    // enabling the switch wakes it immediately instead of waiting for the next week.
+    await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='ready'
+      WHERE chat_id=? AND state='retry'
+        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
+          AND g.enabled=1 AND g.generation=? AND COALESCE(g.title_posts,g.award_cards)=0)`)
+      .bind(chat, generation).run();
+    return null;
   }
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
     WHERE chat_id=? AND enabled=1 AND COALESCE(title_posts,award_cards)=1 AND generation=?`)
