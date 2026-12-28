@@ -463,9 +463,7 @@ describe('dashboard achievements access', () => {
       expect(await weekly.json()).toEqual({ ok: true, notifications: {
         awardCards: true, weeklyReport: false, titlePosts: true, questPosts: true,
       } });
-      expect(sqlite.prepare(`SELECT award_cards,weekly_report,
-        COALESCE(title_posts,award_cards) AS title_posts,
-        COALESCE(quest_posts,award_cards) AS quest_posts
+      expect(sqlite.prepare(`SELECT award_cards,weekly_report,title_posts,quest_posts
         FROM achievement_groups WHERE chat_id=?`).get(chat))
         .toEqual({ award_cards: 1, weekly_report: 0, title_posts: 1, quest_posts: 1 });
 
@@ -496,19 +494,15 @@ describe('dashboard achievements access', () => {
         expect((await notify(env, cookie, chat, body)).status).toBe(400);
       }
       expect((await notify(env, cookie, chat, { weeklyReport: false }, 'GET')).status).toBe(405);
-      expect(sqlite.prepare(`SELECT COALESCE(weekly_report,1) AS weekly_report,
-        COALESCE(title_posts,award_cards) AS title_posts,
-        COALESCE(quest_posts,award_cards) AS quest_posts
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts
         FROM achievement_groups WHERE chat_id=?`)
-        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+        .get(chat)).toEqual({ weekly_report: null, title_posts: null, quest_posts: null });
 
       sqlite.prepare('UPDATE achievement_groups SET enabled=0 WHERE chat_id=?').run(chat);
       expect((await notify(env, cookie, chat, { weeklyReport: false })).status).toBe(409);
-      expect(sqlite.prepare(`SELECT COALESCE(weekly_report,1) AS weekly_report,
-        COALESCE(title_posts,award_cards) AS title_posts,
-        COALESCE(quest_posts,award_cards) AS quest_posts
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts
         FROM achievement_groups WHERE chat_id=?`)
-        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+        .get(chat)).toEqual({ weekly_report: null, title_posts: null, quest_posts: null });
     });
 
     it('resets pending scheduler due times when notification switches are enabled', async () => {
