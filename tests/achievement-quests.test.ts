@@ -268,6 +268,145 @@ describe('weekly quest job', () => {
       .toEqual([{ post_state: 'sent', telegram_message_id: 322 }]);
   });
 
+  it('keeps a title retry pending when titles are re-enabled between claim and checks', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.write(week1, people[0], 100);
+    f.verify(week1);
+    let titles = 0;
+    let quests = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/getChatMember')) {
+        return Response.json({ ok: true, result: { status: 'member' } });
+      }
+      if (JSON.parse(String(init?.body)).text.startsWith('🏆')) {
+        titles++;
+        if (titles === 1) {
+          return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
+            { status: 429 });
+        }
+        return Response.json({ ok: true, result: { message_id: 321 } });
+      }
+      quests++;
+      return Response.json({ ok: true, result: { message_id: 322 } });
+    });
+    const time = ceremonyTime(week1);
+    await titleStep(f.env, new Date(time * 1000));
+    expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'retry' }]);
+    await setTitlePosts(f.db, chat, false);
+
+    // Simulate titlePosts being enabled immediately after the failed claim UPDATE returns.
+    const prepare = f.db.prepare.bind(f.db);
+    let flipped = false;
+    const wrap = (target: any, sql: string): any => new Proxy(target, {
+      get(object: any, property: PropertyKey, receiver: any) {
+        if (property === 'bind') return (...args: unknown[]) => wrap(object.bind(...args), sql);
+        if (property === 'run') {
+          return async () => {
+            const result = await object.run();
+            if (!flipped && sql.includes("UPDATE achievement_title_ceremonies SET state='sending'")) {
+              flipped = true;
+              await setTitlePosts(f.db, chat, true);
+            }
+            return result;
+          };
+        }
+        const value = Reflect.get(object, property, receiver);
+        return typeof value === 'function' ? value.bind(object) : value;
+      },
+    });
+    const racingEnv = {
+      ...f.env,
+      DB: {
+        ...f.db,
+        prepare: (sql: string) => {
+          const statement = prepare(sql);
+          return sql.includes("UPDATE achievement_title_ceremonies SET state='sending'")
+            ? wrap(statement, sql) : statement;
+        },
+      },
+    } as Env;
+
+    await titleStep(racingEnv, new Date((time + 600) * 1000));
+    expect(flipped).toBe(true);
+    expect({ titles, quests }).toEqual({ titles: 1, quests: 0 });
+    expect(f.rows('SELECT state FROM achievement_title_ceremonies')).toEqual([{ state: 'retry' }]);
+    await titleStep(f.env, new Date((time + 900) * 1000));
+    expect({ titles, quests }).toEqual({ titles: 2, quests: 1 });
+    expect(f.rows('SELECT state,telegram_message_id FROM achievement_title_ceremonies'))
+      .toEqual([{ state: 'sent', telegram_message_id: 321 }]);
+    expect(f.rows('SELECT post_state,telegram_message_id FROM achievement_quests'))
+      .toEqual([{ post_state: 'sent', telegram_message_id: 322 }]);
+  });
+
+  it('keeps a quest retry pending when quests are re-enabled between claim and checks', async () => {
+    const f = fixture();
+    await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
+    f.busyWeek(week1);
+    f.write(week1, people[0], 100);
+    f.verify(week1);
+    let quests = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/getChatMember')) {
+        return Response.json({ ok: true, result: { status: 'member' } });
+      }
+      if (JSON.parse(String(init?.body)).text.startsWith('🏆')) {
+        return Response.json({ ok: true, result: { message_id: 321 } });
+      }
+      quests++;
+      if (quests === 1) {
+        return Response.json({ ok: false, error_code: 429, parameters: { retry_after: 600 } },
+          { status: 429 });
+      }
+      return Response.json({ ok: true, result: { message_id: 322 } });
+    });
+    const time = ceremonyTime(week1);
+    await titleStep(f.env, new Date(time * 1000));
+    expect(f.rows('SELECT post_state FROM achievement_quests')).toEqual([{ post_state: 'retry' }]);
+    await setQuestPosts(f.db, chat, false);
+
+    const prepare = f.db.prepare.bind(f.db);
+    let flipped = false;
+    const wrap = (target: any, sql: string): any => new Proxy(target, {
+      get(object: any, property: PropertyKey, receiver: any) {
+        if (property === 'bind') return (...args: unknown[]) => wrap(object.bind(...args), sql);
+        if (property === 'run') {
+          return async () => {
+            const result = await object.run();
+            if (!flipped && sql.includes("UPDATE achievement_quests SET post_state='sending'")) {
+              flipped = true;
+              await setQuestPosts(f.db, chat, true);
+            }
+            return result;
+          };
+        }
+        const value = Reflect.get(object, property, receiver);
+        return typeof value === 'function' ? value.bind(object) : value;
+      },
+    });
+    const racingEnv = {
+      ...f.env,
+      DB: {
+        ...f.db,
+        prepare: (sql: string) => {
+          const statement = prepare(sql);
+          return sql.includes("UPDATE achievement_quests SET post_state='sending'")
+            ? wrap(statement, sql) : statement;
+        },
+      },
+    } as Env;
+
+    await titleStep(racingEnv, new Date((time + 600) * 1000));
+    expect(flipped).toBe(true);
+    expect(quests).toBe(1);
+    expect(f.rows('SELECT post_state FROM achievement_quests')).toEqual([{ post_state: 'retry' }]);
+    await titleStep(f.env, new Date((time + 900) * 1000));
+    expect(quests).toBe(2);
+    expect(f.rows('SELECT post_state,telegram_message_id FROM achievement_quests'))
+      .toEqual([{ post_state: 'sent', telegram_message_id: 322 }]);
+  });
+
   it('does not overtake an unresolved title or postpone its rate-limit retry', async () => {
     const f = fixture();
     await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));

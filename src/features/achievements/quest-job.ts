@@ -154,19 +154,22 @@ async function sendQuest(env: Env, chat: number, week: string, generation: strin
   const claim = await env.DB.prepare(`UPDATE achievement_quests SET post_state='sending'
     WHERE chat_id=? AND week=? AND post_state IN ('ready','retry') AND ${postGuard}`).bind(chat, week).run();
   if (!claim.meta.changes) {
-    // Do not progress while another sender owns this generation, even if the switch is off.
-    const pending = await env.DB.prepare(`SELECT 1 FROM achievement_quests q
-      WHERE q.chat_id=? AND q.week=? AND q.post_state='sending' AND q.generation=?
-        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=q.chat_id
-          AND g.enabled=1 AND g.generation=q.generation)`).bind(chat, week, generation).first();
-    if (pending) return now + SHORT_LEASE;
-    // Release a due retry while quest posts are off so enabling them wakes it immediately.
-    await env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
-      WHERE chat_id=? AND post_state='retry' AND generation=?
-        AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
-          AND g.enabled=1 AND g.generation=? AND COALESCE(g.quest_posts,g.award_cards)=0)`)
-      .bind(chat, generation, generation).run();
-    return null;
+    // Keep the disabled-retry release and pending decision in one D1 transaction:
+    // a concurrent switch change must not make an enabled retry look completed.
+    const [, pending] = await env.DB.batch([
+      env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
+        WHERE chat_id=? AND post_state='retry' AND generation=?
+          AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
+            AND g.enabled=1 AND g.generation=? AND COALESCE(g.quest_posts,g.award_cards)=0)`)
+        .bind(chat, generation, generation),
+      env.DB.prepare(`SELECT 1 FROM achievement_quests q
+        JOIN achievement_groups g ON g.chat_id=q.chat_id
+        WHERE q.chat_id=? AND q.week=? AND q.generation=? AND g.enabled=1 AND g.generation=q.generation
+          AND (q.post_state='sending' OR q.post_state='retry'
+            OR (COALESCE(g.quest_posts,g.award_cards)=1 AND q.post_state='ready'))`)
+        .bind(chat, week, generation),
+    ]);
+    return pending.results.length ? now + SHORT_LEASE : null;
   }
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
     WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)
