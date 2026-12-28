@@ -1157,7 +1157,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       achievementRequestId: 0,
       achievementPending: 0,
       achievementChatId: null,
-      achievementSaving: false,
+      achievementSaving: {},
       currentActivity: null,
       leaderMetric: 'messages',
       peoplePage: 1,
@@ -2366,13 +2366,32 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       return card;
     }
 
+    function achievementSaveOwner(chatId) {
+      return state.achievementSaving && typeof state.achievementSaving === 'object'
+        ? state.achievementSaving[chatId] : null;
+    }
+
+    function beginAchievementSave(chatId) {
+      if (!state.achievementSaving || typeof state.achievementSaving !== 'object') state.achievementSaving = {};
+      if (state.achievementSaving[chatId]) return null;
+      const owner = { chatId };
+      state.achievementSaving[chatId] = owner;
+      return owner;
+    }
+
+    function finishAchievementSave(chatId, owner) {
+      if (achievementSaveOwner(chatId) !== owner) return false;
+      delete state.achievementSaving[chatId];
+      return true;
+    }
+
     async function saveChatAchievements(enabled, input, chatId) {
-      if (state.achievementSaving) {
+      const owner = beginAchievementSave(chatId);
+      if (!owner) {
         input.checked = !enabled;
         return;
       }
       const status = document.getElementById('achievementStatus');
-      state.achievementSaving = true;
       input.disabled = true;
       status.textContent = ${js('Сохранение...')};
       try {
@@ -2381,19 +2400,20 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled })
         });
+        if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         if (res.status === 401) {
           redirectToLogin();
           return;
         }
         if (!res.ok) throw new Error('achievement settings unavailable');
-        state.achievementSaving = false;
         await loadAchievements();
       } catch {
+        if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
         status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
       } finally {
-        state.achievementSaving = false;
-        input.disabled = false;
+        const owned = finishAchievementSave(chatId, owner);
+        if (owned && chatId === state.chatId) input.disabled = false;
       }
     }
 
@@ -2425,12 +2445,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     async function saveChatAchievementNotification(key, enabled, input, chatId) {
-      if (state.achievementSaving) {
+      const owner = beginAchievementSave(chatId);
+      if (!owner) {
         input.checked = !enabled;
         return;
       }
       const status = document.getElementById('achievementStatus');
-      state.achievementSaving = true;
       input.disabled = true;
       status.textContent = ${js('Сохранение...')};
       try {
@@ -2439,19 +2459,20 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [key]: enabled })
         });
+        if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         if (res.status === 401) {
           redirectToLogin();
           return;
         }
         if (!res.ok) throw new Error('achievement notifications unavailable');
-        state.achievementSaving = false;
         await loadAchievements();
       } catch {
+        if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
         status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
       } finally {
-        state.achievementSaving = false;
-        input.disabled = false;
+        const owned = finishAchievementSave(chatId, owner);
+        if (owned && chatId === state.chatId) input.disabled = false;
       }
     }
 
@@ -2497,7 +2518,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     async function loadAchievements(background = false) {
       const chatId = document.getElementById('chatSelect').value || state.chatId;
       if (!chatId || state.view !== 'achievements') return;
-      if (background && (document.hidden || state.achievementPending || state.achievementSaving)) return;
+      if (background && (document.hidden || state.achievementPending || achievementSaveOwner(chatId))) return;
       const requestId = ++state.achievementRequestId;
       state.achievementPending = requestId;
       const status = document.getElementById('achievementStatus');
@@ -2529,7 +2550,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (!res.ok) throw new Error('achievement album unavailable');
         const album = await res.json();
         if (requestId !== state.achievementRequestId) return;
-        if (background && state.achievementSaving) return;
+        if (background && achievementSaveOwner(chatId)) return;
         renderAchievements(album, chatId);
         state.achievementChatId = chatId;
         status.textContent = '';

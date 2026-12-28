@@ -62,9 +62,11 @@ async function processGroup(
   }
   const state = result.status === 'retry' ? 'ready' : result.status;
   const next = result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : nextWeek;
+  // A notification toggle cannot erase a response from an already-dispatched request.
+  // Group cancellation changes sending to cancelled first, so it still wins this CAS.
   await env.DB.prepare(`UPDATE achievement_reports SET state=?,telegram_message_id=?,next_send_at=?
-    WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`)
-    .bind(state, result.status === 'sent' ? result.messageId : null, next, chat, week, generation).run();
+    WHERE chat_id=? AND week=? AND state='sending'`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, next, chat, week).run();
   return next;
 }
 

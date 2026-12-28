@@ -149,11 +149,28 @@ const postGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=ac
 
 async function sendQuest(env: Env, chat: number, week: string, generation: string, now: number) {
   const quest = await getQuest(env.DB, chat, week);
-  if (!quest || quest.post_state !== 'ready' || quest.generation !== generation) return null;
+  if (!quest || !['ready', 'retry', 'sending'].includes(quest.post_state) || quest.generation !== generation) return null;
   const text = await render(env.DB, quest);
   const claim = await env.DB.prepare(`UPDATE achievement_quests SET post_state='sending'
-    WHERE chat_id=? AND week=? AND post_state='ready' AND ${postGuard}`).bind(chat, week).run();
-  if (!claim.meta.changes) return null;
+    WHERE chat_id=? AND week=? AND post_state IN ('ready','retry') AND ${postGuard}`).bind(chat, week).run();
+  if (!claim.meta.changes) {
+    // Keep the disabled-retry release and pending decision in one D1 transaction:
+    // a concurrent switch change must not make an enabled retry look completed.
+    const [, pending] = await env.DB.batch([
+      env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
+        WHERE chat_id=? AND post_state='retry' AND generation=?
+          AND EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
+            AND g.enabled=1 AND g.generation=? AND COALESCE(g.quest_posts,g.award_cards)=0)`)
+        .bind(chat, generation, generation),
+      env.DB.prepare(`SELECT 1 FROM achievement_quests q
+        JOIN achievement_groups g ON g.chat_id=q.chat_id
+        WHERE q.chat_id=? AND q.week=? AND q.generation=? AND g.enabled=1 AND g.generation=q.generation
+          AND (q.post_state='sending' OR q.post_state='retry'
+            OR (COALESCE(g.quest_posts,g.award_cards)=1 AND q.post_state='ready'))`)
+        .bind(chat, week, generation),
+    ]);
+    return pending.results.length ? now + SHORT_LEASE : null;
+  }
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
     WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)
     .bind(chat, generation).first();
@@ -163,10 +180,13 @@ async function sendQuest(env: Env, chat: number, week: string, generation: strin
     return null;
   }
   const result = await sendText(env, chat, text, []);
-  const state = result.status === 'retry' ? 'ready' : result.status;
+  const state = result.status;
+  // Notification changes do not invalidate a dispatched answer, but pause+resume changes generation.
+  // Only the sending-state owner from the same generation may complete this post.
   await env.DB.prepare(`UPDATE achievement_quests SET post_state=?,telegram_message_id=?,next_check=?
-    WHERE chat_id=? AND week=? AND post_state='sending' AND ${postGuard}`)
-    .bind(state, result.status === 'sent' ? result.messageId : null, now + QUEST_REFRESH, chat, week).run();
+    WHERE chat_id=? AND week=? AND post_state='sending' AND ${activeGroup}`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, now + QUEST_REFRESH, chat, week,
+      chat, generation).run();
   if (result.status !== 'sent') console.warn({ event: 'quest_post', status: result.status });
   return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
 }

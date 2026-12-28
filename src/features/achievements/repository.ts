@@ -83,6 +83,8 @@ export function pauseGroupDependents(db: D1Database, chatId: number, generation?
       WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at>0)` + guard).bind(...params),
     db.prepare(`UPDATE achievement_reports SET state='cancelled'
       WHERE chat_id=? AND state IN ('ready','sending')` + guard).bind(...params),
+    db.prepare(`UPDATE achievement_title_ceremonies SET state='cancelled'
+      WHERE chat_id=? AND state IN ('ready','sending','retry')` + guard).bind(...params),
   ];
 }
 
@@ -215,6 +217,13 @@ export async function updateGroupNotifications(
   db: D1Database, chat: number, patch: GroupNotificationPatch,
 ): Promise<GroupSettings | null> {
   const statements: D1PreparedStatement[] = [materializeGroupNotifications(db, chat, true)];
+  // A durable 429 alone blocks a settings wake-up; ordinary ready work must wake immediately.
+  const titleRetryPending = `EXISTS (SELECT 1 FROM achievement_title_ceremonies
+    WHERE chat_id=achievement_groups.chat_id AND state='retry') OR EXISTS (
+    SELECT 1 FROM achievement_quests WHERE chat_id=achievement_groups.chat_id AND post_state='retry'
+      AND generation=achievement_groups.generation)`;
+  const wakeTitles = `,next_title_check=CASE WHEN ${titleRetryPending}
+    THEN next_title_check ELSE 0 END`;
   if (patch.awardCards !== undefined) {
     statements.push(...awardCardStatements(db, chat, patch.awardCards, true));
   }
@@ -224,12 +233,12 @@ export async function updateGroupNotifications(
       .bind(Number(patch.weeklyReport), chat));
   }
   if (patch.titlePosts !== undefined) {
-    statements.push(db.prepare(`UPDATE achievement_groups SET title_posts=?${patch.titlePosts ? ',next_title_check=0' : ''}
+    statements.push(db.prepare(`UPDATE achievement_groups SET title_posts=?${patch.titlePosts ? wakeTitles : ''}
       WHERE chat_id=? AND enabled=1`)
       .bind(Number(patch.titlePosts), chat));
   }
   if (patch.questPosts !== undefined) {
-    statements.push(db.prepare(`UPDATE achievement_groups SET quest_posts=?${patch.questPosts ? ',next_title_check=0' : ''}
+    statements.push(db.prepare(`UPDATE achievement_groups SET quest_posts=?${patch.questPosts ? wakeTitles : ''}
       WHERE chat_id=? AND enabled=1`)
       .bind(Number(patch.questPosts), chat));
   }
