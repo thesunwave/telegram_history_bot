@@ -118,8 +118,16 @@ describe('achievement job delivery', () => {
     expect(warn).toHaveBeenCalledWith('Album evaluation deferred', { op: 'achievementAlbum', errorClass: 'TypeError' });
   });
 
-  it('skips the weekly photo when weekly reports are off while still recording the week', async () => {
+  it('records the week even when weekly reports are off, without sending the photo', async () => {
     const { env, dispatch, rows, sqlite } = await setup();
+    sqlite.prepare('DELETE FROM achievement_reports').run();
+    const original = vi.mocked(evaluateWeek).getMockImplementation()!;
+    vi.mocked(evaluateWeek).mockImplementationOnce(async (envArg, chatArg, weekArg) => {
+      const report = await original(envArg, chatArg, weekArg);
+      sqlite.prepare(`INSERT OR REPLACE INTO achievement_reports(chat_id,week,state,report_json)
+        VALUES (?,?, 'ready', '{}')`).run(chatArg, weekArg);
+      return report;
+    });
     sqlite.prepare('UPDATE achievement_groups SET weekly_report=0').run();
     const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected send'));
     await runAchievementJobs(env, dispatch);
@@ -136,5 +144,17 @@ describe('achievement job delivery', () => {
     await runAchievementJobs(env, dispatch);
     expect(send).toHaveBeenCalledTimes(1);
     expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'sent' }]);
+  });
+
+  it('cancels the weekly photo when weekly reports are turned off while rendering', async () => {
+    const { env, dispatch, rows, sqlite } = await setup();
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected send'));
+    vi.spyOn(CardCanvas.prototype, 'png').mockImplementationOnce(async () => {
+      sqlite.prepare('UPDATE achievement_groups SET weekly_report=0').run();
+      return new Uint8Array(0);
+    });
+    await runAchievementJobs(env, dispatch);
+    expect(send).not.toHaveBeenCalled();
+    expect(rows('SELECT state FROM achievement_reports')).toEqual([{ state: 'ready' }]);
   });
 });

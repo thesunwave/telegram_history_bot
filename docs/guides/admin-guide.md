@@ -37,8 +37,9 @@ Set `ADMIN_BASIC_USER` as a Worker variable. The password should stay in secrets
    in `/admin/installations`.
    The same view (and the group's `/achievements` menu) has separate switches for badge
    cards and announcements, the weekly card, weekly titles, and weekly quests. Turning a
-   notification off suppresses only that message type; achievement scoring, albums, and
-   the underlying weekly report and title assignment continue.
+   notification off does not pause achievement scoring, albums, the underlying weekly
+   report, or title assignment. Turning off weekly quests also prevents a new quest from
+   opening that week; weekly titles are still assigned but their ceremony is not posted.
 6. In **"Ритм участников"**, any verified member of the selected chat can compare each
    participant's typical activity by weekday and by **night, morning, day, and evening** (UTC).
    Select a participant to see the same qualitative pattern by date. The view uses only

@@ -438,8 +438,9 @@ describe('dashboard achievements access', () => {
     }
 
     function adminTelegram() {
-      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
         if (String(url).endsWith('/getChatMember')) {
+          expect(JSON.parse(String(init?.body))).toEqual({ chat_id: chat, user_id: viewer });
           return Response.json({ ok: true, result: { status: 'administrator' } });
         }
         return new Response('unexpected Telegram call', { status: 500 });
@@ -498,6 +499,8 @@ describe('dashboard achievements access', () => {
 
       sqlite.prepare('UPDATE achievement_groups SET enabled=0 WHERE chat_id=?').run(chat);
       expect((await notify(env, cookie, chat, { weeklyReport: false })).status).toBe(409);
+      expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
+        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
     });
   });
 });

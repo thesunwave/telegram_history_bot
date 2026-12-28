@@ -35,11 +35,9 @@ async function processGroup(
   // A persisted reservation represents an ambiguous delivery after a crash.
   // Only an explicit transport refusal can safely return it to the ready state.
   const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
-    AND enabled=1 AND generation=? AND start_day<=achievement_reports.week)`;
-  const claimGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
     AND enabled=1 AND weekly_report=1 AND generation=? AND start_day<=achievement_reports.week)`;
   const claim = await env.DB.prepare(`UPDATE achievement_reports SET state='sending'
-    WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${claimGuard}`)
+    WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${groupGuard}`)
     .bind(chat, week, now, generation).run();
   if (!claim.meta.changes) {
     const row = await env.DB.prepare('SELECT state,next_send_at FROM achievement_reports WHERE chat_id=? AND week=?')
@@ -52,6 +50,16 @@ async function processGroup(
   const stillReserved = async () => Boolean(await env.DB.prepare(`SELECT 1 FROM achievement_reports
     WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`).bind(chat, week, generation).first());
   const result = await sendWeeklyPhoto(env, chat, report, count, stillReserved);
+  if (result.status === 'cancelled') {
+    // Only a weekly-report opt-out cancels a live reservation without a group pause.
+    // Release it so re-enabling the switch does not leave the row stuck in 'sending'.
+    await env.DB.prepare(`UPDATE achievement_reports SET state='ready',telegram_message_id=NULL,next_send_at=0
+      WHERE chat_id=? AND week=? AND state='sending'
+        AND EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1
+          AND weekly_report=0 AND generation=?)`)
+      .bind(chat, week, chat, generation).run();
+    return nextWeek;
+  }
   const state = result.status === 'retry' ? 'ready' : result.status;
   const next = result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : nextWeek;
   await env.DB.prepare(`UPDATE achievement_reports SET state=?,telegram_message_id=?,next_send_at=?

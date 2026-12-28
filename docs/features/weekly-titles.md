@@ -1,7 +1,7 @@
 # Weekly rotating titles
 
 Every Monday at 07:00 UTC (10:00 Moscow) the bot crowns the closed week (Monday to Sunday, UTC days,
-which equals 03:00–03:00 Moscow). When award cards are on and at least one title changes hands or is held,
+which equals 03:00–03:00 Moscow). When weekly-title posts are on and at least one title changes hands or is held,
 it posts one ceremony message in the group.
 
 ## Titles

@@ -144,11 +144,14 @@ async function groupAction(
   } else if (action === 'cards-on' || action === 'cards-off') {
     await setAwardCards(env.DB, group, action === 'cards-on');
   } else if (action === 'weekly-on' || action === 'weekly-off') {
-    await setWeeklyReport(env.DB, group, action === 'weekly-on');
+    const updated = await setWeeklyReport(env.DB, group, action === 'weekly-on');
+    if (!updated?.enabled) return { text: 'Сначала включите достижения.' };
   } else if (action === 'titles-on' || action === 'titles-off') {
-    await setTitlePosts(env.DB, group, action === 'titles-on');
+    const updated = await setTitlePosts(env.DB, group, action === 'titles-on');
+    if (!updated?.enabled) return { text: 'Сначала включите достижения.' };
   } else if (action === 'quests-on' || action === 'quests-off') {
-    await setQuestPosts(env.DB, group, action === 'quests-on');
+    const updated = await setQuestPosts(env.DB, group, action === 'quests-on');
+    if (!updated?.enabled) return { text: 'Сначала включите достижения.' };
   } else if (action === 'spicy-on' || action === 'spicy-off') {
     await setSpicyTitles(env.DB, group, action === 'spicy-on');
   } else if (action === 'group-social' || action === 'group-unsocial') {

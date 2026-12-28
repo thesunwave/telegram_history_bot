@@ -243,6 +243,10 @@ describe('Telegram achievement collections', () => {
     await handleAchievementUpdate(env, forward('ach:quests-off:' + group, group));
     expect(database.rows('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups'))
       .toEqual([{ weekly_report: 0, title_posts: 0, quest_posts: 0 }]);
+    await handleAchievementUpdate(env, forward('ach:off:' + group, group));
+    await handleAchievementUpdate(env, forward('ach:weekly-on:' + group, group));
+    expect(database.rows('SELECT enabled,weekly_report,title_posts,quest_posts FROM achievement_groups'))
+      .toEqual([{ enabled: 0, weekly_report: 0, title_posts: 0, quest_posts: 0 }]);
   });
 
   it('shows current counters in the collection, refreshes them for a member and includes them in the badge caption', async () => {

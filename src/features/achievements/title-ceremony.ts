@@ -174,11 +174,18 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
   const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
     WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
   if (!claim.meta.changes) return null;
+  const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND title_posts=1 AND generation=?`).bind(chat, generation).first();
+  if (!stillEnabled) {
+    await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='muted'
+      WHERE chat_id=? AND week=? AND state='sending'`).bind(chat, week).run();
+    return null;
+  }
   const result = await sendText(env, chat, text, entities);
   const state = result.status === 'retry' ? 'ready' : result.status;
   await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state=?,telegram_message_id=?
-    WHERE chat_id=? AND week=? AND state='sending'`)
-    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week).run();
+    WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week, generation).run();
   if (result.status !== 'sent') console.warn({ event: 'title_ceremony', status: result.status });
   return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
 }

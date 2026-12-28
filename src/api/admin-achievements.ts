@@ -1,8 +1,8 @@
 import type { Env } from '../core/env';
 import { Logger } from '../core/logger';
 import {
-  getEnrollment, getGroup, groupNotifications, listAwards, setAwardCards, setQuestPosts, setTitlePosts,
-  setWeeklyReport, type Award, type GroupNotifications,
+  getEnrollment, getGroup, groupNotifications, listAwards, updateGroupNotifications, type Award,
+  type GroupNotificationPatch, type GroupNotifications,
 } from '../features/achievements/repository';
 import { mondayOf } from '../features/achievements/calendar';
 import { GROUP_BADGES, PERSONAL_BADGES, type Badge } from '../features/achievements/rules';
@@ -113,7 +113,7 @@ export async function getAdminAchievements(env: Env, chat: number, viewer: numbe
 
 export const ACHIEVEMENT_NOTIFICATION_FIELDS = ['awardCards', 'weeklyReport', 'titlePosts', 'questPosts'] as const;
 export type AchievementNotificationField = typeof ACHIEVEMENT_NOTIFICATION_FIELDS[number];
-export type AchievementNotificationPatch = Partial<Record<AchievementNotificationField, boolean>>;
+export type AchievementNotificationPatch = GroupNotificationPatch;
 
 /** Validate a strict partial update; unknown keys and non-boolean values are rejected. */
 export function parseAchievementNotificationPatch(input: unknown): AchievementNotificationPatch | null {
@@ -134,13 +134,9 @@ export async function updateAdminAchievementNotifications(
   chat: number,
   patch: AchievementNotificationPatch,
 ): Promise<{ ok: true; notifications: GroupNotifications } | { ok: false; status: number; error: string }> {
-  const group = await getGroup(env.DB, chat);
+  const group = await updateGroupNotifications(env.DB, chat, patch);
   if (!group?.enabled) return { ok: false, status: 409, error: 'Сначала включите достижения в чате.' };
-  if (patch.awardCards !== undefined) await setAwardCards(env.DB, chat, patch.awardCards);
-  if (patch.weeklyReport !== undefined) await setWeeklyReport(env.DB, chat, patch.weeklyReport);
-  if (patch.titlePosts !== undefined) await setTitlePosts(env.DB, chat, patch.titlePosts);
-  if (patch.questPosts !== undefined) await setQuestPosts(env.DB, chat, patch.questPosts);
-  return { ok: true, notifications: groupNotifications(await getGroup(env.DB, chat)) };
+  return { ok: true, notifications: groupNotifications(group) };
 }
 
 /** Show any group member the badges another member has earned. Progress and the secret poster stay private. */

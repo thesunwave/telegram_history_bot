@@ -65,6 +65,10 @@ async function render(db: D1Database, quest: QuestRow) {
 
 async function editQuest(env: Env, quest: QuestRow) {
   if (quest.post_state !== 'sent' || !quest.telegram_message_id) return;
+  const allowed = await env.DB.prepare(`SELECT 1 FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`)
+    .bind(quest.chat_id, quest.generation).first();
+  if (!allowed) return;
   try {
     await callTelegram(env, 'editMessageText', {
       chat_id: quest.chat_id, message_id: quest.telegram_message_id, text: await render(env.DB, quest),
@@ -76,6 +80,8 @@ async function editQuest(env: Env, quest: QuestRow) {
 }
 
 const activeGroup = 'EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?)';
+const activeQuestPosts = `EXISTS (SELECT 1 FROM achievement_groups
+  WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?)`;
 
 /**
  * Settle a closed week's quest from its verified statistics. A quest that reached its target in the
@@ -104,6 +110,10 @@ export async function closeQuest(env: Env, chat: number, week: string, generatio
 /** One reply to the quest message. Sent after the state change, so it is never replayed. */
 async function celebrate(env: Env, quest: QuestRow) {
   if (quest.post_state !== 'sent') return;
+  const allowed = await env.DB.prepare(`SELECT 1 FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`)
+    .bind(quest.chat_id, quest.generation).first();
+  if (!allowed) return;
   const reply = await sendText(env, quest.chat_id, doneReply(quest), [], quest.telegram_message_id ? {
     reply_parameters: { message_id: quest.telegram_message_id, allow_sending_without_reply: true },
   } : {});
@@ -127,7 +137,7 @@ export async function startQuest(env: Env, chat: number, week: string, generatio
     const carried = await carriedStreak(env.DB, chat, week, generation);
     await env.DB.prepare(`INSERT OR IGNORE INTO achievement_quests
       (chat_id,week,quest_id,generation,target,baseline,progress,carried,post_state)
-      SELECT ?,?,?,?,?,?,?,?,'ready' WHERE ${activeGroup}`)
+      SELECT ?,?,?,?,?,?,?,?,'ready' WHERE ${activeQuestPosts}`)
       .bind(chat, week, pick.quest_id, generation, pick.target, pick.baseline,
         Math.min(rule.measure(current), pick.target - 1), carried, chat, generation).run();
   }
@@ -144,10 +154,17 @@ async function sendQuest(env: Env, chat: number, week: string, generation: strin
   const claim = await env.DB.prepare(`UPDATE achievement_quests SET post_state='sending'
     WHERE chat_id=? AND week=? AND post_state='ready' AND ${postGuard}`).bind(chat, week).run();
   if (!claim.meta.changes) return null;
+  const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`).bind(chat, generation).first();
+  if (!stillEnabled) {
+    await env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
+      WHERE chat_id=? AND week=? AND post_state='sending'`).bind(chat, week).run();
+    return null;
+  }
   const result = await sendText(env, chat, text, []);
   const state = result.status === 'retry' ? 'ready' : result.status;
   await env.DB.prepare(`UPDATE achievement_quests SET post_state=?,telegram_message_id=?,next_check=?
-    WHERE chat_id=? AND week=? AND post_state='sending'`)
+    WHERE chat_id=? AND week=? AND post_state='sending' AND ${postGuard}`)
     .bind(state, result.status === 'sent' ? result.messageId : null, now + QUEST_REFRESH, chat, week).run();
   if (result.status !== 'sent') console.warn({ event: 'quest_post', status: result.status });
   return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
