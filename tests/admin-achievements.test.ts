@@ -416,4 +416,109 @@ describe('dashboard achievements access', () => {
       expect(state()).toEqual({ enabled: 1 });
     });
   });
+
+  describe('chat achievement notification settings', () => {
+    const notificationsPath = '/admin/api/achievements/notifications?chatId=';
+
+    function notify(
+      env: Env,
+      cookie: string | null,
+      chatId: number,
+      body: unknown,
+      method = 'POST',
+    ) {
+      const headers: Record<string, string> = {};
+      if (cookie) headers.Cookie = cookie;
+      if (method === 'POST') headers['Content-Type'] = 'application/json';
+      return handleAdminRequest(new Request('https://example.test' + notificationsPath + chatId, {
+        method,
+        headers,
+        body: method === 'POST' ? JSON.stringify(body) : undefined,
+      }), env);
+    }
+
+    function adminTelegram() {
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/getChatMember')) {
+          expect(JSON.parse(String(init?.body))).toEqual({ chat_id: chat, user_id: viewer });
+          return Response.json({ ok: true, result: { status: 'administrator' } });
+        }
+        return new Response('unexpected Telegram call', { status: 500 });
+      }));
+    }
+
+    it('returns defaults and lets an administrator update each notification switch', async () => {
+      const { env, sqlite, request, cookie } = await fixture();
+      membership('member');
+      const memberView = await (await request('chatId=' + chat)).json() as {
+        group: { notifications: Record<string, boolean> };
+      };
+      expect(memberView.group.notifications).toEqual({
+        awardCards: true, weeklyReport: true, titlePosts: true, questPosts: true,
+      });
+
+      adminTelegram();
+      const weekly = await notify(env, cookie, chat, { weeklyReport: false });
+      expect(weekly.status).toBe(200);
+      expect(await weekly.json()).toEqual({ ok: true, notifications: {
+        awardCards: true, weeklyReport: false, titlePosts: true, questPosts: true,
+      } });
+      expect(sqlite.prepare(`SELECT award_cards,weekly_report,title_posts,quest_posts
+        FROM achievement_groups WHERE chat_id=?`).get(chat))
+        .toEqual({ award_cards: 1, weekly_report: 0, title_posts: 1, quest_posts: 1 });
+
+      const rest = await notify(env, cookie, chat, {
+        awardCards: false, titlePosts: false, questPosts: false,
+      });
+      expect(rest.status).toBe(200);
+      expect(await rest.json()).toEqual({ ok: true, notifications: {
+        awardCards: false, weeklyReport: false, titlePosts: false, questPosts: false,
+      } });
+      membership('administrator');
+      const adminView = await (await request('chatId=' + chat)).json() as {
+        group: { notifications: Record<string, boolean> };
+      };
+      expect(adminView.group.notifications).toEqual({
+        awardCards: false, weeklyReport: false, titlePosts: false, questPosts: false,
+      });
+    });
+
+    it('rejects non-admin, anonymous and malformed notification updates', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      membership('member');
+      expect((await notify(env, cookie, chat, { weeklyReport: false })).status).toBe(403);
+      expect((await notify(env, null, chat, { weeklyReport: false })).status).toBe(401);
+
+      adminTelegram();
+      for (const body of [{}, { weeklyReport: 'no' }, { unknown: true }, { weeklyReport: false, unknown: 1 }]) {
+        expect((await notify(env, cookie, chat, body)).status).toBe(400);
+      }
+      expect((await notify(env, cookie, chat, { weeklyReport: false }, 'GET')).status).toBe(405);
+      expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
+        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+
+      sqlite.prepare('UPDATE achievement_groups SET enabled=0 WHERE chat_id=?').run(chat);
+      expect((await notify(env, cookie, chat, { weeklyReport: false })).status).toBe(409);
+      expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
+        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+    });
+
+    it('resets pending scheduler due times when notification switches are enabled', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      adminTelegram();
+      sqlite.prepare(`UPDATE achievement_groups SET weekly_report=0,title_posts=0,quest_posts=0,
+        next_report_check=999,next_title_check=999 WHERE chat_id=?`).run(chat);
+
+      const response = await notify(env, cookie, chat, {
+        weeklyReport: true, titlePosts: true, questPosts: true,
+      });
+      expect(response.status).toBe(200);
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts,
+        next_report_check,next_title_check FROM achievement_groups WHERE chat_id=?`).get(chat))
+        .toEqual({
+          weekly_report: 1, title_posts: 1, quest_posts: 1,
+          next_report_check: 0, next_title_check: 0,
+        });
+    });
+  });
 });

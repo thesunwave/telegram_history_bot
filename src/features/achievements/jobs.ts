@@ -18,16 +18,24 @@ function midnight(day: string): number {
   return Date.parse(day + 'T00:00:00Z') / 1000;
 }
 
-async function processGroup(env: Env, chat: number, generation: string, week: string, now: number): Promise<number> {
+async function processGroup(
+  env: Env,
+  chat: number,
+  generation: string,
+  week: string,
+  now: number,
+  weeklyReport: boolean,
+): Promise<number> {
   const nextWeek = midnight(shiftDay(week, 14));
   const report = await evaluateWeek(env, chat, week);
   if (!report) return now + 6 * HOUR;
-  if (!report.messages) return nextWeek;
+  // The report row still records the closed week for titles and quests when its photo is off.
+  if (!report.messages || !weeklyReport) return nextWeek;
   const count = (await listAwards(env.DB, chat)).length;
   // A persisted reservation represents an ambiguous delivery after a crash.
   // Only an explicit transport refusal can safely return it to the ready state.
   const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
-    AND enabled=1 AND generation=? AND start_day<=achievement_reports.week)`;
+    AND enabled=1 AND weekly_report=1 AND generation=? AND start_day<=achievement_reports.week)`;
   const claim = await env.DB.prepare(`UPDATE achievement_reports SET state='sending'
     WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${groupGuard}`)
     .bind(chat, week, now, generation).run();
@@ -42,6 +50,16 @@ async function processGroup(env: Env, chat: number, generation: string, week: st
   const stillReserved = async () => Boolean(await env.DB.prepare(`SELECT 1 FROM achievement_reports
     WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`).bind(chat, week, generation).first());
   const result = await sendWeeklyPhoto(env, chat, report, count, stillReserved);
+  if (result.status === 'cancelled') {
+    // Only a weekly-report opt-out cancels a live reservation without a group pause.
+    // Release it so re-enabling the switch does not leave the row stuck in 'sending'.
+    await env.DB.prepare(`UPDATE achievement_reports SET state='ready',telegram_message_id=NULL,next_send_at=0
+      WHERE chat_id=? AND week=? AND state='sending'
+        AND EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1
+          AND weekly_report=0 AND generation=?)`)
+      .bind(chat, week, chat, generation).run();
+    return nextWeek;
+  }
   const state = result.status === 'retry' ? 'ready' : result.status;
   const next = result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : nextWeek;
   await env.DB.prepare(`UPDATE achievement_reports SET state=?,telegram_message_id=?,next_send_at=?
@@ -54,10 +72,10 @@ async function weeklyStep(env: Env, today: string, now: number) {
   const week = shiftDay(mondayOf(today), -7);
   const row = await env.DB.prepare(`UPDATE achievement_groups SET next_report_check=? WHERE chat_id=(
     SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_report_check<=? AND start_day<=?
-    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation`)
-    .bind(now + SHORT_LEASE, now, week).first<{chat_id: number; generation: string}>();
+    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation,weekly_report`)
+    .bind(now + SHORT_LEASE, now, week).first<{chat_id: number; generation: string; weekly_report: number}>();
   if (!row) return;
-  const next = await processGroup(env, row.chat_id, row.generation, week, now);
+  const next = await processGroup(env, row.chat_id, row.generation, week, now, Boolean(row.weekly_report));
   await env.DB.prepare(`UPDATE achievement_groups SET next_report_check=?
     WHERE chat_id=? AND generation=? AND next_report_check=?`)
     .bind(next, row.chat_id, row.generation, now + SHORT_LEASE).run();

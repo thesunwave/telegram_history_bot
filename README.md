@@ -268,6 +268,14 @@ settled when the week closed. The group can earn six badges, including **Choir**
 different participants send voice notes in the same week. The cards are safe to forward and
 contain group totals only.
 
+Chat administrators can control which achievement posts appear in the chat:
+badge cards and announcements (including comeback cards), the weekly photo, the Monday
+title ceremony, and the weekly quest. Each switch is available in the dashboard's
+**Достижения** (Achievements) view and in the group's `/achievements` menu. Turning a
+notification off does not pause achievements, albums, weekly reports, or title assignment;
+the weekly photo is independent from **Карточки наград**, and with quest posts off no
+quest is opened for that week.
+
 Open `/badges` in private or tap **Мои бейджи** in the group to view your personal album.
 Members participate automatically when they post in a group with achievements enabled.
 The earliest holder of a personal or conversation badge in a group gets an instant

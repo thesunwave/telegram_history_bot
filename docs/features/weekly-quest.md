@@ -7,8 +7,8 @@ verified, the bot posts the ceremony, settles last week's quest, then posts the 
 
 1. **Start** (Monday, right after the title ceremony; held back while the ceremony is rate limited). The quest is picked from the pool below, never the
    same as last week, with a stable pseudo-random draw per chat and week. Targets come from the chat's last
-   four weeks. A chat with fewer than three authors last week gets no quest. Quests start only while award
-   cards are on.
+   four weeks. A chat with fewer than three authors last week gets no quest. Quests start only while the
+   chat's weekly-quest posts are enabled.
 2. **Live progress.** Every 30 minutes the cron re-reads `stats_daily_user` for the open week and edits the
    quest message when the bar moves. No new messages, just an edit.
 3. **Done.** When a progress check sees the target reached, the message gets a ✅ and the bot replies to it once:
@@ -43,5 +43,6 @@ the achievements.
 - Posting follows the ceremony's rules: claim before sending, never replay an ambiguous send, retry on 429.
 - Live progress uses raw D1 totals, so a quest can complete a little before its days are verified.
   Failure is decided only on verified weeks.
-- Turning award cards off or pausing the group stops edits; `/forget_chat` erases the table.
+- Turning weekly-quest posts off or pausing the group stops new quests and progress edits;
+  badge card announcements are independent. `/forget_chat` erases the table.
 - A quest whose week never got verified is dropped from polling two weeks later and never settles.

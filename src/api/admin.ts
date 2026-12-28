@@ -30,7 +30,13 @@ import { getAdminPeoplePage, parsePeoplePage } from '../features/stats/admin-peo
 import { getForwardStats } from '../features/stats/forward-stats';
 import { getAdminChatStats, parseAdminPeriod, type AdminDateRange } from './admin-stats';
 import { getAdminCriminalViolationDetails } from './admin-criminal';
-import { getAdminAchievements, getAdminMemberAchievements, getAdminSecretPoster } from './admin-achievements';
+import {
+  getAdminAchievements,
+  getAdminMemberAchievements,
+  getAdminSecretPoster,
+  parseAchievementNotificationPatch,
+  updateAdminAchievementNotifications,
+} from './admin-achievements';
 import { listShadowEvaluationComparisons } from '../features/model-shadow/evaluation-store';
 import {
   AdminUnavailable,
@@ -555,8 +561,9 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
   const secretPoster = url.pathname === `${ADMIN_PATH}/api/achievements/secret-poster`;
   const achievementsData = url.pathname === `${ADMIN_PATH}/api/achievements`;
   const achievementsSettings = url.pathname === `${ADMIN_PATH}/api/achievements/settings`;
-  if (achievementsData || secretPoster || achievementsSettings) {
-    const allowedMethod = achievementsSettings ? 'POST' : 'GET';
+  const achievementsNotifications = url.pathname === `${ADMIN_PATH}/api/achievements/notifications`;
+  if (achievementsData || secretPoster || achievementsSettings || achievementsNotifications) {
+    const allowedMethod = achievementsSettings || achievementsNotifications ? 'POST' : 'GET';
     if (req.method !== allowedMethod) {
       return new Response('Method not allowed', {
         status: 405, headers: { Allow: allowedMethod, 'Cache-Control': 'no-store' },
@@ -565,12 +572,14 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
     const chatId = parseChatId(url);
     if (chatId === null || chatId >= 0) return jsonError('a group chatId is required', 400);
     if (url.searchParams.has('userId') || url.searchParams.has('user_id')) return jsonError('user selection is unavailable', 400);
-    if (achievementsSettings) {
+    if (achievementsSettings || achievementsNotifications) {
       const adminDenied = await requireTelegramChatAdmin(
         env,
         principal,
         chatId,
-        'only chat administrators can change achievements',
+        achievementsNotifications
+          ? 'only chat administrators can change achievement notifications'
+          : 'only chat administrators can change achievements',
       );
       if (adminDenied) return adminDenied;
       let payload: unknown;
@@ -578,6 +587,15 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
         payload = await req.json();
       } catch {
         return jsonError('Invalid JSON', 400);
+      }
+      if (achievementsNotifications) {
+        const patch = parseAchievementNotificationPatch(payload);
+        if (!patch) return jsonError('notification settings are invalid', 400);
+        const result = await updateAdminAchievementNotifications(env, chatId, patch);
+        if (!result.ok) return jsonError(result.error, result.status);
+        return Response.json({ ok: true, notifications: result.notifications }, {
+          headers: { 'Cache-Control': 'no-store' },
+        });
       }
       const enabled = (payload as { enabled?: unknown } | null)?.enabled;
       if (typeof enabled !== 'boolean') return jsonError('enabled must be a boolean', 400);

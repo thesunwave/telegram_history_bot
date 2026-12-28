@@ -160,7 +160,7 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
 }
 
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
-  AND g.enabled=1 AND g.award_cards=1 AND g.generation=?)`;
+  AND g.enabled=1 AND g.title_posts=1 AND g.generation=?)`;
 
 /** Send a ready ceremony once. Returns when to look again, or null when there is nothing to retry. */
 export async function sendCeremony(env: Env, chat: number, week: string, generation: string, spicy: boolean,
@@ -174,17 +174,26 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
   const claim = await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='sending'
     WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
   if (!claim.meta.changes) return null;
+  const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
+    WHERE chat_id=? AND enabled=1 AND title_posts=1 AND generation=?`).bind(chat, generation).first();
+  if (!stillEnabled) {
+    await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='muted'
+      WHERE chat_id=? AND week=? AND state='sending'`).bind(chat, week).run();
+    return null;
+  }
   const result = await sendText(env, chat, text, entities);
   const state = result.status === 'retry' ? 'ready' : result.status;
   await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state=?,telegram_message_id=?
-    WHERE chat_id=? AND week=? AND state='sending'`)
-    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week).run();
+    WHERE chat_id=? AND week=? AND state='sending' AND ${groupGuard}`)
+    .bind(state, result.status === 'sent' ? result.messageId : null, chat, week, generation).run();
   if (result.status !== 'sent') console.warn({ event: 'title_ceremony', status: result.status });
   return result.status === 'retry' ? now + Math.max(SHORT_LEASE, result.retryAfter) : null;
 }
 
 /** Decide one group's week: wait for verified stats, crown holders, then hold the ceremony. */
-async function crownGroup(env: Env, group: { chat_id: number; generation: string; spicy_titles: number; award_cards: number },
+async function crownGroup(env: Env, group: {
+  chat_id: number; generation: string; spicy_titles: number; title_posts: number; quest_posts: number;
+},
   week: string, now: number): Promise<number> {
   const nextWeek = ceremonyTime(shiftDay(week, 7));
   // The weekly report exists only once every day of the week is verified.
@@ -192,12 +201,12 @@ async function crownGroup(env: Env, group: { chat_id: number; generation: string
     .bind(group.chat_id, week).first();
   if (!verified) return now + HOUR;
   const spicy = Boolean(group.spicy_titles);
-  await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.award_cards));
+  await assignTitles(env, group.chat_id, week, group.generation, spicy, Boolean(group.title_posts));
   const retry = await sendCeremony(env, group.chat_id, week, group.generation, spicy, now);
   // Telegram's rate limit is per chat: a limited ceremony holds the quest back until its own retry.
   if (retry !== null) return retry;
   // The quest shares the verified week: close last week's, then open the new one right after the titles.
-  const announce = Boolean(group.award_cards);
+  const announce = Boolean(group.quest_posts);
   await closeQuest(env, group.chat_id, week, group.generation, announce);
   return (await startQuest(env, group.chat_id, shiftDay(week, 7), group.generation, announce, now)) ?? nextWeek;
 }
@@ -209,9 +218,9 @@ export async function titleStep(env: Env, time: Date) {
   if (now < ceremonyTime(week)) return;
   const group = await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=? WHERE chat_id=(
     SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_title_check<=? AND start_day<=?
-    ORDER BY next_title_check,chat_id LIMIT 1) RETURNING chat_id,generation,spicy_titles,award_cards`)
+    ORDER BY next_title_check,chat_id LIMIT 1) RETURNING chat_id,generation,spicy_titles,title_posts,quest_posts`)
     .bind(now + SHORT_LEASE, now, week)
-    .first<{ chat_id: number; generation: string; spicy_titles: number; award_cards: number }>();
+    .first<{ chat_id: number; generation: string; spicy_titles: number; title_posts: number; quest_posts: number }>();
   if (!group) return;
   let next = now + HOUR;
   try {

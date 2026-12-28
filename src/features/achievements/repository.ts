@@ -1,10 +1,29 @@
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { BOT_MEMBERSHIP_PREFIX } from '../../core/consts';
 import { revokeConversationGroup, revokeConversationMember } from './social';
 import { eligibleDay, mondayOf, shiftDay } from './calendar';
 import { COMEBACK, type BadgeProgress } from './rules';
 
 export interface GroupState { enabled: number; start_day: string; generation: string; time_zone?: string }
+export interface GroupSettings extends GroupState {
+  award_cards: number;
+  spicy_titles: number;
+  weekly_report: number;
+  title_posts: number;
+  quest_posts: number;
+}
+export interface GroupNotifications {
+  awardCards: boolean;
+  weeklyReport: boolean;
+  titlePosts: boolean;
+  questPosts: boolean;
+}
+export interface GroupNotificationPatch {
+  awardCards?: boolean;
+  weeklyReport?: boolean;
+  titlePosts?: boolean;
+  questPosts?: boolean;
+}
 export interface Enrollment extends GroupState {
   last_day: string | null;
   progress_json: string;
@@ -22,8 +41,19 @@ function groupPause(prefix = '') {
 }
 
 export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare('SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone FROM achievement_groups WHERE chat_id=?')
-    .bind(chatId).first<GroupState & { award_cards: number; spicy_titles: number }>();
+  return db.prepare(`SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone,
+    weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?`)
+    .bind(chatId).first<GroupSettings>();
+}
+
+/** Read the four chat notification switches; missing rows keep the permissive defaults. */
+export function groupNotifications(group: GroupSettings | null): GroupNotifications {
+  return {
+    awardCards: Boolean(group?.award_cards ?? 1),
+    weeklyReport: Boolean(group?.weekly_report ?? 1),
+    titlePosts: Boolean(group?.title_posts ?? 1),
+    questPosts: Boolean(group?.quest_posts ?? 1),
+  };
 }
 
 /** Clear pending work and consent atomically with the group pause that owns this generation. */
@@ -124,17 +154,72 @@ export async function setGroupTimeZone(db: D1Database, chat: number, zone: strin
   await db.prepare('UPDATE achievement_groups SET time_zone=? WHERE chat_id=?').bind(zone, chat).run();
 }
 
+function awardCardStatements(
+  db: D1Database, chat: number, enabled: boolean, enabledOnly: boolean,
+): D1PreparedStatement[] {
+  const active = enabledOnly ? ' AND enabled=1' : '';
+  const statements = [db.prepare(`UPDATE achievement_groups SET award_cards=?, cards_revision=cards_revision+1
+    WHERE chat_id=? AND award_cards<>?${active}`)
+    .bind(Number(enabled), chat, Number(enabled))];
+  if (!enabled) {
+    statements.push(db.prepare(`UPDATE achievement_awards
+      SET announce_at=NULL,digest_at=CASE WHEN digest_at>0 THEN NULL ELSE digest_at END,
+        comeback_reply_json=NULL,comeback_reply_at=NULL
+      WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at>0 OR comeback_reply_at IS NOT NULL)`
+        + (enabledOnly ? ' AND EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1)' : ''))
+      .bind(...(enabledOnly ? [chat, chat] : [chat])));
+  }
+  return statements;
+}
+
 /** Apply the chat-wide switch and discard pending cards when it is turned off. */
 export async function setAwardCards(db: D1Database, chat: number, enabled: boolean) {
-  const statements = [db.prepare(`UPDATE achievement_groups SET award_cards=?, cards_revision=cards_revision+1
-    WHERE chat_id=? AND award_cards<>?`)
-    .bind(Number(enabled), chat, Number(enabled))];
-  if (!enabled) statements.push(db.prepare(`UPDATE achievement_awards
-    SET announce_at=NULL,digest_at=CASE WHEN digest_at>0 THEN NULL ELSE digest_at END,
-      comeback_reply_json=NULL,comeback_reply_at=NULL
-    WHERE chat_id=? AND (announce_at IS NOT NULL OR digest_at>0 OR comeback_reply_at IS NOT NULL)`)
-    .bind(chat));
-  await db.batch(statements);
+  await db.batch(awardCardStatements(db, chat, enabled, false));
+}
+
+/**
+ * Apply several notification switches in one D1 transaction. Every statement
+ * is guarded by `enabled=1`, so a disabled chat is never partially updated.
+ */
+export async function updateGroupNotifications(
+  db: D1Database, chat: number, patch: GroupNotificationPatch,
+): Promise<GroupSettings | null> {
+  const statements: D1PreparedStatement[] = [];
+  if (patch.awardCards !== undefined) {
+    statements.push(...awardCardStatements(db, chat, patch.awardCards, true));
+  }
+  if (patch.weeklyReport !== undefined) {
+    statements.push(db.prepare(`UPDATE achievement_groups SET weekly_report=?${patch.weeklyReport ? ',next_report_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
+      .bind(Number(patch.weeklyReport), chat));
+  }
+  if (patch.titlePosts !== undefined) {
+    statements.push(db.prepare(`UPDATE achievement_groups SET title_posts=?${patch.titlePosts ? ',next_title_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
+      .bind(Number(patch.titlePosts), chat));
+  }
+  if (patch.questPosts !== undefined) {
+    statements.push(db.prepare(`UPDATE achievement_groups SET quest_posts=?${patch.questPosts ? ',next_title_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
+      .bind(Number(patch.questPosts), chat));
+  }
+  if (statements.length) await db.batch(statements);
+  return getGroup(db, chat);
+}
+
+/** Weekly photo is independent from badge cards and the title/quest ceremonies. */
+export async function setWeeklyReport(db: D1Database, chat: number, enabled: boolean) {
+  return updateGroupNotifications(db, chat, { weeklyReport: enabled });
+}
+
+/** Monday title ceremony posts; titles are still assigned when this is off. */
+export async function setTitlePosts(db: D1Database, chat: number, enabled: boolean) {
+  return updateGroupNotifications(db, chat, { titlePosts: enabled });
+}
+
+/** Weekly quest message and its progress updates. */
+export async function setQuestPosts(db: D1Database, chat: number, enabled: boolean) {
+  return updateGroupNotifications(db, chat, { questPosts: enabled });
 }
 export async function eraseAlbum(db: D1Database, chatId: number, userId: number, generation?: string) {
   if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error('invalid album owner');

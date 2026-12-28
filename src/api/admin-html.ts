@@ -2397,6 +2397,64 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
     }
 
+    function achievementNotificationsCard(notifications, chatId) {
+      const card = el('section', 'card');
+      card.append(el('h3', '', ${js('Уведомления по ачивкам')}));
+      const rows = [
+        ['awardCards', ${js('Карточки и анонсы бейджей')}, ${js('Анонсы первых бейджей и возвращение из ридонли')}],
+        ['weeklyReport', ${js('Еженедельная карточка')}, ${js('Итоговая фото-карточка закрытой недели')}],
+        ['titlePosts', ${js('Титулы недели')}, ${js('Церемония переходящих титулов по понедельникам')}],
+        ['questPosts', ${js('Квесты недели')}, ${js('Новый квест, его прогресс и поздравление')}]
+      ];
+      for (const [key, title, hint] of rows) {
+        const row = el('label', 'switchRow');
+        const text = el('span', 'switchText');
+        text.append(el('strong', '', title), el('span', '', hint));
+        const input = el('input', 'switch');
+        input.type = 'checkbox';
+        input.id = 'chatAchievement' + key.charAt(0).toUpperCase() + key.slice(1);
+        input.role = 'switch';
+        input.checked = !notifications || notifications[key] !== false;
+        input.disabled = false;
+        input.setAttribute('aria-label', title);
+        input.onchange = () => { void saveChatAchievementNotification(key, input.checked, input, chatId); };
+        row.append(text, input);
+        card.append(row);
+      }
+      return card;
+    }
+
+    async function saveChatAchievementNotification(key, enabled, input, chatId) {
+      if (state.achievementSaving) {
+        input.checked = !enabled;
+        return;
+      }
+      const status = document.getElementById('achievementStatus');
+      state.achievementSaving = true;
+      input.disabled = true;
+      status.textContent = ${js('Сохранение...')};
+      try {
+        const res = await fetch('/admin/api/achievements/notifications?chatId=' + encodeURIComponent(chatId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [key]: enabled })
+        });
+        if (res.status === 401) {
+          redirectToLogin();
+          return;
+        }
+        if (!res.ok) throw new Error('achievement notifications unavailable');
+        state.achievementSaving = false;
+        await loadAchievements();
+      } catch {
+        input.checked = !enabled;
+        status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
+      } finally {
+        state.achievementSaving = false;
+        input.disabled = false;
+      }
+    }
+
     function renderAchievements({ group, personal, canEdit }, chatId = state.chatId) {
       const groupHint = group.enabled
         ? [group.weekStart ? fmt(${js('Неделя с {date}')}, { date: group.weekStart }) + '.' : '', group.dayNote].filter(Boolean).join(' ')
@@ -2431,6 +2489,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         { nested: true, counted: preview ? [] : social }));
       const sections = [];
       if (canEdit) sections.push(achievementToggleCard(group.enabled, chatId));
+      if (canEdit && group.enabled) sections.push(achievementNotificationsCard(group.notifications, chatId));
       sections.push(groupShelf, personalShelf);
       document.getElementById('achievementAlbum').replaceChildren(...sections);
     }
