@@ -231,6 +231,7 @@ describe('weekly quest job', () => {
     f.verify(week1);
     const calls = telegram();
     await setAwardCards(f.db, chat, false);
+    await setQuestPosts(f.db, chat, true);
     await titleStep(f.env, new Date(ceremonyTime(week1) * 1000));
     expect(quests(calls)).toHaveLength(1);
     expect(f.rows('SELECT COUNT(*) AS n FROM achievement_quests')).toEqual([{ n: 1 }]);

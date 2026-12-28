@@ -160,7 +160,7 @@ async function displayNames(db: D1Database, chat: number, ids: number[]): Promis
 }
 
 const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_title_ceremonies.chat_id
-  AND g.enabled=1 AND g.title_posts=1 AND g.generation=?)`;
+  AND g.enabled=1 AND COALESCE(g.title_posts,g.award_cards)=1 AND g.generation=?)`;
 
 /** Send a ready ceremony once. Returns when to look again, or null when there is nothing to retry. */
 export async function sendCeremony(env: Env, chat: number, week: string, generation: string, spicy: boolean,
@@ -175,7 +175,8 @@ export async function sendCeremony(env: Env, chat: number, week: string, generat
     WHERE chat_id=? AND week=? AND state='ready' AND ${groupGuard}`).bind(chat, week, generation).run();
   if (!claim.meta.changes) return null;
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
-    WHERE chat_id=? AND enabled=1 AND title_posts=1 AND generation=?`).bind(chat, generation).first();
+    WHERE chat_id=? AND enabled=1 AND COALESCE(title_posts,award_cards)=1 AND generation=?`)
+    .bind(chat, generation).first();
   if (!stillEnabled) {
     await env.DB.prepare(`UPDATE achievement_title_ceremonies SET state='muted'
       WHERE chat_id=? AND week=? AND state='sending'`).bind(chat, week).run();
@@ -218,7 +219,8 @@ export async function titleStep(env: Env, time: Date) {
   if (now < ceremonyTime(week)) return;
   const group = await env.DB.prepare(`UPDATE achievement_groups SET next_title_check=? WHERE chat_id=(
     SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_title_check<=? AND start_day<=?
-    ORDER BY next_title_check,chat_id LIMIT 1) RETURNING chat_id,generation,spicy_titles,title_posts,quest_posts`)
+    ORDER BY next_title_check,chat_id LIMIT 1) RETURNING chat_id,generation,spicy_titles,
+      COALESCE(title_posts,award_cards) AS title_posts,COALESCE(quest_posts,award_cards) AS quest_posts`)
     .bind(now + SHORT_LEASE, now, week)
     .first<{ chat_id: number; generation: string; spicy_titles: number; title_posts: number; quest_posts: number }>();
   if (!group) return;

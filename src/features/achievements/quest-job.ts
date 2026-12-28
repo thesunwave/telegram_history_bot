@@ -66,7 +66,7 @@ async function render(db: D1Database, quest: QuestRow) {
 async function editQuest(env: Env, quest: QuestRow) {
   if (quest.post_state !== 'sent' || !quest.telegram_message_id) return;
   const allowed = await env.DB.prepare(`SELECT 1 FROM achievement_groups
-    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`)
+    WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)
     .bind(quest.chat_id, quest.generation).first();
   if (!allowed) return;
   try {
@@ -81,7 +81,7 @@ async function editQuest(env: Env, quest: QuestRow) {
 
 const activeGroup = 'EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1 AND generation=?)';
 const activeQuestPosts = `EXISTS (SELECT 1 FROM achievement_groups
-  WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?)`;
+  WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?)`;
 
 /**
  * Settle a closed week's quest from its verified statistics. A quest that reached its target in the
@@ -111,7 +111,7 @@ export async function closeQuest(env: Env, chat: number, week: string, generatio
 async function celebrate(env: Env, quest: QuestRow) {
   if (quest.post_state !== 'sent') return;
   const allowed = await env.DB.prepare(`SELECT 1 FROM achievement_groups
-    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`)
+    WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)
     .bind(quest.chat_id, quest.generation).first();
   if (!allowed) return;
   const reply = await sendText(env, quest.chat_id, doneReply(quest), [], quest.telegram_message_id ? {
@@ -145,7 +145,7 @@ export async function startQuest(env: Env, chat: number, week: string, generatio
 }
 
 const postGuard = `EXISTS (SELECT 1 FROM achievement_groups g WHERE g.chat_id=achievement_quests.chat_id
-  AND g.enabled=1 AND g.quest_posts=1 AND g.generation=achievement_quests.generation)`;
+  AND g.enabled=1 AND COALESCE(g.quest_posts,g.award_cards)=1 AND g.generation=achievement_quests.generation)`;
 
 async function sendQuest(env: Env, chat: number, week: string, generation: string, now: number) {
   const quest = await getQuest(env.DB, chat, week);
@@ -155,7 +155,8 @@ async function sendQuest(env: Env, chat: number, week: string, generation: strin
     WHERE chat_id=? AND week=? AND post_state='ready' AND ${postGuard}`).bind(chat, week).run();
   if (!claim.meta.changes) return null;
   const stillEnabled = await env.DB.prepare(`SELECT 1 FROM achievement_groups
-    WHERE chat_id=? AND enabled=1 AND quest_posts=1 AND generation=?`).bind(chat, generation).first();
+    WHERE chat_id=? AND enabled=1 AND COALESCE(quest_posts,award_cards)=1 AND generation=?`)
+    .bind(chat, generation).first();
   if (!stillEnabled) {
     await env.DB.prepare(`UPDATE achievement_quests SET post_state='ready'
       WHERE chat_id=? AND week=? AND post_state='sending'`).bind(chat, week).run();

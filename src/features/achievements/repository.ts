@@ -12,6 +12,11 @@ export interface GroupSettings extends GroupState {
   title_posts: number;
   quest_posts: number;
 }
+interface StoredGroupSettings extends Omit<GroupSettings, 'weekly_report' | 'title_posts' | 'quest_posts'> {
+  weekly_report: number | null;
+  title_posts: number | null;
+  quest_posts: number | null;
+}
 export interface GroupNotifications {
   awardCards: boolean;
   weeklyReport: boolean;
@@ -40,10 +45,17 @@ function groupPause(prefix = '') {
     (length(${generation})=32 AND ${generation} NOT GLOB '*[^0-9A-F]*'))`;
 }
 
-export function getGroup(db: D1Database, chatId: number) {
-  return db.prepare(`SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone,
+export async function getGroup(db: D1Database, chatId: number): Promise<GroupSettings | null> {
+  const row = await db.prepare(`SELECT enabled,start_day,generation,award_cards,spicy_titles,time_zone,
     weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?`)
-    .bind(chatId).first<GroupSettings>();
+    .bind(chatId).first<StoredGroupSettings>();
+  if (!row) return null;
+  return {
+    ...row,
+    weekly_report: row.weekly_report ?? 1,
+    title_posts: row.title_posts ?? row.award_cards,
+    quest_posts: row.quest_posts ?? row.award_cards,
+  };
 }
 
 /** Read the four chat notification switches; missing rows keep the permissive defaults. */
@@ -51,8 +63,8 @@ export function groupNotifications(group: GroupSettings | null): GroupNotificati
   return {
     awardCards: Boolean(group?.award_cards ?? 1),
     weeklyReport: Boolean(group?.weekly_report ?? 1),
-    titlePosts: Boolean(group?.title_posts ?? 1),
-    questPosts: Boolean(group?.quest_posts ?? 1),
+    titlePosts: Boolean(group?.title_posts ?? group?.award_cards ?? 1),
+    questPosts: Boolean(group?.quest_posts ?? group?.award_cards ?? 1),
   };
 }
 
@@ -79,8 +91,9 @@ export async function setGroupEnabled(db: D1Database, chatId: number, enabled: b
   const start = eligibleDay(now);
   const monday = mondayOf(start);
   const generation = crypto.randomUUID();
-  const update = db.prepare(`INSERT INTO achievement_groups(chat_id,enabled,start_day,generation)
-    SELECT ?,?,?,? WHERE ?=0 OR NOT EXISTS (
+  const update = db.prepare(`INSERT INTO achievement_groups
+    (chat_id,enabled,start_day,generation,weekly_report,title_posts,quest_posts)
+    SELECT ?,?,?,?,1,1,1 WHERE ?=0 OR NOT EXISTS (
       SELECT 1 FROM app_settings WHERE scope=? AND json_extract(settings_json,'$.active')=0
     ) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled,
     start_day=excluded.start_day,generation=excluded.generation WHERE enabled<>excluded.enabled`)
@@ -172,9 +185,26 @@ function awardCardStatements(
   return statements;
 }
 
+/**
+ * Freeze legacy nullable switches at their current effective values before a
+ * change, so a later badge-card toggle cannot silently move titles or quests.
+ */
+function materializeGroupNotifications(db: D1Database, chat: number, enabledOnly: boolean): D1PreparedStatement {
+  return db.prepare(`UPDATE achievement_groups SET
+    weekly_report=COALESCE(weekly_report,1),
+    title_posts=COALESCE(title_posts,award_cards),
+    quest_posts=COALESCE(quest_posts,award_cards)
+    WHERE chat_id=?${enabledOnly ? ' AND enabled=1' : ''}
+      AND (weekly_report IS NULL OR title_posts IS NULL OR quest_posts IS NULL)`)
+    .bind(chat);
+}
+
 /** Apply the chat-wide switch and discard pending cards when it is turned off. */
 export async function setAwardCards(db: D1Database, chat: number, enabled: boolean) {
-  await db.batch(awardCardStatements(db, chat, enabled, false));
+  await db.batch([
+    materializeGroupNotifications(db, chat, false),
+    ...awardCardStatements(db, chat, enabled, false),
+  ]);
 }
 
 /**
@@ -184,7 +214,7 @@ export async function setAwardCards(db: D1Database, chat: number, enabled: boole
 export async function updateGroupNotifications(
   db: D1Database, chat: number, patch: GroupNotificationPatch,
 ): Promise<GroupSettings | null> {
-  const statements: D1PreparedStatement[] = [];
+  const statements: D1PreparedStatement[] = [materializeGroupNotifications(db, chat, true)];
   if (patch.awardCards !== undefined) {
     statements.push(...awardCardStatements(db, chat, patch.awardCards, true));
   }

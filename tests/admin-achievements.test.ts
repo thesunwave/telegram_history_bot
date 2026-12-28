@@ -494,13 +494,15 @@ describe('dashboard achievements access', () => {
         expect((await notify(env, cookie, chat, body)).status).toBe(400);
       }
       expect((await notify(env, cookie, chat, { weeklyReport: false }, 'GET')).status).toBe(405);
-      expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
-        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts
+        FROM achievement_groups WHERE chat_id=?`)
+        .get(chat)).toEqual({ weekly_report: null, title_posts: null, quest_posts: null });
 
       sqlite.prepare('UPDATE achievement_groups SET enabled=0 WHERE chat_id=?').run(chat);
       expect((await notify(env, cookie, chat, { weeklyReport: false })).status).toBe(409);
-      expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
-        .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts
+        FROM achievement_groups WHERE chat_id=?`)
+        .get(chat)).toEqual({ weekly_report: null, title_posts: null, quest_posts: null });
     });
 
     it('resets pending scheduler due times when notification switches are enabled', async () => {
@@ -519,6 +521,23 @@ describe('dashboard achievements access', () => {
           weekly_report: 1, title_posts: 1, quest_posts: 1,
           next_report_check: 0, next_title_check: 0,
         });
+    });
+
+    it('freezes legacy notification defaults before changing badge cards', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      adminTelegram();
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts
+        FROM achievement_groups WHERE chat_id=?`).get(chat))
+        .toEqual({ weekly_report: null, title_posts: null, quest_posts: null });
+
+      const response = await notify(env, cookie, chat, { awardCards: false });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, notifications: {
+        awardCards: false, weeklyReport: true, titlePosts: true, questPosts: true,
+      } });
+      expect(sqlite.prepare(`SELECT award_cards,weekly_report,title_posts,quest_posts
+        FROM achievement_groups WHERE chat_id=?`).get(chat))
+        .toEqual({ award_cards: 0, weekly_report: 1, title_posts: 1, quest_posts: 1 });
     });
   });
 });

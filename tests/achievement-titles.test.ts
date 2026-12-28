@@ -177,7 +177,7 @@ describe('Monday title job', () => {
     await setGroupEnabled(f.db, chat, true, new Date('2026-01-04T12:00:00Z'));
     enroll(f);
     f.seed(week1, [[masha, 10, 1], [vasya, 3, 0], [petya, 2, 0]]);
-    f.sqlite.prepare('UPDATE achievement_groups SET award_cards=0, quest_posts=0, next_title_check=0').run();
+    f.sqlite.prepare('UPDATE achievement_groups SET award_cards=0, title_posts=1, quest_posts=0, next_title_check=0').run();
     const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (String(url).endsWith('/getChatMember')) return Response.json({ ok: true, result: { status: 'member' } });
       return Response.json({ ok: true, result: { message_id: 1 } });
