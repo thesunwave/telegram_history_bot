@@ -189,15 +189,18 @@ export async function updateGroupNotifications(
     statements.push(...awardCardStatements(db, chat, patch.awardCards, true));
   }
   if (patch.weeklyReport !== undefined) {
-    statements.push(db.prepare('UPDATE achievement_groups SET weekly_report=? WHERE chat_id=? AND enabled=1')
+    statements.push(db.prepare(`UPDATE achievement_groups SET weekly_report=?${patch.weeklyReport ? ',next_report_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
       .bind(Number(patch.weeklyReport), chat));
   }
   if (patch.titlePosts !== undefined) {
-    statements.push(db.prepare('UPDATE achievement_groups SET title_posts=? WHERE chat_id=? AND enabled=1')
+    statements.push(db.prepare(`UPDATE achievement_groups SET title_posts=?${patch.titlePosts ? ',next_title_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
       .bind(Number(patch.titlePosts), chat));
   }
   if (patch.questPosts !== undefined) {
-    statements.push(db.prepare('UPDATE achievement_groups SET quest_posts=? WHERE chat_id=? AND enabled=1')
+    statements.push(db.prepare(`UPDATE achievement_groups SET quest_posts=?${patch.questPosts ? ',next_title_check=0' : ''}
+      WHERE chat_id=? AND enabled=1`)
       .bind(Number(patch.questPosts), chat));
   }
   if (statements.length) await db.batch(statements);

@@ -1,7 +1,7 @@
 # Weekly rotating titles
 
 Every Monday at 07:00 UTC (10:00 Moscow) the bot crowns the closed week (Monday to Sunday, UTC days,
-which equals 03:00–03:00 Moscow). When weekly-title posts are on and at least one title changes hands or is held,
+which equals 03:00–03:00 Moscow). When the weekly-title switch (`title_posts`) is on and at least one title changes hands or is held,
 it posts one ceremony message in the group.
 
 ## Titles
@@ -32,7 +32,8 @@ it posts one ceremony message in the group.
 - `achievement_titles` stores one holder per title per week; `achievement_title_ceremonies` marks a crowned week
   and its delivery state (`ready`, `sending`, `sent`, `muted`, `empty`, `rejected`, `unknown`).
 - A week is crowned only after the weekly report proved its statistics (`achievement_reports` row).
-- The ceremony obeys the group's award-card switch. Ambiguous sends are never replayed.
+- The ceremony obeys the group's weekly-title switch (`title_posts`); badge cards and announcements
+  use `award_cards`, and weekly quests use `quest_posts`. Ambiguous sends are never replayed.
 - `achievement_groups.spicy_titles` (default on) hides the spicy titles everywhere. Admins toggle it from
   the group's `/achievements` keyboard.
 - `/profile` shows current titles with streaks and the all-time number of title-weeks.

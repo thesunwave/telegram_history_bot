@@ -502,5 +502,23 @@ describe('dashboard achievements access', () => {
       expect(sqlite.prepare('SELECT weekly_report,title_posts,quest_posts FROM achievement_groups WHERE chat_id=?')
         .get(chat)).toEqual({ weekly_report: 1, title_posts: 1, quest_posts: 1 });
     });
+
+    it('resets pending scheduler due times when notification switches are enabled', async () => {
+      const { env, sqlite, cookie } = await fixture();
+      adminTelegram();
+      sqlite.prepare(`UPDATE achievement_groups SET weekly_report=0,title_posts=0,quest_posts=0,
+        next_report_check=999,next_title_check=999 WHERE chat_id=?`).run(chat);
+
+      const response = await notify(env, cookie, chat, {
+        weeklyReport: true, titlePosts: true, questPosts: true,
+      });
+      expect(response.status).toBe(200);
+      expect(sqlite.prepare(`SELECT weekly_report,title_posts,quest_posts,
+        next_report_check,next_title_check FROM achievement_groups WHERE chat_id=?`).get(chat))
+        .toEqual({
+          weekly_report: 1, title_posts: 1, quest_posts: 1,
+          next_report_check: 0, next_title_check: 0,
+        });
+    });
   });
 });
