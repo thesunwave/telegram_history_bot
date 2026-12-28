@@ -35,7 +35,7 @@ async function processGroup(
   // A persisted reservation represents an ambiguous delivery after a crash.
   // Only an explicit transport refusal can safely return it to the ready state.
   const groupGuard = `EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=achievement_reports.chat_id
-    AND enabled=1 AND weekly_report=1 AND generation=? AND start_day<=achievement_reports.week)`;
+    AND enabled=1 AND COALESCE(weekly_report,1)=1 AND generation=? AND start_day<=achievement_reports.week)`;
   const claim = await env.DB.prepare(`UPDATE achievement_reports SET state='sending'
     WHERE chat_id=? AND week=? AND state='ready' AND next_send_at<=? AND ${groupGuard}`)
     .bind(chat, week, now, generation).run();
@@ -56,7 +56,7 @@ async function processGroup(
     await env.DB.prepare(`UPDATE achievement_reports SET state='ready',telegram_message_id=NULL,next_send_at=0
       WHERE chat_id=? AND week=? AND state='sending'
         AND EXISTS (SELECT 1 FROM achievement_groups WHERE chat_id=? AND enabled=1
-          AND weekly_report=0 AND generation=?)`)
+          AND COALESCE(weekly_report,1)=0 AND generation=?)`)
       .bind(chat, week, chat, generation).run();
     return nextWeek;
   }
@@ -72,7 +72,7 @@ async function weeklyStep(env: Env, today: string, now: number) {
   const week = shiftDay(mondayOf(today), -7);
   const row = await env.DB.prepare(`UPDATE achievement_groups SET next_report_check=? WHERE chat_id=(
     SELECT chat_id FROM achievement_groups WHERE enabled=1 AND next_report_check<=? AND start_day<=?
-    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation,weekly_report`)
+    ORDER BY next_report_check, chat_id LIMIT 1) RETURNING chat_id,generation,COALESCE(weekly_report,1) AS weekly_report`)
     .bind(now + SHORT_LEASE, now, week).first<{chat_id: number; generation: string; weekly_report: number}>();
   if (!row) return;
   const next = await processGroup(env, row.chat_id, row.generation, week, now, Boolean(row.weekly_report));
