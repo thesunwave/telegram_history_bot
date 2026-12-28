@@ -397,10 +397,16 @@ export async function listBotInstallations(env: Env): Promise<BotInstallation[]>
     ),
     readInstallationActivity(env, new Set(installations.filter(canBeGroup).map(row => row.chatId))),
   ]);
-  const resolved = installations.map(row => ({
-    ...row,
-    membership: row.membership ?? liveMemberships.get(row.chatId) ?? null,
-  }));
+  const resolved = installations.map(row => {
+    const membership = row.membership ?? liveMemberships.get(row.chatId) ?? null;
+    return {
+      ...row,
+      membership,
+      // A live check can reveal a removal after the group settings were loaded.
+      achievementsEnabled: row.achievementsEnabled !== null && membership?.active !== false
+        ? row.achievementsEnabled : null,
+    };
+  });
   return resolved.map(row => ({
     ...row,
     activity: canBeGroup(row) ? activity.get(row.chatId) ?? null : null,

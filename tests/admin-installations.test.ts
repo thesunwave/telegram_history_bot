@@ -13,6 +13,7 @@ import { createKVBindings, spyableKVBinding } from './helpers/miniflare-kv';
 import { renderInstallationsHtml } from '../src/api/admin-installations-html';
 import { createRealD1, seedUserDay } from './helpers/real-d1';
 import { resetChatSettingsCache, saveChatSettings } from '../src/core/chat-settings';
+import { setGroupEnabled } from '../src/features/achievements/repository';
 
 let env: ReturnType<typeof createMockEnv>;
 let bindings: Awaited<ReturnType<typeof createKVBindings>>;
@@ -281,9 +282,11 @@ describe('bot installations', () => {
     await recordBotMembership(env, event(100));
     await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
     await saveAdminChatMeta(env, { id: -300, title: 'Restricted legacy', type: 'group' }, 100);
+    await saveAdminChatMeta(env, { id: -400, title: 'Active restricted legacy', type: 'group' }, 100);
     const statuses = new Map<number, unknown>([
       [-200, { status: 'member' }],
       [-300, { status: 'restricted', is_member: false }],
+      [-400, { status: 'restricted', is_member: true }],
     ]);
     const telegram = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, init) => {
       const method = String(request).split('/').at(-1);
@@ -302,6 +305,9 @@ describe('bot installations', () => {
     expect(rows.find(row => row.chatId === -300)?.membership).toEqual({
       source: 'live', status: 'restricted', active: false, checkedAt,
     });
+    expect(rows.find(row => row.chatId === -400)?.membership).toEqual({
+      source: 'live', status: 'restricted', active: true, checkedAt,
+    });
     expect(rows.find(row => row.chatId === -100)?.membership)
       .toMatchObject({ active: true, status: 'member' });
     expect((rows.find(row => row.chatId === -100)?.membership as { source?: string }).source)
@@ -313,7 +319,22 @@ describe('bot installations', () => {
       .filter(([request]) => String(request).endsWith('/getChatMember'))
       .map(([, init]) => (JSON.parse(String(init?.body)) as { chat_id: number }).chat_id)
       .sort((a, b) => a - b);
-    expect(checkedChats).toEqual([-300, -200]);
+    expect(checkedChats).toEqual([-400, -300, -200]);
+  });
+
+  it('suppresses achievements controls when a live check finds the bot removed', async () => {
+    await saveAdminChatMeta(env, { id: -200, title: 'Legacy group', type: 'supergroup' }, 100);
+    await setGroupEnabled(env.DB, -200, true);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const method = String(request).split('/').at(-1);
+      if (method === 'getMe') return Response.json({ ok: true, result: { id: 12345 } });
+      expect(method).toBe('getChatMember');
+      return Response.json({ ok: true, result: { status: 'left' } });
+    });
+
+    const [row] = await listBotInstallations(env);
+    expect(row.membership).toMatchObject({ source: 'live', active: false, status: 'left' });
+    expect(row.achievementsEnabled).toBeNull();
   });
 
   it('keeps legacy membership unknown on Telegram failures and unexpected answers', async () => {
