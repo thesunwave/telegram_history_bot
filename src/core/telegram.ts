@@ -312,6 +312,7 @@ export async function sendMessage(
 const PHOTO_TIMEOUT_MS = 6000;
 const ALERT_INTERVAL_MS = 300_000;
 const lastAlert = new Map<string, number>();
+const alertsInFlight = new Set<string>();
 
 // Forward only known categories. Telegram descriptions may contain URLs or user data.
 function rejection(status: number, description: unknown) {
@@ -341,11 +342,15 @@ async function alertOwner(env: Env, kind: StatsChart['kind'], reason: string, de
     const owner = Number(configuredOwnerId(env) ?? await storedOwnerId(env));
     if (!Number.isSafeInteger(owner) || owner <= 0) return;
     const key = [owner, kind, reason, delivered].join('/');
-    const now = Date.now();
-    if (now - (lastAlert.get(key) ?? -Infinity) < ALERT_INTERVAL_MS) return;
-    lastAlert.set(key, now);
-    const outcome = delivered ? 'Текст отправлен.' : 'Текст тоже не доставлен.';
-    await chartNotice(env, owner, 'Сбой графика ' + kind + '. Причина — ' + reason + '. ' + outcome);
+    if (alertsInFlight.has(key) || Date.now() - (lastAlert.get(key) ?? -Infinity) < ALERT_INTERVAL_MS) return;
+    alertsInFlight.add(key);
+    try {
+      const outcome = delivered ? 'Текст отправлен.' : 'Текст тоже не доставлен.';
+      await chartNotice(env, owner, 'Сбой графика ' + kind + '. Причина — ' + reason + '. ' + outcome);
+      lastAlert.set(key, Date.now());
+    } finally {
+      alertsInFlight.delete(key);
+    }
   } catch {
     console.warn('chart_owner_alert_failed', { kind });
   }

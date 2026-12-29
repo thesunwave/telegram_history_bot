@@ -67,6 +67,29 @@ describe('local charts', () => {
     expect(metrics.chart).toBe('fallback');
   });
 
+  it('deduplicates in-flight alerts but retries on the next failure after rejection', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const alert = vi.fn(async () => Response.json({ ok: true })).mockReturnValueOnce(pending);
+    telegram().mockImplementation(async url => url.endsWith('/sendPhoto')
+      ? Response.json({ ok: false }, { status: 502 })
+      : alert());
+    const failChart = () => sendPhoto(env, -42, { ...users, kind: 'rate' });
+    const first = failChart();
+    try {
+      await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+      await failChart();
+      expect(alert).toHaveBeenCalledTimes(1);
+    } finally {
+      finish(Response.json({ ok: false }, { status: 503 }));
+      await first;
+    }
+    await failChart();
+    expect(alert).toHaveBeenCalledTimes(2);
+    await failChart();
+    expect(alert).toHaveBeenCalledTimes(2);
+  });
+
   it('reports a timeout to the paired owner without repeating the already sent text', async () => {
     const db = createRealD1();
     try {
