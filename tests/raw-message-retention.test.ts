@@ -24,9 +24,14 @@ function message(ts: number) {
 }
 
 describe('fallback raw message retention', () => {
-  it('overlaps command history with counters but waits for both before completing', async () => {
+  it.each(['history', 'counter'])('waits for both command writes when %s finishes first', async first => {
     const { env, put } = makeEnv();
-    const fetch = vi.fn(async () => Response.json({ success: true }));
+    let releaseCounter!: () => void;
+    const counter = new Promise<void>(resolve => { releaseCounter = resolve; });
+    const fetch = vi.fn(async () => {
+      await counter;
+      return Response.json({ success: true });
+    });
     env.ENABLE_ACTIVITY_TRACKING = true;
     env.COUNTERS_DO = { idFromName: () => 'mock', get: () => ({ fetch }) };
     let release!: () => void;
@@ -40,12 +45,17 @@ describe('fallback raw message retention', () => {
     }, env).finally(() => { completed = true; });
     try {
       expect(fetch).toHaveBeenCalledTimes(1);
+      expect(put).toHaveBeenCalledWith(expect.stringMatching(/^msg:/), expect.anything(), expect.anything());
+      if (first === 'history') release();
+      else releaseCounter();
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(completed).toBe(false);
     } finally {
       release();
+      releaseCounter();
       await recording;
     }
+    expect(completed).toBe(true);
   });
 
   it('starts raw storage even while chat metadata is pending', async () => {

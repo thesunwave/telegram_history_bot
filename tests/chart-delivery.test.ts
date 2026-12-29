@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sendPhoto } from '../src/core/telegram';
 import { beginCommand } from '../src/core/command-metrics';
@@ -18,6 +19,18 @@ function telegram() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('recognizes the standard and achievement dispatchers in command timings', () => {
+  const standard = readFileSync('src/api/update.ts', 'utf8');
+  const achievements = readFileSync('src/features/achievements/telegram.ts', 'utf8');
+  const commands = Array.from(standard.matchAll(/command\.name === ['"]\/(\w+)['"]/g), m => m[1]);
+  const aliases = achievements.match(/const match = .*?\((\w+(?:\|\w+)+)\)/)?.[1].split('|') ?? [];
+  expect(commands).toContain('dashboard');
+  expect(aliases).toContain('achievements');
+  for (const name of [...commands, ...aliases]) {
+    expect(beginCommand(env, '/' + name.toUpperCase() + '@bot arg', Date.now()).command).toBe(name);
+  }
 });
 
 describe('local charts', () => {

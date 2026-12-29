@@ -44,7 +44,7 @@ Look for `chart_sent` with `renderMs` and `uploadMs`, or `chart_failed` with a
 sanitized reason. A completed handler may have used a text fallback. Zero handler
 time alone does not establish that Telegram delivered an answer.
 
-Charts use a 704 × 400 indexed canvas capped at 24 rows. The upload has a six-second
+Charts use a 704 × 400 indexed canvas capped at 24 data points (up to 12 rows in two columns). The upload has a six-second
 timeout. User text and owner diagnostics each have a three-second timeout. Profanity
 reports already send text first. Alerts go to ADMIN_USER_ID or the paired owner and
 repeat at most once per five minutes per error, chart kind and outcome within one

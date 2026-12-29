@@ -23,7 +23,7 @@ interface Metrics {
 const requests = new WeakMap<Env, Metrics>();
 
 export function beginCommand(env: Env, text: string, started: number) {
-  const name = text.split(/[\s@]/, 1)[0].slice(1);
+  const name = text.split(/[\s@]/, 1)[0].slice(1).toLowerCase();
   const metrics: Metrics = { command: names.has(name) ? name : 'unknown', ingressMs: Date.now() - started };
   requests.set(env, metrics);
   return metrics;

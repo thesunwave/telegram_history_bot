@@ -1446,7 +1446,7 @@ describe("webhook", () => {
         text: "/activity_users_week",
         chat: { id: 1 },
         from: { id: 4, username: "c" },
-        date: now + 1,
+        date: now,
       },
     };
     const req2 = new Request("http://localhost/tg/t/webhook", {
@@ -1469,6 +1469,7 @@ describe("webhook", () => {
     const form = lastCall[1]?.body as FormData;
     expect(form).toBeInstanceOf(FormData);
     expect((form.get("photo") as Blob).type).toBe("image/png");
+    expect(String(form.get("caption")).split("\n").slice(1)).toEqual(["a — 13", "c — 3", "b — 2"]);
     expect(form.get("caption")).toMatch(/^Активность пользователей: \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}/);
   });
 

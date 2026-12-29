@@ -102,13 +102,18 @@ const createMockEnv = () => ({
     list: vi.fn(),
   },
   DB: {
-    prepare: vi.fn().mockReturnValue({
-      bind: vi.fn((scope: unknown) => ({
+    prepare: vi.fn().mockReturnValue((() => {
+      const statement = {
         run: vi.fn().mockResolvedValue({ success: true }),
         all: vi.fn().mockResolvedValue({ results: [] }),
-        first: vi.fn().mockResolvedValue(String(scope).startsWith("chat:") ? { settings_json: null, chat_json: null } : null),
-      })),
-    }),
+        first: vi.fn(),
+      };
+      return { bind: vi.fn((scope?: unknown) => {
+        statement.first.mockResolvedValue(String(scope).startsWith("chat:")
+          ? { settings_json: null, chat_json: null } : null);
+        return statement;
+      }) };
+    })()),
   },
   COUNTERS_DO: {
     idFromName: vi.fn().mockReturnValue("test-id"),
