@@ -1,3 +1,6 @@
+import { configuredOwnerId, storedOwnerId } from './owner';
+import { commandMetrics } from './command-metrics';
+import { chartText, renderChart, type StatsChart } from '../features/stats/chart';
 import { Env, LOG_ID_RADIX, TELEGRAM_LIMIT } from "./env";
 import { EphemeralTarget, deleteAnsweredCommand, ephemeralFields } from "./ephemeral";
 
@@ -306,24 +309,97 @@ export async function sendMessage(
   }
 }
 
-export async function sendPhoto(env: Env, chatId: number, url: string): Promise<string | void> {
-  // In DRY_RUN mode, return the URL without sending
-  if (env.DRY_RUN) {
-    return url;
-  }
+const PHOTO_TIMEOUT_MS = 6000;
+const ALERT_INTERVAL_MS = 300_000;
+const lastAlert = new Map<string, number>();
+const alertsInFlight = new Set<string>();
 
-  const api = `https://api.telegram.org/bot${env.TOKEN}/sendPhoto`;
-  const res = await fetch(api, {
-    method: 'POST',
+// Forward only known categories. Telegram descriptions may contain URLs or user data.
+function rejection(status: number, description: unknown) {
+  const reason = typeof description === 'string' ? description.toLowerCase() : '';
+  if (status === 429) return 'слишком много запросов (429)';
+  if (status === 403) return 'нет прав на отправку (403)';
+  if (reason.includes('photo_invalid_dimensions')) return 'недопустимый размер изображения';
+  if (reason.includes('chat not found')) return 'чат недоступен';
+  if (reason.includes('caption is too long')) return 'слишком длинная подпись';
+  return 'отказ Telegram (HTTP ' + status + ')';
+}
+
+// Single bounded plain-text request. The chart data is already capped at 24 rows.
+async function chartNotice(env: Env, chatId: number, text: string) {
+  const response = await fetch('https://api.telegram.org/bot' + env.TOKEN + '/sendMessage', {
+    method: 'POST', signal: AbortSignal.timeout(3000),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, photo: url }),
+    body: JSON.stringify({ chat_id: chatId, text }),
   });
-  if (!res.ok) {
-    const err = await res.text();
-    console.error('tg sendPhoto', {
-      status: res.status,
-      chat: chatId.toString(LOG_ID_RADIX),
-      err,
+  if (!response.ok || !(await response.json<{ ok: boolean }>()).ok) {
+    throw new Error('Chart notice rejected');
+  }
+}
+
+async function alertOwner(env: Env, kind: StatsChart['kind'], reason: string, delivered: boolean) {
+  try {
+    const owner = Number(configuredOwnerId(env) ?? await storedOwnerId(env));
+    if (!Number.isSafeInteger(owner) || owner <= 0) return;
+    const key = [owner, kind, reason, delivered].join('/');
+    if (alertsInFlight.has(key) || Date.now() - (lastAlert.get(key) ?? -Infinity) < ALERT_INTERVAL_MS) return;
+    alertsInFlight.add(key);
+    try {
+      const outcome = delivered ? 'Текст отправлен.' : 'Текст тоже не доставлен.';
+      await chartNotice(env, owner, 'Сбой графика ' + kind + '. Причина — ' + reason + '. ' + outcome);
+      lastAlert.set(key, Date.now());
+    } finally {
+      alertsInFlight.delete(key);
+    }
+  } catch {
+    console.warn('chart_owner_alert_failed', { kind });
+  }
+}
+
+/** Deliver a local PNG, falling back to text unless the command already sent it. */
+export async function sendPhoto(env: Env, chatId: number, chart: StatsChart): Promise<string | void> {
+  const metrics = commandMetrics(env);
+  const text = chartText(chart);
+  if (env.DRY_RUN) return text;
+  const started = Date.now();
+  let rendered: number | undefined;
+  let reason = 'ошибка формирования PNG';
+  try {
+    const png = await renderChart(chart);
+    const form = new FormData();
+    form.set('chat_id', String(chatId));
+    form.set('photo', new Blob([png], { type: 'image/png' }), 'stats.png');
+    form.set('caption', chart.kind === 'users' ? text : chart.title);
+    rendered = Date.now();
+    const response = await fetch('https://api.telegram.org/bot' + env.TOKEN + '/sendPhoto', {
+      method: 'POST', body: form, signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS),
     });
+    const result = await response.json<{ ok?: boolean; description?: string }>().catch(error => {
+      if (error instanceof Error && error.name === 'TimeoutError') throw error;
+      return null;
+    });
+    if (response.ok && result?.ok === true) {
+      if (metrics) metrics.chart = 'sent';
+      console.info('chart_sent', { kind: chart.kind, renderMs: rendered - started, uploadMs: Date.now() - rendered });
+      return;
+    }
+    reason = response.ok && !result ? 'некорректный ответ Telegram'
+      : rejection(response.status, result?.description);
+  } catch (error) {
+    if (rendered !== undefined) reason = error instanceof Error && error.name === 'TimeoutError'
+      ? 'таймаут отправки PNG' : 'ошибка соединения с Telegram';
+  }
+  console.error('chart_failed', { kind: chart.kind, reason, durationMs: Date.now() - started });
+  if (metrics) metrics.chart = 'failed';
+  let delivered = chart.kind === 'profanity' || chart.kind === 'rate';
+  try {
+    if (!delivered) await chartNotice(env, chatId, text);
+    delivered = true;
+    if (metrics) metrics.chart = 'fallback';
+  } catch {
+    console.error('chart_fallback_failed', { kind: chart.kind });
+    throw new Error('Chart and text delivery failed');
+  } finally {
+    await alertOwner(env, chart.kind, reason, delivered);
   }
 }

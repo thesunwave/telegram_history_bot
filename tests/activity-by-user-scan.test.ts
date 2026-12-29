@@ -46,9 +46,8 @@ describe('activityByUser period bounds', () => {
 
     await activityByUser(env, chatId, 'week');
 
-    const url = decodeURIComponent(mocks.sendPhoto.mock.calls[0][2]);
-    const chart = JSON.parse(url.replace('https://quickchart.io/chart?c=', ''));
-    expect(chart.data.labels).toEqual(['alice']);
-    expect(chart.data.datasets[0].data).toEqual([14]);
+    const chart = mocks.sendPhoto.mock.calls[0][2];
+    expect(chart.labels).toEqual(['alice']);
+    expect(chart.values).toEqual([14]);
   });
 });

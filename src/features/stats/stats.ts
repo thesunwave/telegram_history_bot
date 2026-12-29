@@ -310,71 +310,6 @@ function formatActivityTextWithTitle(
   return `${title}\n${formatActivityText(data)}`;
 }
 
-interface ChartDataset {
-  label: string;
-  data: number[];
-}
-
-interface ChartConfig {
-  type: 'bar';
-  data: { labels: string[]; datasets: ChartDataset[] };
-  options?: {
-    title?: {
-      display: boolean;
-      text: string;
-      fontSize?: number;
-    };
-    legend?: {
-      display: boolean;
-    };
-    plugins: {
-      title: { display: boolean; text: string };
-      legend?: {
-        display: boolean;
-      };
-      datalabels?: {
-        anchor?: 'start' | 'center' | 'end' | string;
-        align?: 'top' | 'bottom' | 'center' | 'start' | 'end' | string;
-        color?: string;
-      };
-    };
-  };
-}
-
-function createBarChartUrl(
-  labels: string[],
-  data: number[],
-  name: string,
-  title?: string,
-): string {
-  if (
-    labels.length === 0 ||
-    data.length === 0 ||
-    labels.length !== data.length
-  ) {
-    throw new Error(
-      `Invalid chart data: labels and data arrays must have equal lengths and contain at least one element each. ` +
-      `Received labels.length=${labels.length}, data.length=${data.length}.`,
-    );
-  }
-  const chart: ChartConfig = {
-    type: 'bar',
-    data: { labels, datasets: [{ label: name, data }] },
-    options: {
-      title: { display: Boolean(title), text: title ?? '', fontSize: 18 },
-      legend: { display: false },
-      plugins: {
-        title: { display: Boolean(title), text: title ?? '' },
-        legend: { display: false },
-        datalabels: { anchor: 'end', align: 'top' },
-      },
-    },
-  };
-  return (
-    'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(chart))
-  );
-}
-
 export async function activityChart(
   env: Env,
   chatId: number,
@@ -451,8 +386,7 @@ export async function activityByUser(
   const labels = sorted.map(([u]) => sanitizeLabel(names.get(u) || `id${u}`));
   const data = sorted.map(([, c]) => c);
   const title = formatRangeTitle('Активность пользователей', range);
-  const url = createBarChartUrl(labels, data, 'Messages', title);
-  return await sendPhoto(env, chatId, url);
+  return sendPhoto(env, chatId, { kind: 'users', title, labels, values: data });
 }
 
 export async function activityHours(
@@ -480,8 +414,10 @@ export async function activityHours(
   }
 
   const data = hours.map((_, hour) => Number(((hourTotals.get(hour) || 0) / range.dayCount).toFixed(2)));
-  const url = createBarChartUrl(hours, data, 'Avg messages/day', formatRangeTitle('Почасовая активность', range));
-  return await sendPhoto(env, chatId, url);
+  return sendPhoto(env, chatId, {
+    kind: 'hours', title: formatRangeTitle('Почасовая активность', range),
+    labels: hours, values: data,
+  });
 }
 
 // Profanity statistics interfaces
@@ -794,7 +730,7 @@ export async function profanityRateChart(
   chatId: number,
   count: number = 10,
   period: string = 'week',
-): Promise<{ text: string; imageUrl?: string } | void> {
+): Promise<{ text: string } | void> {
   const validPeriods = ['today', 'week', 'month'];
   if (!validPeriods.includes(period)) {
     await sendMessage(env, chatId, 'Неверный период. Используйте: today, week, month');
@@ -830,35 +766,14 @@ export async function profanityRateChart(
       );
     }
 
-    let imageUrl: string | undefined;
-    try {
-      const labels = topUsers.map((user) => sanitizeLabel(user.username));
-      const values = topUsers.map((user) => Number(user.rate.toFixed(2)));
-      imageUrl = createBarChartUrl(labels, values, '% мата', title);
-    } catch (error: any) {
-      console.error('profanity rate chart generation error', {
-        chatId,
-        period,
-        error: error.message || String(error),
-      });
-    }
-
     const text = lines.join('\n');
-    if (env.DRY_RUN) {
-      return { text, imageUrl };
-    }
-
+    if (env.DRY_RUN) return { text };
     await sendMessage(env, chatId, text);
-    if (imageUrl) {
-      try {
-        await sendPhoto(env, chatId, imageUrl);
-      } catch (error: any) {
-        console.error('profanity rate chart send photo error', {
-          chatId,
-          error: error.message || String(error),
-        });
-      }
-    }
+    await sendPhoto(env, chatId, {
+      kind: 'rate', title,
+      labels: topUsers.map(user => sanitizeLabel(user.username)),
+      values: topUsers.map(user => Number(user.rate.toFixed(2))),
+    });
   } catch (error: any) {
     console.error('profanity rate chart error', {
       chatId,
@@ -952,7 +867,7 @@ export async function profanityChart(
   env: Env,
   chatId: number,
   period: 'week' | 'month',
-): Promise<{ text: string; imageUrl?: string } | void> {
+): Promise<{ text: string } | void> {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
   const start = new Date(today);
@@ -995,41 +910,13 @@ export async function profanityChart(
   const title = `Статистика мата ${periodText}`;
   const textOutput = formatProfanityActivityText(data, title);
 
-  // Try to generate QuickChart image if there's data
-  const hasData = data.some(d => d.value > 0);
-  let imageUrl: string | undefined;
-  if (hasData) {
-    try {
-      const labels = data.map(d => d.label);
-      const values = data.map(d => d.value);
-      const chartTitle = `Матерная лексика ${periodText}`;
-      imageUrl = createBarChartUrl(labels, values, 'Количество', chartTitle);
-    } catch (error: any) {
-      console.error('profanity chart generation error', {
-        chatId,
-        period,
-        error: error.message || String(error)
-      });
-      // Chart generation failure is not critical, text chart was already sent
-    }
-  }
-
-  // In DRY_RUN mode, return both text and imageUrl
-  if (env.DRY_RUN) {
-    return { text: textOutput, imageUrl };
-  }
-
+  if (env.DRY_RUN) return { text: textOutput };
   await sendMessage(env, chatId, textOutput);
-  if (imageUrl) {
-    try {
-      await sendPhoto(env, chatId, imageUrl);
-    } catch (error: any) {
-      console.error('profanity chart send photo error', {
-        chatId,
-        error: error.message || String(error)
-      });
-      // Failed to send photo, but text chart was already sent
-    }
+  if (data.some(d => d.value > 0)) {
+    await sendPhoto(env, chatId, {
+      kind: 'profanity', title,
+      labels: data.map(d => d.label), values: data.map(d => d.value),
+    });
   }
 }
 

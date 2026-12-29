@@ -1,3 +1,4 @@
+import { OWNER_SCOPE, configuredOwnerId, storedOwnerId } from '../core/owner';
 import type { Env } from '../core/env';
 import { authenticateTelegramSession } from './admin-auth';
 import { ProviderInitializer } from '../core/providers/provider-init';
@@ -33,23 +34,7 @@ async function signTimestamp(env: Env, timestamp: string): Promise<string> {
   return [...new Uint8Array(signature)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-const OWNER_SCOPE = 'telegram_owner';
 type OwnerAuthMethod = 'telegram' | 'token';
-
-function configuredOwnerId(env: Env): string | null {
-  const value = env.ADMIN_USER_ID?.trim();
-  return value && /^[1-9][0-9]*$/.test(value) ? value : null;
-}
-
-async function storedOwnerId(env: Env): Promise<string | null> {
-  if (!env.DB?.prepare) return null;
-  const row = await env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
-    .bind(OWNER_SCOPE).first() as { settings_json?: string } | null;
-  if (!row?.settings_json) return null;
-  const parsed = JSON.parse(row.settings_json) as { telegramId?: unknown };
-  return typeof parsed.telegramId === 'string' && /^[1-9][0-9]*$/.test(parsed.telegramId)
-    ? parsed.telegramId : null;
-}
 
 /** Only the instance owner (or a user eligible for one-time pairing) sees the global settings link. */
 export async function canAccessSetupLink(env: Env, telegramId: number): Promise<boolean> {

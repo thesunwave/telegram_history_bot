@@ -6,6 +6,10 @@
 
 ![History Bot admin dashboard: messages, active members, voice and video stats, messages per day and activity by hour](docs/images/admin-overview.jpg)
 
+Per-user and hourly activity charts and profanity charts use locally rendered PNGs.
+Aggregate weekly and monthly activity stays in text. If PNG delivery fails, the bot tries
+to send text unless already sent and attempts a rate-limited alert to the configured or paired owner. See [command timing and chart delivery](docs/ops/telegram-command-latency.md).
+
 [Progress acknowledgements](docs/ops/progress-ack.md) retry transient delivery failures in a per-chat durable queue without repeating AI analysis or counter increments.
 
 [Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. A daily seasonal job rebuilds unpublished recaps subject to per-run limits and pending-data checks; delivery freezes the group and personal stories.

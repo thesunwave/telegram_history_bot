@@ -1348,7 +1348,7 @@ describe("webhook", () => {
   it("shows activity graph for week", async () => {
     const fetchMock = vi
       .spyOn(global, "fetch")
-      .mockResolvedValue(new Response(null, { status: 200 }));
+      .mockImplementation(async () => Response.json({ ok: true }));
     const now = Math.floor(Date.now() / 1000);
     for (let i = 0; i < 3; i++) {
       const upd = {
@@ -1411,7 +1411,7 @@ describe("webhook", () => {
   it("shows activity chart by user", async () => {
     const fetchMock = vi
       .spyOn(global, "fetch")
-      .mockResolvedValue(new Response(null, { status: 200 }));
+      .mockImplementation(async () => Response.json({ ok: true }));
     const now = Math.floor(Date.now() / 1000);
     const users = [
       { id: 2, username: "a" },
@@ -1446,7 +1446,7 @@ describe("webhook", () => {
         text: "/activity_users_week",
         chat: { id: 1 },
         from: { id: 4, username: "c" },
-        date: now + 1,
+        date: now,
       },
     };
     const req2 = new Request("http://localhost/tg/t/webhook", {
@@ -1466,21 +1466,17 @@ describe("webhook", () => {
     expect(lastCall).toBeDefined();
     expect(lastCall[1]).toBeDefined();
     expect(lastCall[1]?.body).toBeDefined();
-    const body = JSON.parse(lastCall[1]?.body as string);
-    expect(body.photo).toContain("quickchart.io");
-    const encoded = body.photo.split("?c=")[1];
-    const chart = JSON.parse(decodeURIComponent(encoded));
-    expect(chart.options.plugins.title.text).toMatch(
-      /^Активность пользователей: \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/,
-    );
-    expect(chart.options.plugins.datalabels.anchor).toBe("end");
-    expect(chart.options.plugins.datalabels.align).toBe("top");
+    const form = lastCall[1]?.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect((form.get("photo") as Blob).type).toBe("image/png");
+    expect(String(form.get("caption")).split("\n").slice(1)).toEqual(["a — 13", "c — 3", "b — 2"]);
+    expect(form.get("caption")).toMatch(/^Активность пользователей: \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}/);
   });
 
   it("shows monthly activity chart by user", async () => {
     const fetchMock = vi
       .spyOn(global, "fetch")
-      .mockResolvedValue(new Response(null, { status: 200 }));
+      .mockImplementation(async () => Response.json({ ok: true }));
     const now = Math.floor(Date.now() / 1000);
     const user = { id: 2, username: "a" };
     for (let i = 0; i < 2; i++) {
@@ -1530,14 +1526,16 @@ describe("webhook", () => {
     const calls = fetchMock.mock.calls;
     const lastCall = calls[calls.length - 1];
     expect(lastCall[0]).toContain("/sendPhoto");
-    const body = JSON.parse(lastCall[1]?.body as string);
-    expect(body.photo).toContain("quickchart.io");
+    const form = lastCall[1]?.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect((form.get("photo") as Blob).type).toBe("image/png");
+    expect(form.get("caption")).toMatch(/^Активность пользователей: \d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}/);
   });
 
   it("sanitizes labels in user activity charts", async () => {
     const fetchMock = vi
       .spyOn(global, "fetch")
-      .mockResolvedValue(new Response(null, { status: 200 }));
+      .mockImplementation(async () => Response.json({ ok: true }));
     const now = Math.floor(Date.now() / 1000);
     const upd = {
       message: {
@@ -1585,11 +1583,11 @@ describe("webhook", () => {
     expect(calls.length).toBeGreaterThan(0);
     const lastCall = calls[calls.length - 1];
     expect(lastCall).toHaveLength(2);
-    const body = JSON.parse(lastCall[1]?.body as string);
-    expect(body.photo).toBeDefined();
-    const encoded = body.photo.split("?c=")[1];
-    const chart = JSON.parse(decodeURIComponent(encoded));
-    expect(chart.data.labels[0]).toBe("badname");
+    const form = lastCall[1]?.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect((form.get("photo") as Blob).type).toBe("image/png");
+    expect(form.get("caption")).toContain("badname");
+    expect(form.get("caption")).not.toContain("<");
   });
 
   it("responds with help text", async () => {
@@ -1620,6 +1618,8 @@ describe("webhook", () => {
     await waitForAllAsync();
 
     expect(timing).toHaveBeenCalledWith('telegram_command_timing', {
+      command: 'help', ingressMs: expect.any(Number), directoryMs: expect.any(Number),
+      observationMs: expect.any(Number),
       route: 'standard', completed: true, setupMs: expect.any(Number),
       handlerMs: expect.any(Number), totalMs: expect.any(Number),
     });
