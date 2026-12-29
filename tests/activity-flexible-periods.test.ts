@@ -21,7 +21,6 @@ vi.mock('../src/core/telegram', () => ({
   sendPhoto: mocks.sendPhoto,
 }));
 
-const chartConfigFromUrl = (url: string) => JSON.parse(decodeURIComponent(url.split('c=')[1]));
 
 describe('activity flexible periods', () => {
   let d1: RealD1;
@@ -104,11 +103,9 @@ describe('activity flexible periods', () => {
 
     await activityByUser(env, 123, ['2m']);
 
-    const config = chartConfigFromUrl(mocks.sendPhoto.mock.calls[0][2]);
-    expect(config.options.plugins.title.text).toBe('Активность пользователей: 2026-03-09 - 2026-05-07');
-    expect(config.options.title.text).toBe('Активность пользователей: 2026-03-09 - 2026-05-07');
-    expect(config.options.legend.display).toBe(false);
-    expect(config.data.datasets[0].data).toEqual([9]);
+    const config = mocks.sendPhoto.mock.calls[0][2];
+    expect(config.title).toBe('Активность пользователей: 2026-03-09 - 2026-05-07');
+    expect(config.values).toEqual([9]);
   });
 
   it('does not include current month for prev_month user activity', async () => {
@@ -118,8 +115,8 @@ describe('activity flexible periods', () => {
 
     await activityByUser(env, 123, ['prev_month']);
 
-    const config = chartConfigFromUrl(mocks.sendPhoto.mock.calls[0][2]);
-    expect(config.data.datasets[0].data).toEqual([5]);
+    const config = mocks.sendPhoto.mock.calls[0][2];
+    expect(config.values).toEqual([5]);
   });
 
   it('increments hourly activity counters from /inc payloads', async () => {
@@ -171,11 +168,10 @@ describe('activity flexible periods', () => {
 
     await activityHours(env, 123, ['week']);
 
-    const config = chartConfigFromUrl(mocks.sendPhoto.mock.calls[0][2]);
-    expect(config.options.plugins.title.text).toBe('Почасовая активность: 2026-05-01 - 2026-05-07');
-    expect(config.options.title.text).toBe('Почасовая активность: 2026-05-01 - 2026-05-07');
-    expect(config.data.labels[13]).toBe('13');
-    expect(config.data.datasets[0].data[13]).toBe(1);
+    const config = mocks.sendPhoto.mock.calls[0][2];
+    expect(config.title).toBe('Почасовая активность: 2026-05-01 - 2026-05-07');
+    expect(config.labels[13]).toBe('13');
+    expect(config.values[13]).toBe(1);
   });
 
   it('sends a readable message when hourly data is missing', async () => {

@@ -1,4 +1,4 @@
-import { Env, DAY, MAX_LAST_MESSAGES, type MessageReplyContext } from '../core/env';
+import { Env, DAY, MAX_LAST_MESSAGES, type StoredMessage, type MessageReplyContext } from '../core/env';
 import type { KVNamespace, ExecutionContext } from '@cloudflare/workers-types';
 import { sendProgressAck } from '../features/stats/progress-ack';
 import { summariseChat, summariseChatMessages } from '../features/summary/summary';
@@ -187,44 +187,8 @@ function criminalAnalysisEnabledFor(env: Env, msg: any): boolean {
   return enabled && !!msg?.text && !msg.text.startsWith('/') && !isTestEnvironment(env);
 }
 
-export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) {
-  if (!msg) {
-    Logger.debug(env, 'recordMessage: no message');
-    return;
-  }
-  if (msg.from?.is_bot) {
-    Logger.debug(env, 'recordMessage: bot message, skipping');
-    return;
-  }
-  if (isForwardedMessage(msg)) {
-    Logger.debug(env, 'recordMessage: forwarded message, skipping');
-    return;
-  }
-  const chatId = msg.chat.id;
-  const userId = msg.from?.id || 0;
-  const username = msg.from?.username || `id${userId}`;
-  const ts = msg.date;
-  const wordCount = countWords(msg.text);
-  const voiceCount = msg.voice ? 1 : 0;
-  const voiceDurationSeconds = Number.isInteger(msg.voice?.duration) ? msg.voice.duration : 0;
-  const videoNoteCount = msg.video_note ? 1 : 0;
-  const videoNoteDurationSeconds = Number.isInteger(msg.video_note?.duration)
-    ? msg.video_note.duration
-    : 0;
-  if (env.RAW_MESSAGE_STORAGE_MODE === 'unconfigured') return;
-  // Metadata is best-effort and independent of history and counters.
-  const metadata = saveAdminChatMeta(env, msg.chat, ts);
-  if (ctx) ctx.waitUntil(metadata);
-  const stored = {
-    chat: chatId,
-    user: userId,
-    username,
-    text: msg.text,
-    ts,
-    messageId: msg.message_id,
-    replyTo: extractReplyContext(msg),
-  };
-
+async function saveHistory(env: Env, stored: StoredMessage) {
+  const { chat: chatId, ts } = stored;
   Logger.debug(env, 'recordMessage: saving message', {
     op: 'recordMessage',
   });
@@ -234,7 +198,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
   // (its namespace returns plain text) and persists through the individual
   // msg: KV path, which summary fetches can read. Other test sentinels must
   // keep the normal DayBlock-first path.
-  const key = `msg:${chatId}:${ts}:${msg.message_id}`;
+  const key = `msg:${chatId}:${ts}:${stored.messageId}`;
   const configuredDays = Number(env.RAW_MESSAGE_RETENTION_DAYS ?? 7);
   const retentionDays = Number.isFinite(configuredDays) && configuredDays > 0 ? Math.ceil(configuredDays) : 7;
   const expiration = ts + retentionDays * DAY;
@@ -288,6 +252,51 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       }
     }
   }
+}
+
+export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) {
+  if (!msg) {
+    Logger.debug(env, 'recordMessage: no message');
+    return;
+  }
+  if (msg.from?.is_bot) {
+    Logger.debug(env, 'recordMessage: bot message, skipping');
+    return;
+  }
+  if (isForwardedMessage(msg)) {
+    Logger.debug(env, 'recordMessage: forwarded message, skipping');
+    return;
+  }
+  const chatId = msg.chat.id;
+  const userId = msg.from?.id || 0;
+  const username = msg.from?.username || `id${userId}`;
+  const ts = msg.date;
+  const wordCount = countWords(msg.text);
+  const voiceCount = msg.voice ? 1 : 0;
+  const voiceDurationSeconds = Number.isInteger(msg.voice?.duration) ? msg.voice.duration : 0;
+  const videoNoteCount = msg.video_note ? 1 : 0;
+  const videoNoteDurationSeconds = Number.isInteger(msg.video_note?.duration)
+    ? msg.video_note.duration
+    : 0;
+  if (env.RAW_MESSAGE_STORAGE_MODE === 'unconfigured') return;
+  // Metadata is best-effort and independent of history and counters.
+  const metadata = saveAdminChatMeta(env, msg.chat, ts);
+  if (ctx) ctx.waitUntil(metadata);
+  const stored = {
+    chat: chatId,
+    user: userId,
+    username,
+    text: msg.text,
+    ts,
+    messageId: msg.message_id,
+    replyTo: extractReplyContext(msg),
+  };
+
+  // Commands can store their history while counters are updated. Join before dispatch
+  // so summaries and erasure still see the completed write.
+  const history = saveHistory(env, stored);
+  const overlap = msg.text?.startsWith('/');
+  if (!overlap) await history;
 
   // Check for ENABLE_ACTIVITY_TRACKING flag (default to true)
   const activityTrackingEnabled = env.ENABLE_ACTIVITY_TRACKING !== 'false' && env.ENABLE_ACTIVITY_TRACKING !== false;
@@ -360,6 +369,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     });
   }
 
+  if (overlap) await history;
   if (!ctx) await metadata;
 
   // Define day for analysis usage if not already defined (in case activity tracking was skipped)

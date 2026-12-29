@@ -24,6 +24,30 @@ function message(ts: number) {
 }
 
 describe('fallback raw message retention', () => {
+  it('overlaps command history with counters but waits for both before completing', async () => {
+    const { env, put } = makeEnv();
+    const fetch = vi.fn(async () => Response.json({ success: true }));
+    env.ENABLE_ACTIVITY_TRACKING = true;
+    env.COUNTERS_DO = { idFromName: () => 'mock', get: () => ({ fetch }) };
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    put.mockImplementation(async key => {
+      if (key.startsWith('msg:')) await pending;
+    });
+    let completed = false;
+    const recording = recordMessage({
+      ...message(Math.floor(Date.now() / 1000)), text: '/activity_hours',
+    }, env).finally(() => { completed = true; });
+    try {
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(completed).toBe(false);
+    } finally {
+      release();
+      await recording;
+    }
+  });
+
   it('starts raw storage even while chat metadata is pending', async () => {
     const { env, put } = makeEnv();
     let release!: () => void;

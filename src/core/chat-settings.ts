@@ -73,6 +73,24 @@ export function resetChatSettingsCache(): void {
   cache.clear();
 }
 
+/** One fresh indexed snapshot per consent boundary. Never reuse it across AI or queue waits. */
+export async function readAnalysisPolicy(env: Env, chatId: number) {
+  const row = await env.DB.prepare(`SELECT
+    (SELECT settings_json FROM app_settings WHERE scope = 'global') AS settings_json,
+    (SELECT settings_json FROM app_settings WHERE scope = ?) AS chat_json`)
+    .bind(scopeOf(chatId)).first<{ settings_json: string | null; chat_json: string | null }>();
+  if (!row) throw new Error('Analysis policy unavailable');
+  try {
+    return {
+      owner: row.settings_json,
+      chat: sanitize(row.chat_json ? JSON.parse(row.chat_json) : null, null),
+    };
+  } catch {
+    Logger.warn('Invalid analysis settings');
+    return { owner: row.settings_json, chat: UNREADABLE_CHAT_SETTINGS };
+  }
+}
+
 /**
  * Reads one chat's settings, cached per isolate unless `fresh`. A failed read yields the
  * restrictive fallback (not cached) so a D1 hiccup never turns analysis back on.

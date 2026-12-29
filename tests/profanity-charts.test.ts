@@ -45,7 +45,7 @@ describe("Profanity Charts", () => {
 
       expect(sendMessage).toHaveBeenCalledWith(env, 123, expect.stringContaining("Статистика мата за неделю"));
       expect(sendMessage).toHaveBeenCalledWith(env, 123, expect.stringContaining("Всего: 28"));
-      expect(sendPhoto).toHaveBeenCalledWith(env, 123, expect.stringContaining("https://quickchart.io/chart?c="));
+      expect(sendPhoto).toHaveBeenCalledWith(env, 123, expect.objectContaining({ kind: "profanity" }));
     });
 
     it("should generate monthly profanity chart with weekly aggregation", async () => {
@@ -58,17 +58,17 @@ describe("Profanity Charts", () => {
       await profanityChart(env, 123, "month");
 
       expect(sendMessage).toHaveBeenCalledWith(env, 123, expect.stringContaining("Статистика мата за месяц"));
-      expect(sendPhoto).toHaveBeenCalledWith(env, 123, expect.stringContaining("https://quickchart.io/chart?c="));
+      expect(sendPhoto).toHaveBeenCalledWith(env, 123, expect.objectContaining({ kind: "profanity" }));
     });
 
-    it("should handle QuickChart generation errors gracefully", async () => {
+    it("sends the text before attempting the PNG", async () => {
       seedUserDay(d1, { chatId: 123, userId: 456, day: dayOffset(0), profanity: 5 });
-      vi.mocked(sendPhoto).mockRejectedValue(new Error("Chart generation failed"));
+      vi.mocked(sendPhoto).mockResolvedValue(undefined);
 
       await profanityChart(env, 123, "week");
 
       expect(sendMessage).toHaveBeenCalledWith(env, 123, expect.stringContaining("Статистика мата за неделю"));
-      expect(sendPhoto).toHaveBeenCalled();
+      expect(sendMessage).toHaveBeenCalledBefore(vi.mocked(sendPhoto));
     });
 
     it("sums profanity across users and ignores other chats", async () => {

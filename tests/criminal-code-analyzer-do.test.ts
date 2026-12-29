@@ -103,11 +103,11 @@ const createMockEnv = () => ({
   },
   DB: {
     prepare: vi.fn().mockReturnValue({
-      bind: vi.fn().mockReturnValue({
+      bind: vi.fn((scope: unknown) => ({
         run: vi.fn().mockResolvedValue({ success: true }),
         all: vi.fn().mockResolvedValue({ results: [] }),
-        first: vi.fn().mockResolvedValue(null),
-      }),
+        first: vi.fn().mockResolvedValue(String(scope).startsWith("chat:") ? { settings_json: null, chat_json: null } : null),
+      })),
     }),
   },
   COUNTERS_DO: {
@@ -292,8 +292,8 @@ describe("CriminalCodeAnalyzerDO", () => {
     }));
     expect(events.some(({ path, body }) => path === '/ack' &&
       body.category === 'profanity' && body.outcome === 'zero')).toBe(true);
-    // analyzer gate + one profanity decision (instance policy, then the chat's own switch)
-    expect(first).toHaveBeenCalledTimes(3);
+    // analyzer gate + one combined owner/chat consent query
+    expect(first).toHaveBeenCalledTimes(2);
   });
 
   it('drops queued message text when owner disables criminal analysis before the alarm', async () => {
@@ -343,7 +343,8 @@ describe("CriminalCodeAnalyzerDO", () => {
     };
     mockEnv.DB.prepare = vi.fn(() => ({
       bind: vi.fn((scope: string) => ({ first: vi.fn(async () => (
-        rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
+        scope.startsWith('chat:') ? { settings_json: JSON.stringify(rows.global), chat_json: JSON.stringify(rows[scope]) }
+          : rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
       )) })),
     }));
     const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
@@ -434,7 +435,8 @@ describe("CriminalCodeAnalyzerDO", () => {
     };
     mockEnv.DB.prepare = vi.fn(() => ({
       bind: vi.fn((scope: string) => ({ first: vi.fn(async () => (
-        rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
+        scope.startsWith('chat:') ? { settings_json: JSON.stringify(rows.global), chat_json: JSON.stringify(rows[scope]) }
+          : rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
       )) })),
     }));
     const instance = new CriminalCodeAnalyzerDO(mockState, mockEnv);
@@ -4327,7 +4329,8 @@ describe("CriminalCodeAnalyzerDO", () => {
       mockEnv.DB.prepare = vi.fn(() => ({
         bind: vi.fn((scope: string) => ({
           first: vi.fn(async () => (
-            rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
+            scope.startsWith('chat:') ? { settings_json: JSON.stringify(rows.global), chat_json: JSON.stringify(rows[scope]) }
+          : rows[scope] ? { settings_json: JSON.stringify(rows[scope]) } : null
           )),
         })),
       }));

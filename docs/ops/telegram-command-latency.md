@@ -11,9 +11,15 @@ drawing conclusions from p99.
 | setupMs | Worker fetch entry through dispatch, including settings, authentication and any pre-dispatch storage |
 | handlerMs | Command handler entry through settlement, including awaited Telegram calls |
 | totalMs | Fetch entry through handler settlement |
+| command | Allowlisted name without arguments or bot suffix, or `unknown` |
+| ingressMs | Fetch entry through runtime settings, authentication and parsing |
+| directoryMs | Member directory processing |
+| observationMs | Pre-dispatch observations, when applicable |
+| storageMs | History and counter work, omitted on early dispatch |
+| chart | Optional delivery outcome of `sent`, `fallback` or `failed` |
 | completed | Handler returned normally, including handled errors and ignored commands |
 
-These events cover dispatch of slash-prefixed text, including unrecognized commands.
+These events cover dispatch of slash-prefixed text, including unrecognized commands grouped as `unknown`.
 They exclude callbacks, ordinary messages, message text, arguments, URLs and IDs.
 The standard handler runs in waitUntil, so the HTTP response can finish first.
 Telegram client delivery and detached work fall outside this measurement.
@@ -31,3 +37,17 @@ Telegram client delivery and detached work fall outside this measurement.
   `tests/admin-installations.test.ts`. Its 25-group fixture counts prepared SQL
   statements, including both statements in the activity batch. KV and Telegram
   membership checks are separate from that count.
+
+## Chart Delivery
+
+Look for `chart_sent` with `renderMs` and `uploadMs`, or `chart_failed` with a
+sanitized reason. A completed handler may have used a text fallback. Zero handler
+time alone does not establish that Telegram delivered an answer.
+
+Charts use a 704 × 400 indexed canvas capped at 24 rows. The upload has a six-second
+timeout. User text and owner diagnostics each have a three-second timeout. Profanity
+reports already send text first. Alerts go to ADMIN_USER_ID or the paired owner and
+repeat at most once per five minutes per error, chart kind and outcome within one
+isolate. Check `chart_owner_alert_failed` if Telegram also rejects the alert.
+Without an owner only the logs are available. An upload timeout may leave both
+an image and text if Telegram accepted the image before the timeout.

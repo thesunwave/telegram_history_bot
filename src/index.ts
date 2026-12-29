@@ -1,3 +1,4 @@
+import { beginCommand, commandMetrics } from './core/command-metrics';
 import { sendQueuedWrappedAnnouncements } from './features/wrapped/announcements';
 import { runWrappedSnapshots } from './features/wrapped/snapshots';
 import { Env } from "./core/env";
@@ -107,7 +108,7 @@ async function timeCommand<T>(
   } finally {
     const finished = Date.now();
     if (!declined) Logger.info(env, 'telegram_command_timing', {
-      route, completed, setupMs: dispatched - started,
+      ...commandMetrics(env), route, completed, setupMs: dispatched - started,
       handlerMs: finished - dispatched, totalMs: finished - started,
     });
   }
@@ -117,6 +118,7 @@ async function acceptTelegramUpdate(
   update: unknown, env: Env, ctx: ExecutionContext, origin: string, started: number,
 ) {
   const message = getTextMessage(update);
+  const command = message?.text?.startsWith('/') ? beginCommand(env, message.text, started) : null;
   // An ephemeral command is invisible to the chat: answer it, but never store or count it.
   const invisible = Boolean(message && incomingEphemeralId(message));
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
@@ -127,7 +129,8 @@ async function acceptTelegramUpdate(
       return new Response("Chat member directory temporarily unavailable", { status: 503 });
     }
   }
-  const command = message?.text?.startsWith('/');
+  const observed = Date.now();
+  if (command) command.directoryMs = observed - started - command.ingressMs;
   const achievement = () => handleAchievementUpdate(env, update);
   const handled = command
     ? await timeCommand(env, started, 'achievements', achievement)
@@ -161,6 +164,12 @@ async function acceptTelegramUpdate(
       return new Response("Conversation statistics temporarily unavailable", { status: 503 });
     }
   }
+  // The retryable writes have succeeded. These commands do not depend on counters.
+  const early = command?.command === 'help' || command?.command === 'dashboard';
+  if (early) {
+    command.observationMs = Date.now() - observed;
+    schedule();
+  }
   try {
     const comeback = await observeAchievementActivity(env, incoming);
     if (comeback) ctx.waitUntil(replyWithComebackCard(env, comeback).catch(() => {
@@ -169,8 +178,13 @@ async function acceptTelegramUpdate(
   } catch {
     Logger.warn('Achievement activity unavailable', { op: 'observeAchievementActivity' });
   }
+  const storageStart = Date.now();
+  if (command && !early) command.observationMs = storageStart - observed;
   await recordMessage(message, env, ctx);
-  schedule();
+  if (!early) {
+    if (command) command.storageMs = Date.now() - storageStart;
+    schedule();
+  }
   return Response.json({});
 }
 

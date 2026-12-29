@@ -92,7 +92,7 @@ import type {
   CriminalPrefilterBatchItem,
   QueuedCriminalAnalysisTask,
 } from '../features/criminal/analyzer/types';
-import { readChatSettings } from '../core/chat-settings';
+import { readAnalysisPolicy } from '../core/chat-settings';
 
 const QUEUE_STORAGE_KEY = 'criminal_analysis_queue';
 const LAST_OPENROUTER_CALL_KEY = 'criminal_openrouter_last_call';
@@ -626,8 +626,7 @@ export class CriminalCodeAnalyzerDO {
     // disabled criminal analysis, or the chat turned it off (one DO per chat).
     // Drop pending message text instead of sending it to an AI provider;
     // terminal acks keep counters from stalling.
-    if (!(await this.isAnalysisAllowed()) ||
-        !(await readChatSettings(this.env, queue[0].chatId, { fresh: true })).criminalEnabled) {
+    if (!(await this.isAnalysisAllowed(queue[0].chatId))) {
       if (forgotten()) return;
       const skipped = await this.claimQueue(reason, queue.length, forgotten);
       for (const task of skipped) {
@@ -995,8 +994,7 @@ export class CriminalCodeAnalyzerDO {
   ): Promise<CriminalResultDelivery> {
     if (forgotten()) return 'rejected';
     // Re-check consent before writing an already-computed positive result.
-    if (!(await this.isAnalysisAllowed()) ||
-        !(await readChatSettings(this.env, entry.payload.chatId, { fresh: true })).criminalEnabled) {
+    if (!(await this.isAnalysisAllowed(entry.payload.chatId))) {
       if (forgotten()) return 'rejected';
       await this.ackOutcome(entry.payload, 'criminal', 'skipped', forgotten);
       return 'rejected';
@@ -1018,18 +1016,13 @@ export class CriminalCodeAnalyzerDO {
   private async isProfanityAnalysisEnabled(chatId: number): Promise<boolean> {
     if (!this.getBooleanEnv('ENABLE_PROFANITY_FROM_CRIMINAL_PREFILTER', false)) return false;
     if (!this.env.DB?.prepare) return true;
-    if (!(await this.isInstanceProfanityEnabled())) return false;
-    // A chat administrator's opt-out narrows the instance policy.
-    return (await readChatSettings(this.env, chatId, { fresh: true })).profanityEnabled;
-  }
-
-  private async isInstanceProfanityEnabled(): Promise<boolean> {
     try {
-      const row = await this.env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
-        .bind('global').first() as { settings_json?: string } | null;
-      if (!row?.settings_json) return this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== true &&
+      const { chat, owner } = await readAnalysisPolicy(this.env, chatId);
+      if (!chat.profanityEnabled) return false;
+      if (!owner) return this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== true &&
         this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== 'true';
-      const policy = JSON.parse(row.settings_json) as Record<string, unknown>;
+      const policy = JSON.parse(owner) as Record<string, unknown>;
+      if (policy.storageMode === 'stats_only') return false;
       if (policy.version !== 1) return false;
       // Old settings rows only contain summary settings. Respect the existing
       // deployment-level switch instead of interpreting an absent field as opt-in.
@@ -2494,22 +2487,30 @@ export class CriminalCodeAnalyzerDO {
     return Number.isFinite(parsed) ? parsed : null;
   }
 
-  private async isAnalysisAllowed(): Promise<boolean> {
+  private async isAnalysisAllowed(chatId?: number): Promise<boolean> {
     if (!this.env.DB?.prepare) {
       return this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== true &&
         this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== 'true';
     }
     // A failed D1 read must not silently opt a configured bot back into AI.
-    const row = await this.env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
-      .bind('global').first() as { settings_json?: string } | null;
-    if (!row?.settings_json) {
+    let owner: string | null;
+    if (chatId !== undefined) {
+      const policy = await readAnalysisPolicy(this.env, chatId);
+      if (!policy.chat.criminalEnabled) return false;
+      owner = policy.owner;
+    } else {
+      const row = await this.env.DB.prepare('SELECT settings_json FROM app_settings WHERE scope = ?')
+        .bind('global').first<{ settings_json: string }>();
+      owner = row?.settings_json ?? null;
+    }
+    if (!owner) {
       // Older deployments did not have an owner policy; preserve their flags.
       return this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== true &&
         this.env.REQUIRE_EXPLICIT_STORAGE_CHOICE !== 'true';
     }
     let policy: Record<string, unknown>;
     try {
-      policy = JSON.parse(row.settings_json);
+      policy = JSON.parse(owner);
     } catch {
       return false;
     }

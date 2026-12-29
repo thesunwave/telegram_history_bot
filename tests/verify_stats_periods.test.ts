@@ -59,24 +59,10 @@ describe('Stats Period Verification', () => {
 
         await activityByUser(env, chatId, 'week');
 
-        // Check the chart URL or data passed to sendPhoto
-        // We can't easily parse the URL, but we can check the logic if we inspect the calls
-        // But wait, activityByUser generates a chart URL.
-        // Let's inspect the arguments passed to createBarChartUrl (which is internal)
-        // Or we can check the mock call to sendPhoto.
-
         expect(mocks.sendPhoto).toHaveBeenCalled();
-        const url = mocks.sendPhoto.mock.calls[0][2];
-        console.log('Chart URL:', url);
-
-        // The URL contains the data. We can decode it.
-        // https://quickchart.io/chart?c={...}
-        const jsonStr = decodeURIComponent(url.split('c=')[1]);
-        const chartConfig = JSON.parse(jsonStr);
-
-        const dataset = chartConfig.data.datasets[0];
-        expect(dataset.data).toEqual([15]); // 10 + 5 = 15. 100 should be ignored.
-        expect(chartConfig.data.labels).toEqual(['testuser']);
+        const chartConfig = mocks.sendPhoto.mock.calls[0][2];
+        expect(chartConfig.values).toEqual([15]); // 10 + 5 = 15. 100 should be ignored.
+        expect(chartConfig.labels).toEqual(['testuser']);
     });
 
     it('should correctly aggregate activityByUser for the last month (30 days)', async () => {
@@ -106,12 +92,8 @@ describe('Stats Period Verification', () => {
         await activityByUser(env, chatId, 'month');
 
         expect(mocks.sendPhoto).toHaveBeenCalled();
-        const url = mocks.sendPhoto.mock.calls[0][2];
-        const jsonStr = decodeURIComponent(url.split('c=')[1]);
-        const chartConfig = JSON.parse(jsonStr);
-
-        const dataset = chartConfig.data.datasets[0];
-        expect(dataset.data).toEqual([15]); // 10 + 5. 100 ignored.
+        const chartConfig = mocks.sendPhoto.mock.calls[0][2];
+        expect(chartConfig.values).toEqual([15]); // 10 + 5. 100 ignored.
     });
 
     it('should correctly bucket activityChart for week', async () => {
