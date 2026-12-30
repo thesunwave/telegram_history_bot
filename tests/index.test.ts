@@ -89,7 +89,7 @@ beforeEach(async () => {
 
           // Don't increment for commands
           if (typeof username === "string" && username.startsWith("/")) {
-            return new Response("ok");
+            return Response.json({ ok: true, profileWritten: true });
           }
 
           // Special increments per user keep the expected test totals
@@ -113,7 +113,7 @@ beforeEach(async () => {
           });
           if (typeof username === "string") seedUsername(d1, chatId, userId, username);
 
-          return new Response("ok");
+          return Response.json({ ok: true, profileWritten: true });
         }
         return new Response("not found", { status: 404 });
       }),
@@ -1658,7 +1658,9 @@ describe("webhook", () => {
         fetch: vi.fn(async (url: string) => {
           if (url === "https://do/inc") {
             await storageGate;
-            return Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 17 });
+            return Response.json({
+              ok: true, sequence: 1, generation: "g", d1Ms: 17, profileWritten: true,
+            });
           }
           return new Response("not found", { status: 404 });
         }),
@@ -1758,7 +1760,7 @@ describe("webhook", () => {
       Response.json({ ok: true, result: true }),
     );
     const counterFetch = vi.fn(async (url: string) => url === "https://do/inc"
-      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0 })
+      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0, profileWritten: true })
       : new Response("not found", { status: 404 }));
     env.COUNTERS_DO = {
       idFromName: vi.fn(() => ({ toString: () => "test-id" })),
@@ -1802,7 +1804,7 @@ describe("webhook", () => {
       return Response.json({ ok: true, result: { message_id: 1 } });
     });
     const counterFetch = vi.fn(async (url: string) => url === "https://do/inc"
-      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0 })
+      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0, profileWritten: true })
       : new Response("not found", { status: 404 }));
     env.COUNTERS_DO = {
       idFromName: vi.fn(() => ({ toString: () => "test-id" })),
@@ -1874,6 +1876,53 @@ describe("webhook", () => {
     await waitForAllAsync();
 
     expect(counterFetch).toHaveBeenCalledTimes(1);
+    expect(d1.rows("SELECT username FROM stats_chat_user_profile WHERE chat_id = -101 AND user_id = 701"))
+      .toEqual([{ username: "alice" }]);
+  });
+
+  it("writes the directory profile when CountersDO cannot confirm the profile write", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getMyCommands")) return Response.json({ ok: true, result: [] });
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    const counterFetch = vi.fn(async (url: string) => url === "https://do/inc"
+      ? Response.json({
+          ok: true, sequence: 1, generation: "g", d1Ms: 5, profileWritten: false,
+        })
+      : new Response("ok"));
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start@test_bot",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(counterFetch.mock.calls.filter(([url]) => url === "https://do/inc")).toHaveLength(1);
     expect(d1.rows("SELECT username FROM stats_chat_user_profile WHERE chat_id = -101 AND user_id = 701"))
       .toEqual([{ username: "alice" }]);
   });

@@ -846,12 +846,14 @@ export class CountersDO {
     day: string;
     sequence: number;
     d1Ms: number;
+    profileWritten: boolean;
   }> {
     // Day-local monotonic sequence + idempotent retry mapping. A retried
     // (chat, day, messageId) returns its previously allocated sequence and
     // never re-applies KV/D1 mutations (no double accepted count).
     const hasMessageId = Number.isInteger(messageId) && (messageId as number) > 0;
     const d1Timing = { ms: 0 };
+    let profileWritten = false;
     let sequence: number;
     if (hasMessageId) {
       const existing = await this.storage().get<number>(this.msgSeqKey(day, messageId as number));
@@ -866,6 +868,7 @@ export class CountersDO {
           day,
           sequence: existing,
           d1Ms: d1Timing.ms,
+          profileWritten,
         };
       }
     }
@@ -984,6 +987,7 @@ export class CountersDO {
             sequence,
             completedThroughTs: ts,
           });
+          profileWritten = true;
         } finally {
           d1Timing.ms += Date.now() - d1WriteStarted;
         }
@@ -1002,6 +1006,7 @@ export class CountersDO {
       day,
       sequence,
       d1Ms: d1Timing.ms,
+      profileWritten,
     };
   }
 

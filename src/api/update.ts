@@ -312,7 +312,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     const countersStarted = Date.now();
     const day = new Date(ts * 1000).toISOString().slice(0, 10);
     const id = env.COUNTERS_DO.idFromName(String(chatId));
-    let countersUpdated = false;
+    let profileConfirmed = false;
 
     try {
       const res = await env.COUNTERS_DO.get(id).fetch('https://do/inc', {
@@ -341,7 +341,6 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
           status: res.status,
         });
       } else {
-        countersUpdated = true;
         // Try to parse JSON with detailed counts (new DO version)
         let parsed: any = null;
         let rawText: string | null = null;
@@ -355,6 +354,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         if (parsed && typeof parsed === 'object') {
           generation = typeof parsed.generation === 'string' ? parsed.generation : undefined;
           sequence = Number.isInteger(parsed.sequence) ? parsed.sequence : undefined;
+          profileConfirmed = parsed.profileWritten === true;
           if (typeof parsed.d1Ms === 'number' && Number.isFinite(parsed.d1Ms) && parsed.d1Ms >= 0) {
             recordCommandStorageTiming(env, { d1Ms: parsed.d1Ms });
           }
@@ -374,9 +374,10 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       });
     }
     recordCommandStorageTiming(env, { countersDoMs: Date.now() - countersStarted });
-    // CountersDO writes the profile with its aggregates. Keep the directory
-    // fallback so a sender whose increment failed still gets a profile row.
-    if (!countersUpdated) {
+    // CountersDO writes the profile in its aggregate batch, which can fail while
+    // the increment itself still returns 200. Only skip the directory fallback
+    // when the response explicitly confirms the profile write.
+    if (!profileConfirmed) {
       try {
         await recordKnownChatUsers(env.DB, { message: msg }, false);
       } catch {

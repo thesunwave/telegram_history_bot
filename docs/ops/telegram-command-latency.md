@@ -56,9 +56,10 @@ the handler. Use `telegramMs` to separate Telegram waits from local formatting a
   Large result sets with a read-to-return ratio near one usually require reducing the
   requested data, even when the query already uses an index.
 - Message senders counted by CountersDO (including commands) are profiled by its `/inc`
-  batch, so the directory writer no longer issues a second profile upsert for them. The
-  base profile upsert also has a change guard, so retries and older or equal timestamps
-  do not rewrite an unchanged row.
+  batch, so the directory writer skips its second profile upsert when `/inc` confirms
+  `profileWritten`. It falls back to the directory when the increment fails or the
+  response does not confirm the profile write. The base profile upsert also has a change
+  guard, so retries and older or equal timestamps do not rewrite an unchanged row.
 - For the installation overview, run the constant-query test in
   `tests/admin-installations.test.ts`. Its 25-group fixture counts prepared SQL
   statements, including both statements in the activity batch. KV and Telegram

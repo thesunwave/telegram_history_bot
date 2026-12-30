@@ -616,6 +616,7 @@ describe('CountersDO D1 aggregate writes', () => {
 
     const inc = await post(failingCounters, '/inc', basePayload());
     expect(inc.status).toBe(200);
+    expect((await inc.json() as { profileWritten?: boolean }).profileWritten).toBe(false);
     const profanity = await post(failingCounters, '/profanity', {
       chatId: 123,
       userId: 456,
@@ -899,6 +900,7 @@ describe('CountersDO D1 aggregate writes', () => {
       sequence: 1,
       generation: expect.any(String),
       d1Ms: expect.any(Number),
+      profileWritten: true,
     });
   });
 
