@@ -136,8 +136,9 @@ async function acceptTelegramUpdate(
   const invisible = Boolean(message && incomingEphemeralId(message));
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
     try {
-      // Messages that reach recordMessage are profiled by CountersDO. Achievement
-      // commands return before it, so the directory must still write their profile.
+      // Messages that reach recordMessage are profiled by CountersDO, which falls
+      // back to the directory if the increment fails. Achievement commands return
+      // before it, so the directory must still write their profile.
       const handledByAchievements = isAchievementCommand(
         message?.text, message?.chat?.type === 'private',
       );

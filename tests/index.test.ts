@@ -1774,7 +1774,7 @@ describe("webhook", () => {
       body: JSON.stringify({
         message: {
           message_id: 1,
-          text: "/start",
+          text: "/start@other_bot",
           chat: { id: -101, type: "supergroup" },
           from: { id: 701, username: "alice" },
           date: now,
@@ -1787,6 +1787,95 @@ describe("webhook", () => {
 
     expect(counterFetch.mock.calls.filter(([url]) => url === "https://do/inc")).toHaveLength(1);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/sendMessage"))).toBe(false);
+  });
+
+  it("answers a group /start addressed to this bot", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getMyCommands")) return Response.json({ ok: true, result: [] });
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    const counterFetch = vi.fn(async (url: string) => url === "https://do/inc"
+      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0 })
+      : new Response("not found", { status: 404 }));
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start@test_bot",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(counterFetch.mock.calls.filter(([url]) => url === "https://do/inc")).toHaveLength(1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/sendMessage"))).toBe(true);
+  });
+
+  it("writes the directory profile when CountersDO fails for a command", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getMyCommands")) return Response.json({ ok: true, result: [] });
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    const counterFetch = vi.fn(async () => {
+      throw new Error("CountersDO unavailable");
+    });
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start@test_bot",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(counterFetch).toHaveBeenCalledTimes(1);
+    expect(d1.rows("SELECT username FROM stats_chat_user_profile WHERE chat_id = -101 AND user_id = 701"))
+      .toEqual([{ username: "alice" }]);
   });
 
   it("keeps the directory profile write for an achievement-handled command", async () => {

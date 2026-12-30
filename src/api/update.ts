@@ -36,6 +36,7 @@ import { recordStartSource } from './start-source';
 import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
+import { recordKnownChatUsers } from '../features/stats/known-chat-users';
 
 function isTestEnvironment(env: Env): boolean {
   // Check if we're in a test environment by looking for test-specific values
@@ -311,6 +312,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     const countersStarted = Date.now();
     const day = new Date(ts * 1000).toISOString().slice(0, 10);
     const id = env.COUNTERS_DO.idFromName(String(chatId));
+    let countersUpdated = false;
 
     try {
       const res = await env.COUNTERS_DO.get(id).fetch('https://do/inc', {
@@ -339,6 +341,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
           status: res.status,
         });
       } else {
+        countersUpdated = true;
         // Try to parse JSON with detailed counts (new DO version)
         let parsed: any = null;
         let rawText: string | null = null;
@@ -371,6 +374,18 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
       });
     }
     recordCommandStorageTiming(env, { countersDoMs: Date.now() - countersStarted });
+    // CountersDO writes the profile with its aggregates. Keep the directory
+    // fallback so a sender whose increment failed still gets a profile row.
+    if (!countersUpdated) {
+      try {
+        await recordKnownChatUsers(env.DB, { message: msg }, false);
+      } catch {
+        Logger.warn('recordMessage: directory profile fallback failed', {
+          op: 'recordKnownChatUsers',
+          errorClass: 'Error',
+        });
+      }
+    }
 
   } else {
     Logger.debug(env, 'Skipping activity tracking (ENABLE_ACTIVITY_TRACKING is false)', {
