@@ -9,6 +9,9 @@
 Per-user and hourly activity charts and profanity charts use locally rendered PNGs.
 Aggregate weekly and monthly activity stays in text. If PNG delivery fails, the bot tries
 to send text unless already sent and attempts a rate-limited alert to the configured or paired owner. See [command timing and chart delivery](docs/ops/telegram-command-latency.md).
+Ordinary `/start` is dispatched alongside its awaited history and counter writes; command
+timing events split History, CountersDO, D1 (when reported by the DO) and active-handler
+Telegram API time. `/help` and `/dashboard` omit storage fields.
 
 [Progress acknowledgements](docs/ops/progress-ack.md) retry transient delivery failures in a per-chat durable queue without repeating AI analysis or counter increments.
 

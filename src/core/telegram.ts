@@ -1,5 +1,5 @@
 import { configuredOwnerId, storedOwnerId } from './owner';
-import { commandMetrics } from './command-metrics';
+import { commandMetrics, timedTelegramFetch } from './command-metrics';
 import { chartText, renderChart, type StatsChart } from '../features/stats/chart';
 import { Env, LOG_ID_RADIX, TELEGRAM_LIMIT } from "./env";
 import { EphemeralTarget, deleteAnsweredCommand, ephemeralFields } from "./ephemeral";
@@ -205,7 +205,7 @@ export async function sendMessage(
 
   // Post one part. A 400 to the private form means nothing was shown: post it publicly as before.
   const post = async (part: string) => {
-    const res = await fetch(url, {
+    const res = await timedTelegramFetch(env, url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: bodyFor(part),
@@ -216,7 +216,7 @@ export async function sendMessage(
       status: res.status,
     });
     privately = false;
-    return fetch(url, {
+    return timedTelegramFetch(env, url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: bodyFor(part),
@@ -327,7 +327,7 @@ function rejection(status: number, description: unknown) {
 
 // Single bounded plain-text request. The chart data is already capped at 24 rows.
 async function chartNotice(env: Env, chatId: number, text: string) {
-  const response = await fetch('https://api.telegram.org/bot' + env.TOKEN + '/sendMessage', {
+  const response = await timedTelegramFetch(env, 'https://api.telegram.org/bot' + env.TOKEN + '/sendMessage', {
     method: 'POST', signal: AbortSignal.timeout(3000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, text }),
@@ -371,7 +371,7 @@ export async function sendPhoto(env: Env, chatId: number, chart: StatsChart): Pr
     form.set('photo', new Blob([png], { type: 'image/png' }), 'stats.png');
     form.set('caption', chart.kind === 'users' ? text : chart.title);
     rendered = Date.now();
-    const response = await fetch('https://api.telegram.org/bot' + env.TOKEN + '/sendPhoto', {
+    const response = await timedTelegramFetch(env, 'https://api.telegram.org/bot' + env.TOKEN + '/sendPhoto', {
       method: 'POST', body: form, signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS),
     });
     const result = await response.json<{ ok?: boolean; description?: string }>().catch(error => {

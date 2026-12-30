@@ -1,4 +1,5 @@
 import { Env, LOG_ID_RADIX } from '../core/env';
+import { timedTelegramFetch } from '../core/command-metrics';
 import { botUsername } from '../features/achievements/settings';
 
 /**
@@ -77,7 +78,7 @@ export function buildGroupWelcomeText(dashboardUrl: string | null): string {
 }
 
 async function telegramCall(env: Env, method: string, args: Record<string, unknown>): Promise<any> {
-  const res = await fetch(`https://api.telegram.org/bot${env.TOKEN}/${method}`, {
+  const res = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(args),

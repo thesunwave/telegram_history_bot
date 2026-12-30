@@ -1,4 +1,5 @@
 import type { Env } from '../../core/env';
+import { timedTelegramFetch } from '../../core/command-metrics';
 import { CardCanvas, color } from './cards-raster';
 import { GROUP_BADGES, type WeeklyReport } from './rules';
 import { badgeArt } from './badge-art-generated';
@@ -144,7 +145,7 @@ export async function sendCard(
   }]));
   if (buttons?.length) form.set('reply_markup', JSON.stringify({ inline_keyboard: buttons }));
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendPhoto`, { method: 'POST', body: form });
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/sendPhoto`, { method: 'POST', body: form });
     const data = await response.json() as {
       ok?: boolean; error_code?: number; result?: { message_id?: number }; parameters?: { retry_after?: number };
     };

@@ -24,6 +24,7 @@ import {
 import { sendMessage } from '../core/telegram';
 import { personalAnswerTarget } from '../core/ephemeral';
 import { Logger } from '../core/logger';
+import { recordCommandStorageTiming } from '../core/command-metrics';
 import { runsSeparateProfanityAnalysis } from '../core/runtime-settings';
 import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
@@ -35,6 +36,7 @@ import { recordStartSource } from './start-source';
 import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
+import { recordKnownChatUsers } from '../features/stats/known-chat-users';
 
 function isTestEnvironment(env: Env): boolean {
   // Check if we're in a test environment by looking for test-specific values
@@ -294,7 +296,10 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
 
   // Commands can store their history while counters are updated. Join before dispatch
   // so summaries and erasure still see the completed write.
-  const history = saveHistory(env, stored);
+  const historyStarted = Date.now();
+  const history = saveHistory(env, stored).finally(() => {
+    recordCommandStorageTiming(env, { historyMs: Date.now() - historyStarted });
+  });
   const overlap = msg.text?.startsWith('/');
   if (!overlap) await history;
 
@@ -304,8 +309,10 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
   let generation: string | undefined;
 
   if (activityTrackingEnabled) {
+    const countersStarted = Date.now();
     const day = new Date(ts * 1000).toISOString().slice(0, 10);
     const id = env.COUNTERS_DO.idFromName(String(chatId));
+    let profileConfirmed = false;
 
     try {
       const res = await env.COUNTERS_DO.get(id).fetch('https://do/inc', {
@@ -347,6 +354,10 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         if (parsed && typeof parsed === 'object') {
           generation = typeof parsed.generation === 'string' ? parsed.generation : undefined;
           sequence = Number.isInteger(parsed.sequence) ? parsed.sequence : undefined;
+          profileConfirmed = parsed.profileWritten === true;
+          if (typeof parsed.d1Ms === 'number' && Number.isFinite(parsed.d1Ms) && parsed.d1Ms >= 0) {
+            recordCommandStorageTiming(env, { d1Ms: parsed.d1Ms });
+          }
           Logger.log('recordMessage: counter update successful (verified)', {
             op: 'counterUpdate',
           });
@@ -361,6 +372,20 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         op: 'counterUpdate',
         errorClass: 'Error'
       });
+    }
+    recordCommandStorageTiming(env, { countersDoMs: Date.now() - countersStarted });
+    // CountersDO writes the profile in its aggregate batch, which can fail while
+    // the increment itself still returns 200. Only skip the directory fallback
+    // when the response explicitly confirms the profile write.
+    if (!profileConfirmed) {
+      try {
+        await recordKnownChatUsers(env.DB, { message: msg }, false);
+      } catch {
+        Logger.warn('recordMessage: directory profile fallback failed', {
+          op: 'recordKnownChatUsers',
+          errorClass: 'Error',
+        });
+      }
     }
 
   } else {

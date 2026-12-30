@@ -1,5 +1,6 @@
 import type { Env } from '../core/env';
 import { Logger } from '../core/logger';
+import { timedTelegramFetch } from '../core/command-metrics';
 
 const CHAT_META_PREFIX = 'admin_chat:';
 
@@ -174,7 +175,7 @@ export async function getTelegramChatRole(
   }
 
   const url = `https://api.telegram.org/bot${env.TOKEN}/getChatMember`;
-  const response = await fetch(url, {
+  const response = await timedTelegramFetch(env, url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, user_id: userId }),

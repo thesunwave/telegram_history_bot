@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inflateSync } from 'node:zlib';
 import type { Env } from '../src/core/env';
 import { createRealD1 } from './helpers/real-d1';
-import { handleAchievementUpdate } from '../src/features/achievements/telegram';
+import { handleAchievementUpdate, isAchievementCommand } from '../src/features/achievements/telegram';
 import { setEnrolled, setGroupEnabled } from '../src/features/achievements/repository';
 import { weeklyRules } from '../src/features/achievements/rules';
 import { weeklyZone } from '../src/features/achievements/time-zone';
@@ -75,6 +75,17 @@ describe('Telegram achievement collections', () => {
     const forwarded = command('/badges', group);
     expect(await handleAchievementUpdate(env, { message: { ...forwarded.message, forward_date: 55 } })).toBe(false);
     expect(methods).toEqual([]);
+  });
+
+  it('identifies commands that achievements handle before message storage', () => {
+    expect(isAchievementCommand('/profile', false)).toBe(true);
+    expect(isAchievementCommand('/achievements', false)).toBe(true);
+    expect(isAchievementCommand('/badges', true)).toBe(true);
+    expect(isAchievementCommand('/start', true)).toBe(false);
+    expect(isAchievementCommand('/start', false)).toBe(false);
+    expect(isAchievementCommand('/start@example_bot', true)).toBe(false);
+    expect(isAchievementCommand('/start@example_bot ach_223', true)).toBe(true);
+    expect(isAchievementCommand('/help', false)).toBe(false);
   });
 
   it('hides the paired badge from Telegram until the owner earns it', async () => {

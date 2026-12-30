@@ -1,10 +1,11 @@
 import type { Env } from '../../core/env';
+import { timedTelegramFetch } from '../../core/command-metrics';
 import { callTelegram } from './settings';
 
 /** Edit a message and tell a missing message apart from an unknown outcome, which must never cause a resend. */
 async function editCollection(env: Env, chatId: number, messageId: number, post: Post): Promise<'ok' | 'gone' | 'unknown'> {
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/editMessageText`, {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/editMessageText`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: post.text, reply_markup: post.reply_markup }),
     });

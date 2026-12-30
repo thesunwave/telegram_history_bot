@@ -153,6 +153,10 @@ const USER_PROFILE_UPSERT = `
       ELSE stats_chat_user_profile.name_sort_key
     END,
     last_message_ts = MAX(COALESCE(stats_chat_user_profile.last_message_ts, 0), COALESCE(excluded.last_message_ts, 0))
+  -- Skip writes that would leave the profile unchanged (retries, older/equal timestamps).
+  WHERE excluded.last_message_ts > COALESCE(stats_chat_user_profile.last_message_ts, 0)
+     OR (excluded.last_message_ts >= COALESCE(stats_chat_user_profile.last_message_ts, 0)
+         AND excluded.username <> stats_chat_user_profile.username)
 `;
 
 /**

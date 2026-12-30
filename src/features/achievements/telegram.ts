@@ -78,6 +78,17 @@ export async function achievementCommand(env: Env, message: Message): Promise<Re
   return { action: 'group', group: message.chat!.id! };
 }
 
+/**
+ * Commands that handleAchievementUpdate intercepts before the standard handler
+ * (and recordMessage). Ordinary /start only belongs here in a private deep link.
+ */
+export function isAchievementCommand(text: string | undefined, privateChat: boolean): boolean {
+  const match = /^\/(achievements|badges|start|profile)\b/i.exec(text ?? '');
+  if (!match) return false;
+  if (match[1].toLowerCase() !== 'start') return true;
+  return privateChat && /^\/start(?:@\w+)?\s+ach_\d{1,16}\s*$/i.test(text ?? '');
+}
+
 /** A reply to someone's message opens their profile. A topic's implicit reply does not count. */
 function profileTarget(message: Message): Actor | undefined {
   const parent = message.reply_to_message;
@@ -286,7 +297,7 @@ export async function handleAchievementUpdate(env: Env, update: unknown): Promis
   const cb = incoming.callback_query;
   if (cb && (typeof cb.data !== 'string' || !cb.data.startsWith('ach:'))) return false;
   const msg = cb ? cb.message : incoming.message;
-  if (!cb && (typeof msg?.text !== 'string' || !/^\/(achievements|badges|start|profile)\b/i.test(msg.text))) return false;
+  if (!cb && !isAchievementCommand(msg?.text, msg?.chat?.type === 'private')) return false;
   if (!cb && isForwardedMessage(msg)) return false;
   const req = cb ? parseCallback(cb.data!) : await achievementCommand(env, msg!);
   if (!cb && !req) return false;

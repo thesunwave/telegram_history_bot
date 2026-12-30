@@ -1,4 +1,5 @@
 import { Env } from '../core/env';
+import { timedTelegramFetch } from '../core/command-metrics';
 import { featureLines } from './dashboard-link';
 
 /**
@@ -32,7 +33,7 @@ export function buildBotShortDescription(env: Env): string {
 const enabled = (value: string | boolean | undefined) => value !== false && value !== 'false';
 
 async function telegramCall(env: Env, method: string, args: Record<string, unknown>): Promise<any> {
-  const res = await fetch(`https://api.telegram.org/bot${env.TOKEN}/${method}`, {
+  const res = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(args),

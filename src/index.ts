@@ -1,4 +1,10 @@
-import { beginCommand, commandMetrics } from './core/command-metrics';
+import {
+  beginCommandHandler,
+  beginCommand,
+  commandMetrics,
+  endCommandHandler,
+  profileCommandStorage,
+} from './core/command-metrics';
 import { sendQueuedWrappedAnnouncements } from './features/wrapped/announcements';
 import { runWrappedSnapshots } from './features/wrapped/snapshots';
 import { Env } from "./core/env";
@@ -18,7 +24,7 @@ import {
   cleanupOldData
 } from "./features/stats/stats";
 import { handleUpdate, recordForwardedUpdate, recordMessage, getTextMessage } from "./api/update";
-import { handleAchievementUpdate } from "./features/achievements/telegram";
+import { handleAchievementUpdate, isAchievementCommand } from "./features/achievements/telegram";
 import { incomingEphemeralId } from "./core/ephemeral";
 import { badgePoster } from "./features/achievements/badge-art-generated";
 import { socialAvailable } from "./features/achievements/settings";
@@ -95,22 +101,29 @@ function adminUnavailableResponse(requestId: string): Response {
 
 // Measure handler completion, not Telegram client delivery. Never log command text or IDs.
 async function timeCommand<T>(
-  env: Env, started: number, route: 'achievements' | 'standard', run: () => Promise<T>,
+  env: Env, started: number, route: 'achievements' | 'standard',
+  run: (handlerEnv: Env) => Promise<T>,
+  waitFor?: Promise<unknown>,
 ): Promise<T> {
   const dispatched = Date.now();
   let completed = false;
   let declined = false;
+  const handlerEnv = beginCommandHandler(env);
   try {
-    const result = await run();
+    const result = await run(handlerEnv);
     declined = route === 'achievements' && result === false;
     completed = true;
     return result;
   } finally {
     const finished = Date.now();
-    if (!declined) Logger.info(env, 'telegram_command_timing', {
-      ...commandMetrics(env), route, completed, setupMs: dispatched - started,
-      handlerMs: finished - dispatched, totalMs: finished - started,
-    });
+    endCommandHandler(handlerEnv);
+    if (!declined) {
+      if (waitFor) await waitFor.catch(() => undefined);
+      Logger.info(env, 'telegram_command_timing', {
+        ...commandMetrics(env), route, completed, setupMs: dispatched - started,
+        handlerMs: finished - dispatched, totalMs: finished - started,
+      });
+    }
   }
 }
 
@@ -123,7 +136,13 @@ async function acceptTelegramUpdate(
   const invisible = Boolean(message && incomingEphemeralId(message));
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
     try {
-      await recordKnownChatUsers(env.DB, update, !!message && !message.text?.startsWith('/'));
+      // Messages that reach recordMessage are profiled by CountersDO, which falls
+      // back to the directory if the increment fails. Achievement commands return
+      // before it, so the directory must still write their profile.
+      const handledByAchievements = isAchievementCommand(
+        message?.text, message?.chat?.type === 'private',
+      );
+      await recordKnownChatUsers(env.DB, update, Boolean(message) && !handledByAchievements);
     } catch {
       Logger.warn('Chat member directory write failed', { op: 'recordKnownChatUsers' });
       return new Response("Chat member directory temporarily unavailable", { status: 503 });
@@ -131,14 +150,20 @@ async function acceptTelegramUpdate(
   }
   const observed = Date.now();
   if (command) command.directoryMs = observed - started - command.ingressMs;
-  const achievement = () => handleAchievementUpdate(env, update);
+  const achievement = (handlerEnv: Env) => handleAchievementUpdate(handlerEnv, update);
   const handled = command
     ? await timeCommand(env, started, 'achievements', achievement)
-    : await achievement();
+    : await achievement(env);
   if (handled) return Response.json({});
-  const dispatch = () => handleUpdate(message, env, origin);
+  const earlyStart = command?.command === 'start';
+  const early = command?.command === 'help' || command?.command === 'dashboard' || earlyStart;
+  let finishStorage: (() => void) | undefined;
+  // An invisible command never calls recordMessage; do not make its timing wait for it.
+  const storageSettled = earlyStart && !invisible
+    ? new Promise<void>(resolve => { finishStorage = resolve; }) : undefined;
+  const dispatch = (handlerEnv: Env) => handleUpdate(message, handlerEnv, origin);
   const schedule = () => ctx.waitUntil(command
-    ? timeCommand(env, started, 'standard', dispatch) : dispatch());
+    ? timeCommand(env, started, 'standard', dispatch, storageSettled) : dispatch(env));
   if (invisible) {
     schedule();
     return Response.json({});
@@ -165,7 +190,8 @@ async function acceptTelegramUpdate(
     }
   }
   // The retryable writes have succeeded. These commands do not depend on counters.
-  const early = command?.command === 'help' || command?.command === 'dashboard';
+  // Ordinary /start also keeps its addressee check and storage writes: only the
+  // handler is dispatched early, and its timing waits for those writes to settle.
   if (early) {
     command.observationMs = Date.now() - observed;
     schedule();
@@ -180,9 +206,14 @@ async function acceptTelegramUpdate(
   }
   const storageStart = Date.now();
   if (command && !early) command.observationMs = storageStart - observed;
-  await recordMessage(message, env, ctx);
+  if (command && (!early || earlyStart)) profileCommandStorage(env);
+  try {
+    await recordMessage(message, env, ctx);
+  } finally {
+    if (command && (!early || earlyStart)) command.storageMs = Date.now() - storageStart;
+    finishStorage?.();
+  }
   if (!early) {
-    if (command) command.storageMs = Date.now() - storageStart;
     schedule();
   }
   return Response.json({});
