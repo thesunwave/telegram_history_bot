@@ -10,10 +10,11 @@ import { isMissingMediaCountColumnError } from './d1-counter-reader';
 
 /**
  * Best-effort dual-write of daily D1 aggregates from serialized CountersDO
- * mutation paths. All functions are pure write helpers: each emits exactly one
- * `D1Database.batch(...)` (a single SQL transaction per the D1 docs) and must be
- * called inside a try/catch by the caller, because aggregate failures must never
- * reverse or throw after legacy KV mutations have completed.
+ * mutation paths. All functions are pure write helpers: each emits one
+ * `D1Database.batch(...)` (a single SQL transaction per the D1 docs), plus
+ * `writeActivityAggregates` retries once when it detects a pre-0036 schema.
+ * Callers wrap them in try/catch because aggregate failures must never reverse
+ * or throw after legacy KV mutations have completed.
  *
  * Privacy: no raw message text, usernames, profanity words, user IDs, or raw day
  * values ever appear in logs. Errors are logged with the base36 chat identity
@@ -408,12 +409,29 @@ export async function writeActivityAggregates(
     // deploy runs before its migrations. Retry the atomic batch without
     // media_count so counters keep updating; the first write after the
     // migration restores the exact media snapshot from CountersDO's cache.
+    // Re-check the schema first: if the migration landed between the failed
+    // batch and this retry, a legacy write would otherwise leave media_count
+    // at its default while progress gets confirmed.
     if (!isMissingMediaCountColumnError(error)) throw error;
-    statements[0] = userDailyStatement(false);
-    results = await db.batch(statements);
+    if (await hasMediaCountColumn(db)) {
+      results = await db.batch(statements);
+    } else {
+      statements[0] = userDailyStatement(false);
+      results = await db.batch(statements);
+    }
   }
   assertAggregateBatchSuccess(statements, results);
   return results;
+}
+
+async function hasMediaCountColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT media_count FROM stats_daily_user LIMIT 0').all();
+    return true;
+  } catch (error) {
+    if (isMissingMediaCountColumnError(error)) return false;
+    throw error;
+  }
 }
 
 /** Profanity aggregate batch: user total + per-word and per-word-user counts. */
