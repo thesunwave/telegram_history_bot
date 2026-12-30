@@ -19,7 +19,7 @@ drawing conclusions from p99.
 | historyMs | Raw-history write (KV or DayBlockManager) from start to settlement; recorded for `/start` and commands dispatched after storage |
 | countersDoMs | CountersDO `/inc` round trip, including its D1 work |
 | d1Ms | D1 time inside CountersDO for this increment (cache seed reads and aggregate batch), reported by the DO; absent on legacy plain-text responses |
-| telegramMs | Outbound Telegram API fetch time while the command handler is active, summed across calls; excludes client delivery and background work after the handler settles |
+| telegramMs | Outbound Telegram API fetch time while the command handler is active, summed across calls; excludes client delivery and background work holding the request environment, even when it overlaps the handler |
 | chart | Optional delivery outcome of `sent`, `fallback` or `failed` |
 | completed | Handler returned normally, including handled errors and ignored commands |
 
@@ -37,8 +37,10 @@ writes to settle so `storageMs`, `historyMs`, `countersDoMs` and `d1Ms` are comp
 `historyMs` and `countersDoMs` can overlap: commands start the raw-history write before
 asking CountersDO, then join both. Their sum may therefore exceed `storageMs`. `d1Ms` is a
 subset of `countersDoMs`; it does not include separate D1 reads or writes made elsewhere.
-`telegramMs` covers instrumented outbound calls made by the active handler; use it to
-separate Telegram waits from local formatting and D1 work.
+`telegramMs` covers instrumented outbound calls made by the active handler, which receives
+a scoped copy of the request environment sharing the same bindings and metrics. Background
+work that keeps the original environment is not counted even if its Telegram send overlaps
+the handler. Use `telegramMs` to separate Telegram waits from local formatting and D1 work.
 
 ## Investigating Slow Requests
 

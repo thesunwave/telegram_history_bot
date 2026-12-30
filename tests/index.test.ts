@@ -1788,6 +1788,103 @@ describe("webhook", () => {
     expect(counterFetch.mock.calls.filter(([url]) => url === "https://do/inc")).toHaveLength(1);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/sendMessage"))).toBe(false);
   });
+
+  it("keeps the directory profile write for an achievement-handled command", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getChatMember")) {
+        return Response.json({ ok: true, result: { status: "member" } });
+      }
+      if (url.includes("/sendMessage")) {
+        return Response.json({ ok: true, result: { message_id: 1 } });
+      }
+      return Response.json({ ok: true, result: true });
+    });
+    const counterFetch = vi.fn(async () => Response.json({ ok: true }));
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/profile",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(counterFetch).not.toHaveBeenCalled();
+    expect(d1.rows("SELECT username FROM stats_chat_user_profile WHERE chat_id = -101 AND user_id = 701"))
+      .toEqual([{ username: "alice" }]);
+  });
+
+  it("settles and logs timing for an invisible /start command", async () => {
+    const timing = vi.spyOn(console, "info");
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getMyCommands")) return Response.json({ ok: true, result: [] });
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      if (url.includes("/sendMessage")) {
+        return Response.json({ ok: true, result: { message_id: 1 } });
+      }
+      return Response.json({ ok: true, result: true });
+    });
+    const counterFetch = vi.fn(async () => Response.json({ ok: true }));
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start@test_bot",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+          ephemeral_message_id: 55,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+
+    const pending = tasks.splice(0);
+    let settled = false;
+    await Promise.race([
+      Promise.allSettled(pending).then(() => { settled = true; }),
+      new Promise((resolve) => setTimeout(resolve, 500)),
+    ]);
+    expect(settled).toBe(true);
+    expect(counterFetch).not.toHaveBeenCalled();
+    expect(timing).toHaveBeenCalledWith("telegram_command_timing", expect.objectContaining({
+      command: "start", route: "standard", completed: true,
+    }));
+  });
 });
 
 describe("criminal analyze-test", () => {

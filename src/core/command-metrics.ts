@@ -27,7 +27,7 @@ interface Metrics {
 const requests = new WeakMap<Env, Metrics>();
 // Commands whose storage timing is included even when the handler is dispatched early.
 const storageProfiles = new WeakSet<Env>();
-// Only Telegram calls made by the command handler count toward handler timing.
+// Environments scoped to a command handler; background work holds the request env.
 const activeHandlers = new WeakSet<Env>();
 
 export function beginCommand(env: Env, text: string, started: number) {
@@ -61,15 +61,29 @@ export function recordCommandStorageTiming(env: Env, timing: CommandStorageTimin
   if (timing.d1Ms !== undefined) metrics.d1Ms = timing.d1Ms;
 }
 
-export function setCommandHandlerActive(env: Env, active: boolean) {
-  if (active) activeHandlers.add(env);
-  else activeHandlers.delete(env);
+/**
+ * Give the handler its own shallow environment sharing all bindings and the
+ * command's metrics. Background work that keeps the request environment is not
+ * marked active, so its overlapping Telegram sends do not inflate telegramMs.
+ */
+export function beginCommandHandler(env: Env): Env {
+  const metrics = requests.get(env);
+  if (!metrics) return env;
+  const handlerEnv = { ...env } as Env;
+  requests.set(handlerEnv, metrics);
+  activeHandlers.add(handlerEnv);
+  return handlerEnv;
+}
+
+export function endCommandHandler(env: Env) {
+  activeHandlers.delete(env);
 }
 
 /**
  * Fetch a Telegram endpoint while the command handler is active, adding the
- * outbound wait to telegramMs. Background work that shares the environment is
- * not counted once the handler settles.
+ * outbound wait to telegramMs. Only the handler's scoped environment is active;
+ * background work using the request environment is excluded even while the
+ * handler is still running.
  */
 export async function timedTelegramFetch(
   env: Env, ...args: Parameters<typeof fetch>
