@@ -422,11 +422,13 @@ All primary keys are date-indexed (`(chat_id, day, ...)`). Implemented by migrat
 (Phase 3a) additionally adds the D1-authoritative `stats_backfill_state` job
 table and the nullable `reason_code` column on `stats_daily_coverage`. Names
 differ from the original plan below; these tables are authoritative. The
-reader consumes these tables for admin stats.
+reader consumes these tables for admin stats. Migration
+`0036_stats_daily_media_count.sql` later adds the `media_count` column to
+`stats_daily_user`.
 
 | Table | Columns | PK |
 |---|---|---|
-| `stats_daily_user` | `chat_id`, `day`, `user_id`, `message_count`, `word_count`, `media_count`, `voice_count`, `voice_duration_seconds`, `video_note_count`, `video_note_duration_seconds`, `profanity_count`, `criminal_count`, `criminal_severity`, nullable `last_message_ts` | `(chat_id, day, user_id)` |
+| `stats_daily_user` | `chat_id`, `day`, `user_id`, `message_count`, `word_count`, `media_count` (migration 0036), `voice_count`, `voice_duration_seconds`, `video_note_count`, `video_note_duration_seconds`, `profanity_count`, `criminal_count`, `criminal_severity`, nullable `last_message_ts` | `(chat_id, day, user_id)` |
 | `stats_daily_hour` | `chat_id`, `day`, `hour` (0–23 CHECK), `message_count` | `(chat_id, day, hour)` |
 | `stats_daily_bucket_user` | `chat_id`, `day`, `bucket`, `user_id`, `message_count` | `(chat_id, day, bucket, user_id)` |
 | `stats_daily_profanity_word` | `chat_id`, `day`, `word`, `count` | `(chat_id, day, word)` |

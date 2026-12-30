@@ -75,8 +75,10 @@ New installations **require an explicit storage decision** before Telegram is co
   and video notes, polls, locations and contacts never add words. With message
   history enabled, a caption is stored as message text. Reposts, bot messages
   and service messages are not counted. `media_count` tracks the non-text part
-  of the message total (it also includes voice and video notes); days before
-  migration 0036 keep `media_count = 0`.
+  of the message total (it also includes voice and video notes); rows stored
+  before migration 0036 keep `media_count = 0`. Days are keyed by Telegram's
+  message date, so delayed updates delivered after the rollout are counted on
+  their original day, just like `message_count`.
 - **Message history + statistics:** save raw messages temporarily in your Cloudflare
   Durable Objects/KV (seven-day date-based retention by default) to allow
   AI summaries, context analysis and replay.

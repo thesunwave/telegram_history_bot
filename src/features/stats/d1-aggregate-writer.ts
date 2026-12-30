@@ -6,6 +6,7 @@ import {
   type ProgressCategory,
   type ProgressCounts,
 } from './pipeline-progress';
+import { isMissingMediaCountColumnError } from './d1-counter-reader';
 
 /**
  * Best-effort dual-write of daily D1 aggregates from serialized CountersDO
@@ -116,6 +117,25 @@ const USER_DAILY_UPSERT_ACTIVITY = `
     message_count = excluded.message_count,
     word_count = excluded.word_count,
     media_count = excluded.media_count,
+    voice_count = CASE WHEN ? = 1 THEN excluded.voice_count ELSE stats_daily_user.voice_count END,
+    voice_duration_seconds = CASE WHEN ? = 1 THEN excluded.voice_duration_seconds ELSE stats_daily_user.voice_duration_seconds END,
+    video_note_count = CASE WHEN ? = 1 THEN excluded.video_note_count ELSE stats_daily_user.video_note_count END,
+    video_note_duration_seconds = CASE WHEN ? = 1 THEN excluded.video_note_duration_seconds ELSE stats_daily_user.video_note_duration_seconds END,
+    last_message_ts = MAX(COALESCE(stats_daily_user.last_message_ts, 0), COALESCE(excluded.last_message_ts, 0)),
+    voice_max_duration_seconds = MAX(stats_daily_user.voice_max_duration_seconds, excluded.voice_max_duration_seconds),
+    video_note_max_duration_seconds = MAX(stats_daily_user.video_note_max_duration_seconds, excluded.video_note_max_duration_seconds)
+`;
+
+/** Pre-migration 0036 shape, used only during a deploy-before-migrate rollout. */
+const USER_DAILY_UPSERT_ACTIVITY_LEGACY = `
+  INSERT INTO stats_daily_user
+    (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+     video_note_count, video_note_duration_seconds, profanity_count, criminal_count, criminal_severity, last_message_ts,
+     voice_max_duration_seconds, video_note_max_duration_seconds)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)
+  ON CONFLICT(chat_id, day, user_id) DO UPDATE SET
+    message_count = excluded.message_count,
+    word_count = excluded.word_count,
     voice_count = CASE WHEN ? = 1 THEN excluded.voice_count ELSE stats_daily_user.voice_count END,
     voice_duration_seconds = CASE WHEN ? = 1 THEN excluded.voice_duration_seconds ELSE stats_daily_user.voice_duration_seconds END,
     video_note_count = CASE WHEN ? = 1 THEN excluded.video_note_count ELSE stats_daily_user.video_note_count END,
@@ -303,7 +323,10 @@ function assertAggregateBatchSuccess(
   }
 }
 
-/** Base message aggregate batch: exactly one D1 batch invocation per call. */
+/**
+ * Base message aggregate batch: one D1 batch invocation per call, plus one
+ * retry without media_count while the Worker runs against a pre-0036 schema.
+ */
 export async function writeActivityAggregates(
   db: D1Database,
   input: ActivityAggregateWrite,
@@ -321,29 +344,27 @@ export async function writeActivityAggregates(
   // row stores 0 as "unknown" instead of clobbering anything.
   const lastMessageTs = ts ?? 0;
 
-  statements.push(
-    db
-      .prepare(USER_DAILY_UPSERT_ACTIVITY)
-      .bind(
-        chatId,
-        day,
-        userId,
-        input.messageCount,
-        input.wordCount,
-        input.mediaCount,
-        voiceCount,
-        voiceDurationSeconds,
-        videoNoteCount,
-        videoNoteDurationSeconds,
-        lastMessageTs,
-        Math.max(0, Math.round(input.voiceMessageDurationSeconds ?? 0)),
-        Math.max(0, Math.round(input.videoNoteMessageDurationSeconds ?? 0)),
-        voiceTouched ? 1 : 0,
-        voiceTouched ? 1 : 0,
-        videoNoteTouched ? 1 : 0,
-        videoNoteTouched ? 1 : 0,
-      ),
-  );
+  const userDailyStatement = (includeMediaCount: boolean) => {
+    const args: Array<number | string> = [chatId, day, userId, input.messageCount, input.wordCount];
+    if (includeMediaCount) args.push(input.mediaCount);
+    args.push(
+      voiceCount,
+      voiceDurationSeconds,
+      videoNoteCount,
+      videoNoteDurationSeconds,
+      lastMessageTs,
+      Math.max(0, Math.round(input.voiceMessageDurationSeconds ?? 0)),
+      Math.max(0, Math.round(input.videoNoteMessageDurationSeconds ?? 0)),
+      voiceTouched ? 1 : 0,
+      voiceTouched ? 1 : 0,
+      videoNoteTouched ? 1 : 0,
+      videoNoteTouched ? 1 : 0,
+    );
+    return db
+      .prepare(includeMediaCount ? USER_DAILY_UPSERT_ACTIVITY : USER_DAILY_UPSERT_ACTIVITY_LEGACY)
+      .bind(...args);
+  };
+  statements.push(userDailyStatement(true));
 
   statements.push(profileStatement(db, chatId, userId, username, lastMessageTs));
 
@@ -379,7 +400,18 @@ export async function writeActivityAggregates(
     statements.push(progressAcceptPendingStatement(db, chatId, day, 'criminal', seq, nowSec));
   }
 
-  const results = await db.batch(statements);
+  let results: D1Result<unknown>[];
+  try {
+    results = await db.batch(statements);
+  } catch (error) {
+    // The Worker can be published before migration 0036 when a self-hosted
+    // deploy runs before its migrations. Retry the atomic batch without
+    // media_count so counters keep updating; the first write after the
+    // migration restores the exact media snapshot from CountersDO's cache.
+    if (!isMissingMediaCountColumnError(error)) throw error;
+    statements[0] = userDailyStatement(false);
+    results = await db.batch(statements);
+  }
   assertAggregateBatchSuccess(statements, results);
   return results;
 }

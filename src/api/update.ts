@@ -120,7 +120,7 @@ export function getTextMessage(update: any) {
 const MESSAGE_MEDIA_FIELDS = [
   'photo', 'video', 'animation', 'sticker', 'voice', 'video_note',
   'document', 'audio', 'poll', 'location', 'venue', 'contact', 'dice', 'game',
-  'story', 'invoice', 'successful_payment', 'paid_media',
+  'story', 'invoice', 'paid_media',
 ] as const;
 
 /** Media that never contributes words, even when Telegram attaches a caption. */

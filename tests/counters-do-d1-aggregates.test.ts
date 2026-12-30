@@ -98,10 +98,10 @@ class FakeD1Database {
   }
 }
 
-async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database }> {
+async function createRealD1(includeMediaCountMigration = true): Promise<{ db: D1Database; harness: FakeD1Database }> {
   const sqlite = new Database(':memory:');
   const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url).href);
-  for (const file of [
+  const files = [
     '0002_activity.sql',
     '0003_criminal_code.sql',
     '0004_text_preview.sql',
@@ -114,13 +114,14 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0011_stats_chat_user_profile.sql',
     '0012_stats_daily_pipeline_progress.sql',
     '0015_stats_daily_media_max_duration.sql',
-    '0036_stats_daily_media_count.sql',
     '0017_forward_stats.sql',
     '0025_directory_name_sort.sql',
     '0032_wrapped_snapshots.sql',
     '0033_wrapped_announcement.sql',
     '0034_criminal_violations_chat_message_index.sql',
-  ]) {
+  ];
+  if (includeMediaCountMigration) files.push('0036_stats_daily_media_count.sql');
+  for (const file of files) {
     sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
   }
   const harness = new FakeD1Database(sqlite);
@@ -1960,5 +1961,46 @@ describe('CountersDO D1 aggregate writes', () => {
       'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
       ['2026-05-07'],
     )[0]).toEqual({ message_count: 1, media_count: 1 });
+  });
+
+  it('keeps counting before migration 0036 and restores media_count after it lands', async () => {
+    const legacy = await createRealD1(false);
+    try {
+      legacy.harness.sqlite.prepare(
+        `INSERT INTO stats_daily_user
+          (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+           video_note_count, video_note_duration_seconds)
+         VALUES (123, ?, 456, 5, 10, 0, 0, 0, 0)`,
+      ).run('2026-05-07');
+      const legacyEnv = makeEnv(legacy.db).env;
+      const legacyDo = new CountersDO(makeState(), legacyEnv);
+
+      const first = await post(legacyDo, '/inc', basePayload({
+        mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      }));
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ ok: true, userDayCount: 6 });
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, word_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )).toEqual([{ message_count: 6, word_count: 10 }]);
+
+      legacy.harness.sqlite.exec(readFileSync(
+        fileURLToPath(new URL('../migrations/0036_stats_daily_media_count.sql', import.meta.url).href),
+        'utf8',
+      ));
+      const second = await post(legacyDo, '/inc', basePayload({
+        mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1100,
+      }));
+      expect(second.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )[0]).toEqual({ message_count: 7, media_count: 2 });
+    } finally {
+      legacy.harness.sqlite.close();
+    }
   });
 });

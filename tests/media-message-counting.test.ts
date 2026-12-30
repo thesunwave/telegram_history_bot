@@ -80,6 +80,11 @@ describe('classifyMessageActivity', () => {
       ...base, new_chat_members: [{ id: 10, is_bot: false, first_name: 'Bob' }],
     })).toBeNull();
     expect(classifyMessageActivity({ ...base, pinned_message: { message_id: 2 } })).toBeNull();
+    // Payment receipts are service messages, not user activity.
+    expect(classifyMessageActivity({
+      ...base,
+      successful_payment: { currency: 'USD', total_amount: 100, invoice_payload: 'p' },
+    })).toBeNull();
     expect(classifyMessageActivity(base)).toBeNull();
     expect(classifyMessageActivity(null)).toBeNull();
   });

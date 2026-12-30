@@ -328,6 +328,7 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     // Photo-only messages are counted as activity but carry no text for history.
     // Only chat metadata is written; no empty message history entry is stored.
     expect(counterFetch).toHaveBeenCalledTimes(5);
+    expect(historyPut).toHaveBeenCalledTimes(5);
     expect(historyPut.mock.calls.every(([key]) => String(key).startsWith('admin_chat:'))).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ method: 'sendMessage', payload: { chat_id: group, text: expect.stringMatching(/^✨ «Искра»/) } });
