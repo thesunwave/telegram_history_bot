@@ -7,7 +7,7 @@ import { createRealD1, seedUserDay, seedUsername, type RealD1 } from './helpers/
 
 // The message-counter path, which renames a profile to the author's current handle.
 const countMessage = (d1: RealD1, userId: number, username: string) => writeActivityAggregates(d1.db, {
-  chatId: -1, day: '2025-01-01', userId, username, messageCount: 1, activityCount: 1, wordCount: 1, ts: 1_735_700_000,
+  chatId: -1, day: '2025-01-01', userId, username, messageCount: 1, activityCount: 1, wordCount: 1, mediaCount: 0, ts: 1_735_700_000,
 });
 
 const range = parseAdminPeriod('custom', '2025-01-01', '2025-01-02');

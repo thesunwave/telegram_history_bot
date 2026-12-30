@@ -43,6 +43,8 @@ export interface ActivityAggregateWrite {
   bucketCount?: number;
   /** Exact post-KV user/day word total. */
   wordCount: number;
+  /** Exact post-KV user/day media message total from serialized CountersDO. */
+  mediaCount: number;
   /** Exact post-KV media totals. Omit both fields for an untouched media family. */
   voiceCount?: number;
   voiceDurationSeconds?: number;
@@ -106,13 +108,14 @@ export interface CriminalAggregateWrite {
  */
 const USER_DAILY_UPSERT_ACTIVITY = `
   INSERT INTO stats_daily_user
-    (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+    (chat_id, day, user_id, message_count, word_count, media_count, voice_count, voice_duration_seconds,
      video_note_count, video_note_duration_seconds, profanity_count, criminal_count, criminal_severity, last_message_ts,
      voice_max_duration_seconds, video_note_max_duration_seconds)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)
   ON CONFLICT(chat_id, day, user_id) DO UPDATE SET
     message_count = excluded.message_count,
     word_count = excluded.word_count,
+    media_count = excluded.media_count,
     voice_count = CASE WHEN ? = 1 THEN excluded.voice_count ELSE stats_daily_user.voice_count END,
     voice_duration_seconds = CASE WHEN ? = 1 THEN excluded.voice_duration_seconds ELSE stats_daily_user.voice_duration_seconds END,
     video_note_count = CASE WHEN ? = 1 THEN excluded.video_note_count ELSE stats_daily_user.video_note_count END,
@@ -327,6 +330,7 @@ export async function writeActivityAggregates(
         userId,
         input.messageCount,
         input.wordCount,
+        input.mediaCount,
         voiceCount,
         voiceDurationSeconds,
         videoNoteCount,

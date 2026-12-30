@@ -80,13 +80,14 @@ function getTimeBucket(hour: number): 'night' | 'morning' | 'noon' | 'evening' {
 
 type BaseUserTotals = Pick<
   BaseCounterTotals,
-  'messageCount' | 'wordCount' | 'voiceCount' | 'voiceDurationSeconds' | 'videoNoteCount' | 'videoNoteDurationSeconds'
+  'messageCount' | 'wordCount' | 'mediaCount' | 'voiceCount' | 'voiceDurationSeconds' | 'videoNoteCount' | 'videoNoteDurationSeconds'
 >;
 type BaseChatTotals = Pick<BaseCounterTotals, 'activityCount' | 'chatDayWords'>;
 
 const ZERO_BASE_TOTALS: BaseCounterTotals = {
   messageCount: 0,
   wordCount: 0,
+  mediaCount: 0,
   voiceCount: 0,
   voiceDurationSeconds: 0,
   videoNoteCount: 0,
@@ -108,6 +109,8 @@ export interface IncrementPayload {
   messageId?: number;
   hour?: number;
   wordCount?: number;
+  /** 1 for a counted media message (non-text content); omitted/0 for text. */
+  mediaCount?: number;
   voiceCount?: number;
   voiceDurationSeconds?: number;
   videoNoteCount?: number;
@@ -666,7 +669,7 @@ export class CountersDO {
       throw new Error('invalid word count');
     if (p.ts !== undefined && (!Number.isInteger(p.ts) || p.ts < 0))
       throw new Error('invalid timestamp');
-    for (const value of [p.voiceCount, p.voiceDurationSeconds, p.videoNoteCount, p.videoNoteDurationSeconds]) {
+    for (const value of [p.mediaCount, p.voiceCount, p.voiceDurationSeconds, p.videoNoteCount, p.videoNoteDurationSeconds]) {
       if (value !== undefined && (!Number.isInteger(value) || value < 0))
         throw new Error('invalid media metric');
     }
@@ -833,6 +836,7 @@ export class CountersDO {
     messageId,
     hour,
     wordCount = 0,
+    mediaCount = 0,
     voiceCount = 0,
     voiceDurationSeconds = 0,
     videoNoteCount = 0,
@@ -914,6 +918,7 @@ export class CountersDO {
 
     const count = current.messageCount + 1;
     const userDayWordCount = current.wordCount + wordCount;
+    const userDayMediaCount = current.mediaCount + mediaCount;
     const actCnt = current.activityCount + 1;
     const chatDayWords = current.chatDayWords + wordCount;
     const voiceTotals = this.nextMediaTotals(
@@ -938,6 +943,7 @@ export class CountersDO {
       {
         messageCount: count,
         wordCount: userDayWordCount,
+        mediaCount: userDayMediaCount,
         voiceCount: voiceTotals?.count ?? current.voiceCount,
         voiceDurationSeconds: voiceTotals?.duration ?? current.voiceDurationSeconds,
         videoNoteCount: videoNoteTotals?.count ?? current.videoNoteCount,
@@ -969,6 +975,7 @@ export class CountersDO {
             bucket: validHourForD1 !== undefined ? getTimeBucket(validHourForD1) : undefined,
             bucketCount,
             wordCount: userDayWordCount,
+            mediaCount: userDayMediaCount,
             ...(voiceTotals
               ? {
                   voiceCount: voiceTotals.count,
@@ -1032,13 +1039,16 @@ export class CountersDO {
     const { userId, day, hour, bucket } = input;
     const s = this.storage();
     const [user, chat, hourCount, bucketCount] = await Promise.all([
-      s.get<BaseUserTotals>(this.totUserKey(day, userId)),
+      // A cache written by a pre-media_count release lacks this field; treat
+      // it as incomplete so the missing total is seeded from D1, never reset.
+      s.get<Partial<BaseUserTotals>>(this.totUserKey(day, userId)),
       s.get<BaseChatTotals>(this.totChatKey(day)),
       hour === undefined ? Promise.resolve(undefined) : s.get<number>(this.totHourKey(day, hour)),
       bucket === undefined ? Promise.resolve(undefined) : s.get<number>(this.totBucketKey(day, bucket, userId)),
     ]);
     const complete =
       user !== undefined &&
+      typeof user.mediaCount === 'number' &&
       chat !== undefined &&
       (hour === undefined || hourCount !== undefined) &&
       (bucket === undefined || bucketCount !== undefined);
@@ -1060,6 +1070,7 @@ export class CountersDO {
     return {
       ...seed,
       ...(user ?? {}),
+      mediaCount: user?.mediaCount ?? seed.mediaCount,
       ...(chat ?? {}),
       hourCount: hourCount ?? seed.hourCount,
       bucketCount: bucketCount ?? seed.bucketCount,
@@ -1075,6 +1086,7 @@ export class CountersDO {
     const user: BaseUserTotals = {
       messageCount: totals.messageCount,
       wordCount: totals.wordCount,
+      mediaCount: totals.mediaCount,
       voiceCount: totals.voiceCount,
       voiceDurationSeconds: totals.voiceDurationSeconds,
       videoNoteCount: totals.videoNoteCount,

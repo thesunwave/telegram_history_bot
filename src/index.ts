@@ -23,7 +23,13 @@ import {
   myCriminalStats,
   cleanupOldData
 } from "./features/stats/stats";
-import { handleUpdate, recordForwardedUpdate, recordMessage, getTextMessage } from "./api/update";
+import {
+  classifyMessageActivity,
+  getTextMessage,
+  handleUpdate,
+  recordForwardedUpdate,
+  recordMessage,
+} from "./api/update";
 import { handleAchievementUpdate, isAchievementCommand } from "./features/achievements/telegram";
 import { incomingEphemeralId } from "./core/ephemeral";
 import { badgePoster } from "./features/achievements/badge-art-generated";
@@ -131,6 +137,8 @@ async function acceptTelegramUpdate(
   update: unknown, env: Env, ctx: ExecutionContext, origin: string, started: number,
 ) {
   const message = getTextMessage(update);
+  const incoming = (update as { message?: unknown } | null)?.message;
+  const activity = classifyMessageActivity(incoming);
   const command = message?.text?.startsWith('/') ? beginCommand(env, message.text, started) : null;
   // An ephemeral command is invisible to the chat: answer it, but never store or count it.
   const invisible = Boolean(message && incomingEphemeralId(message));
@@ -142,7 +150,7 @@ async function acceptTelegramUpdate(
       const handledByAchievements = isAchievementCommand(
         message?.text, message?.chat?.type === 'private',
       );
-      await recordKnownChatUsers(env.DB, update, Boolean(message) && !handledByAchievements);
+      await recordKnownChatUsers(env.DB, update, Boolean(activity) && !handledByAchievements);
     } catch {
       Logger.warn('Chat member directory write failed', { op: 'recordKnownChatUsers' });
       return new Response("Chat member directory temporarily unavailable", { status: 503 });
@@ -171,7 +179,6 @@ async function acceptTelegramUpdate(
   if (!(await recordForwardedUpdate(update, env))) {
     return new Response("Forward statistics temporarily unavailable", { status: 503 });
   }
-  const incoming = (update as { message?: unknown } | null)?.message;
   if (incoming && socialAvailable(env)) {
     try {
       const awardedChat = await observeConversationMessage(env.DB, incoming);
@@ -208,7 +215,7 @@ async function acceptTelegramUpdate(
   if (command && !early) command.observationMs = storageStart - observed;
   if (command && (!early || earlyStart)) profileCommandStorage(env);
   try {
-    await recordMessage(message, env, ctx);
+    await recordMessage(incoming, env, ctx);
   } finally {
     if (command && (!early || earlyStart)) command.storageMs = Date.now() - storageStart;
     finishStorage?.();

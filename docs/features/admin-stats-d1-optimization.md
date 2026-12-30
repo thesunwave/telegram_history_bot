@@ -426,7 +426,7 @@ reader consumes these tables for admin stats.
 
 | Table | Columns | PK |
 |---|---|---|
-| `stats_daily_user` | `chat_id`, `day`, `user_id`, `message_count`, `word_count`, `voice_count`, `voice_duration_seconds`, `video_note_count`, `video_note_duration_seconds`, `profanity_count`, `criminal_count`, `criminal_severity`, nullable `last_message_ts` | `(chat_id, day, user_id)` |
+| `stats_daily_user` | `chat_id`, `day`, `user_id`, `message_count`, `word_count`, `media_count`, `voice_count`, `voice_duration_seconds`, `video_note_count`, `video_note_duration_seconds`, `profanity_count`, `criminal_count`, `criminal_severity`, nullable `last_message_ts` | `(chat_id, day, user_id)` |
 | `stats_daily_hour` | `chat_id`, `day`, `hour` (0–23 CHECK), `message_count` | `(chat_id, day, hour)` |
 | `stats_daily_bucket_user` | `chat_id`, `day`, `bucket`, `user_id`, `message_count` | `(chat_id, day, bucket, user_id)` |
 | `stats_daily_profanity_word` | `chat_id`, `day`, `word`, `count` | `(chat_id, day, word)` |
