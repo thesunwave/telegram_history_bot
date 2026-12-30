@@ -1,4 +1,5 @@
 import type { Env } from './env';
+import { timedTelegramFetch } from './command-metrics';
 
 /**
  * Telegram ephemeral messages ("Only visible to you", Bot API 10.2+): a group message that only
@@ -43,7 +44,7 @@ export async function botIsGroupAdmin(env: Env, chat: number): Promise<boolean> 
   const cached = adminCache.get(key);
   if (cached && cached.until > now) return cached.admin;
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/getChatMember`, {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/getChatMember`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, user_id: bot }),
       signal: AbortSignal.timeout(ADMIN_CHECK_TIMEOUT_MS),
@@ -103,7 +104,7 @@ export async function personalAnswerTarget(env: Env, message: unknown): Promise<
 export async function deleteAnsweredCommand(env: Env, chat: number, target: EphemeralTarget): Promise<void> {
   if (!target.commandMessageId || env.DRY_RUN) return;
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/deleteMessage`, {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/deleteMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, message_id: target.commandMessageId }),
       signal: AbortSignal.timeout(ADMIN_CHECK_TIMEOUT_MS),

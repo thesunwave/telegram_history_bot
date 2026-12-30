@@ -1621,7 +1621,7 @@ describe("webhook", () => {
       command: 'help', ingressMs: expect.any(Number), directoryMs: expect.any(Number),
       observationMs: expect.any(Number),
       route: 'standard', completed: true, setupMs: expect.any(Number),
-      handlerMs: expect.any(Number), totalMs: expect.any(Number),
+      handlerMs: expect.any(Number), telegramMs: expect.any(Number), totalMs: expect.any(Number),
     });
     const calls = fetchMock.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
@@ -1630,6 +1630,163 @@ describe("webhook", () => {
     expect(lastCall[0]).toContain("/sendMessage");
     const text = JSON.parse(lastCall[1]?.body as string).text;
     expect(text).toContain("/summary");
+  });
+
+  it("dispatches /start while message storage is pending and reports its breakdown", async () => {
+    const timing = vi.spyOn(console, 'info');
+    const fetchMock = vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/sendMessage")) {
+        return Response.json({ ok: true, result: { message_id: 1 } });
+      }
+      if (url.includes("/getMyCommands")) {
+        return Response.json({ ok: true, result: [{ command: "dashboard", description: "x" }] });
+      }
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      return Response.json({ ok: true, result: true });
+    });
+    let releaseStorage!: () => void;
+    const storageGate = new Promise<void>((resolve) => { releaseStorage = resolve; });
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({
+        fetch: vi.fn(async (url: string) => {
+          if (url === "https://do/inc") {
+            await storageGate;
+            return Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 17 });
+          }
+          return new Response("not found", { status: 404 });
+        }),
+      })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start",
+          chat: { id: 2, type: "private" },
+          from: { id: 2, username: "u" },
+          date: now,
+        },
+      }),
+    });
+    const pending = worker.fetch(req, env, ctx);
+    try {
+      await vi.waitFor(() => {
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/sendMessage"))).toBe(true);
+      }, { timeout: 1000 });
+      const timingCalls = () => timing.mock.calls.filter(([name]) => name === "telegram_command_timing");
+      expect(timingCalls()).toHaveLength(0);
+    } finally {
+      releaseStorage();
+    }
+    expect((await pending).status).toBe(200);
+    await waitForAllAsync();
+
+    expect(timing).toHaveBeenCalledWith("telegram_command_timing", expect.objectContaining({
+      command: "start",
+      route: "standard",
+      completed: true,
+      ingressMs: expect.any(Number),
+      directoryMs: expect.any(Number),
+      observationMs: expect.any(Number),
+      historyMs: expect.any(Number),
+      countersDoMs: expect.any(Number),
+      d1Ms: 17,
+      storageMs: expect.any(Number),
+      telegramMs: expect.any(Number),
+      setupMs: expect.any(Number),
+      handlerMs: expect.any(Number),
+      totalMs: expect.any(Number),
+    }));
+  });
+
+  it("does not run the directory profile upsert for a counted command", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/getMyCommands")) return Response.json({ ok: true, result: [] });
+      if (url.includes("/getMyDescription")) {
+        return Response.json({ ok: true, result: { description: "x" } });
+      }
+      if (url.includes("/getMyShortDescription")) {
+        return Response.json({ ok: true, result: { short_description: "x" } });
+      }
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    });
+    const prepare = vi.spyOn(d1.db, "prepare");
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start@test_bot",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    const directoryUpserts = prepare.mock.calls.filter(([sql]) =>
+      String(sql).includes("INSERT INTO stats_chat_user_profile") && String(sql).includes("json_each"));
+    expect(directoryUpserts).toHaveLength(0);
+    expect(d1.rows("SELECT username FROM stats_chat_user_profile WHERE chat_id = -101 AND user_id = 701"))
+      .toEqual([{ username: "alice" }]);
+  });
+
+  it("keeps a group /start for another bot unanswered while still recording the message", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValue(
+      Response.json({ ok: true, result: true }),
+    );
+    const counterFetch = vi.fn(async (url: string) => url === "https://do/inc"
+      ? Response.json({ ok: true, sequence: 1, generation: "g", d1Ms: 0 })
+      : new Response("not found", { status: 404 }));
+    env.COUNTERS_DO = {
+      idFromName: vi.fn(() => ({ toString: () => "test-id" })),
+      get: vi.fn(() => ({ fetch: counterFetch })),
+    } as any;
+    const now = Math.floor(Date.now() / 1000);
+    const req = new Request("http://localhost/tg/t/webhook", {
+      method: "POST",
+      headers: {
+        "X-Telegram-Bot-Api-Secret-Token": "s",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          message_id: 1,
+          text: "/start",
+          chat: { id: -101, type: "supergroup" },
+          from: { id: 701, username: "alice" },
+          date: now,
+        },
+      }),
+    });
+    const response = await worker.fetch(req, env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(counterFetch.mock.calls.filter(([url]) => url === "https://do/inc")).toHaveLength(1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/sendMessage"))).toBe(false);
   });
 });
 

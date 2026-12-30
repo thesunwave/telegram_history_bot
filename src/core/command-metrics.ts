@@ -16,11 +16,19 @@ interface Metrics {
   directoryMs?: number;
   observationMs?: number;
   storageMs?: number;
+  historyMs?: number;
+  countersDoMs?: number;
+  d1Ms?: number;
+  telegramMs?: number;
   chart?: 'sent' | 'fallback' | 'failed';
 }
 
 // withRuntimeSettings creates an independent environment for each webhook.
 const requests = new WeakMap<Env, Metrics>();
+// Commands whose storage timing is included even when the handler is dispatched early.
+const storageProfiles = new WeakSet<Env>();
+// Only Telegram calls made by the command handler count toward handler timing.
+const activeHandlers = new WeakSet<Env>();
 
 export function beginCommand(env: Env, text: string, started: number) {
   const name = text.split(/[\s@]/, 1)[0].slice(1).toLowerCase();
@@ -31,4 +39,47 @@ export function beginCommand(env: Env, text: string, started: number) {
 
 export function commandMetrics(env: Env) {
   return requests.get(env);
+}
+
+/** Include History, CountersDO and D1 timings in the final command timing event. */
+export function profileCommandStorage(env: Env) {
+  storageProfiles.add(env);
+}
+
+export interface CommandStorageTiming {
+  historyMs?: number;
+  countersDoMs?: number;
+  d1Ms?: number;
+}
+
+/** Record a storage-layer duration for the current command, when profiling is enabled. */
+export function recordCommandStorageTiming(env: Env, timing: CommandStorageTiming) {
+  const metrics = requests.get(env);
+  if (!metrics || !storageProfiles.has(env)) return;
+  if (timing.historyMs !== undefined) metrics.historyMs = timing.historyMs;
+  if (timing.countersDoMs !== undefined) metrics.countersDoMs = timing.countersDoMs;
+  if (timing.d1Ms !== undefined) metrics.d1Ms = timing.d1Ms;
+}
+
+export function setCommandHandlerActive(env: Env, active: boolean) {
+  if (active) activeHandlers.add(env);
+  else activeHandlers.delete(env);
+}
+
+/**
+ * Fetch a Telegram endpoint while the command handler is active, adding the
+ * outbound wait to telegramMs. Background work that shares the environment is
+ * not counted once the handler settles.
+ */
+export async function timedTelegramFetch(
+  env: Env, ...args: Parameters<typeof fetch>
+): Promise<Response> {
+  const metrics = requests.get(env);
+  if (!metrics || !activeHandlers.has(env)) return fetch(...args);
+  const started = Date.now();
+  try {
+    return await fetch(...args);
+  } finally {
+    metrics.telegramMs = (metrics.telegramMs ?? 0) + Date.now() - started;
+  }
 }

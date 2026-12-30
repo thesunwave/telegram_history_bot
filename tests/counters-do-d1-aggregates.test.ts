@@ -6,6 +6,8 @@ import Database from 'better-sqlite3';
 import type { D1Database } from '@cloudflare/workers-types';
 import { CountersDO } from '../src/durable-objects/counters-do';
 import { isIntegrityClean } from '../src/features/stats/pipeline-progress';
+import { writeActivityAggregates } from '../src/features/stats/d1-aggregate-writer';
+import { createRealD1 as createSqliteD1 } from './helpers/real-d1';
 
 /**
  * CountersDO aggregate write tests. Uses a real in-memory SQLite database (via
@@ -896,7 +898,38 @@ describe('CountersDO D1 aggregate writes', () => {
       day: '2026-05-07',
       sequence: 1,
       generation: expect.any(String),
+      d1Ms: expect.any(Number),
     });
+  });
+
+  it('skips profile row writes when identity and timestamp are unchanged', async () => {
+    const d1 = createSqliteD1();
+    const input = {
+      chatId: 123,
+      day: '2026-05-07',
+      userId: 456,
+      username: 'alice',
+      messageCount: 1,
+      activityCount: 1,
+      wordCount: 1,
+      ts: 5000,
+    };
+    const first = await writeActivityAggregates(d1.db, input);
+    expect((first[1].meta as { changes?: number }).changes).toBe(1);
+
+    const repeated = await writeActivityAggregates(d1.db, {
+      ...input, messageCount: 2, activityCount: 2,
+    });
+    expect((repeated[1].meta as { changes?: number }).changes).toBe(0);
+
+    const newer = await writeActivityAggregates(d1.db, {
+      ...input, messageCount: 3, activityCount: 3, ts: 6000,
+    });
+    expect((newer[1].meta as { changes?: number }).changes).toBe(1);
+    expect(rows(
+      d1.sqlite,
+      'SELECT username, last_message_ts FROM stats_chat_user_profile WHERE chat_id = 123 AND user_id = 456',
+    )).toEqual([{ username: 'alice', last_message_ts: 6000 }]);
   });
 
   it('records base complete and async pending progress in the same D1 batch as base aggregates', async () => {

@@ -1,4 +1,5 @@
 import type { Env } from '../../core/env';
+import { timedTelegramFetch } from '../../core/command-metrics';
 import type { InlineButton } from './cards';
 import { getTelegramChatRole } from '../../api/admin-chats';
 
@@ -41,7 +42,7 @@ export async function roleOf(env: Env, groupId: number, userId: number) {
 
 export async function callTelegram<T>(env: Env, method: string, args: Record<string, unknown>): Promise<T> {
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/${method}`, {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/${method}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args),
     });
     const data = await response.json() as { ok?: boolean; result?: T; description?: string };
@@ -100,7 +101,7 @@ export type Sent = { status: 'sent'; messageId: number } | { status: 'retry'; re
 export async function sendText(env: Env, chat: number, text: string, entities: unknown[],
   extra: Record<string, unknown> = {}): Promise<Sent> {
   try {
-    const response = await fetch(`https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, text, entities, ...(chat < 0 ? { disable_notification: true } : {}), ...extra }),
     });

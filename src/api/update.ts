@@ -24,6 +24,7 @@ import {
 import { sendMessage } from '../core/telegram';
 import { personalAnswerTarget } from '../core/ephemeral';
 import { Logger } from '../core/logger';
+import { recordCommandStorageTiming } from '../core/command-metrics';
 import { runsSeparateProfanityAnalysis } from '../core/runtime-settings';
 import { ProfanityAnalyzer } from '../features/profanity/profanity';
 import { ProviderFactory } from '../core/providers/provider-factory';
@@ -294,7 +295,10 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
 
   // Commands can store their history while counters are updated. Join before dispatch
   // so summaries and erasure still see the completed write.
-  const history = saveHistory(env, stored);
+  const historyStarted = Date.now();
+  const history = saveHistory(env, stored).finally(() => {
+    recordCommandStorageTiming(env, { historyMs: Date.now() - historyStarted });
+  });
   const overlap = msg.text?.startsWith('/');
   if (!overlap) await history;
 
@@ -304,6 +308,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
   let generation: string | undefined;
 
   if (activityTrackingEnabled) {
+    const countersStarted = Date.now();
     const day = new Date(ts * 1000).toISOString().slice(0, 10);
     const id = env.COUNTERS_DO.idFromName(String(chatId));
 
@@ -347,6 +352,9 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         if (parsed && typeof parsed === 'object') {
           generation = typeof parsed.generation === 'string' ? parsed.generation : undefined;
           sequence = Number.isInteger(parsed.sequence) ? parsed.sequence : undefined;
+          if (typeof parsed.d1Ms === 'number' && Number.isFinite(parsed.d1Ms) && parsed.d1Ms >= 0) {
+            recordCommandStorageTiming(env, { d1Ms: parsed.d1Ms });
+          }
           Logger.log('recordMessage: counter update successful (verified)', {
             op: 'counterUpdate',
           });
@@ -362,6 +370,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
         errorClass: 'Error'
       });
     }
+    recordCommandStorageTiming(env, { countersDoMs: Date.now() - countersStarted });
 
   } else {
     Logger.debug(env, 'Skipping activity tracking (ENABLE_ACTIVITY_TRACKING is false)', {

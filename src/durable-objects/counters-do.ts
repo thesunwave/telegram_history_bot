@@ -845,17 +845,19 @@ export class CountersDO {
     chatDayWords: number;
     day: string;
     sequence: number;
+    d1Ms: number;
   }> {
     // Day-local monotonic sequence + idempotent retry mapping. A retried
     // (chat, day, messageId) returns its previously allocated sequence and
     // never re-applies KV/D1 mutations (no double accepted count).
     const hasMessageId = Number.isInteger(messageId) && (messageId as number) > 0;
+    const d1Timing = { ms: 0 };
     let sequence: number;
     if (hasMessageId) {
       const existing = await this.storage().get<number>(this.msgSeqKey(day, messageId as number));
       if (typeof existing === 'number' && Number.isFinite(existing) && existing > 0) {
         // Duplicate: read-only reconstruction of the current counters, no writes.
-        const current = await this.readBaseTotals({ chatId, userId, day });
+        const current = await this.readBaseTotals({ chatId, userId, day, d1Timing });
         return {
           userDayCount: current.messageCount,
           chatDayActivity: current.activityCount,
@@ -863,6 +865,7 @@ export class CountersDO {
           chatDayWords: current.chatDayWords,
           day,
           sequence: existing,
+          d1Ms: d1Timing.ms,
         };
       }
     }
@@ -878,6 +881,7 @@ export class CountersDO {
       day,
       hour: validHour,
       bucket: validHour !== undefined ? getTimeBucket(validHour) : undefined,
+      d1Timing,
     });
 
     const currentSeq = await this.storageGetNumber(this.seqKey(day));
@@ -948,36 +952,41 @@ export class CountersDO {
         // activity upsert share a single transaction). The all-category base
         // attempt was already armed and persisted before the sequence write.
         const validHourForD1 = validHour;
-        await writeActivityAggregates(this.env.DB, {
-          chatId,
-          userId,
-          username,
-          day,
-          messageCount: count,
-          activityCount: actCnt,
-          hour: validHourForD1,
-          hourCount,
-          bucket: validHourForD1 !== undefined ? getTimeBucket(validHourForD1) : undefined,
-          bucketCount,
-          wordCount: userDayWordCount,
-          ...(voiceTotals
-            ? {
-                voiceCount: voiceTotals.count,
-                voiceDurationSeconds: voiceTotals.duration,
-                voiceMessageDurationSeconds: voiceDurationSeconds,
-              }
-            : {}),
-          ...(videoNoteTotals
-            ? {
-                videoNoteCount: videoNoteTotals.count,
-                videoNoteDurationSeconds: videoNoteTotals.duration,
-                videoNoteMessageDurationSeconds: videoNoteDurationSeconds,
-              }
-            : {}),
-          ts,
-          sequence,
-          completedThroughTs: ts,
-        });
+        const d1WriteStarted = Date.now();
+        try {
+          await writeActivityAggregates(this.env.DB, {
+            chatId,
+            userId,
+            username,
+            day,
+            messageCount: count,
+            activityCount: actCnt,
+            hour: validHourForD1,
+            hourCount,
+            bucket: validHourForD1 !== undefined ? getTimeBucket(validHourForD1) : undefined,
+            bucketCount,
+            wordCount: userDayWordCount,
+            ...(voiceTotals
+              ? {
+                  voiceCount: voiceTotals.count,
+                  voiceDurationSeconds: voiceTotals.duration,
+                  voiceMessageDurationSeconds: voiceDurationSeconds,
+                }
+              : {}),
+            ...(videoNoteTotals
+              ? {
+                  videoNoteCount: videoNoteTotals.count,
+                  videoNoteDurationSeconds: videoNoteTotals.duration,
+                  videoNoteMessageDurationSeconds: videoNoteDurationSeconds,
+                }
+              : {}),
+            ts,
+            sequence,
+            completedThroughTs: ts,
+          });
+        } finally {
+          d1Timing.ms += Date.now() - d1WriteStarted;
+        }
         await this.confirmBaseIntegrityAttempt(day, sequence);
       } catch (e: unknown) {
         await this.failBaseIntegrityAttempt(day, sequence);
@@ -992,6 +1001,7 @@ export class CountersDO {
       chatDayWords,
       day,
       sequence,
+      d1Ms: d1Timing.ms,
     };
   }
 
@@ -1012,6 +1022,7 @@ export class CountersDO {
     day: string;
     hour?: number;
     bucket?: string;
+    d1Timing?: { ms: number };
   }): Promise<BaseCounterTotals> {
     const { userId, day, hour, bucket } = input;
     const s = this.storage();
@@ -1026,7 +1037,21 @@ export class CountersDO {
       chat !== undefined &&
       (hour === undefined || hourCount !== undefined) &&
       (bucket === undefined || bucketCount !== undefined);
-    const seed = !complete && this.env.DB ? await readBaseCounterTotals(this.env.DB, input) : ZERO_BASE_TOTALS;
+    let seed = ZERO_BASE_TOTALS;
+    if (!complete && this.env.DB) {
+      const started = Date.now();
+      try {
+        seed = await readBaseCounterTotals(this.env.DB, {
+          chatId: input.chatId,
+          userId: input.userId,
+          day: input.day,
+          hour: input.hour,
+          bucket: input.bucket,
+        });
+      } finally {
+        if (input.d1Timing) input.d1Timing.ms += Date.now() - started;
+      }
+    }
     return {
       ...seed,
       ...(user ?? {}),

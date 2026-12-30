@@ -15,7 +15,11 @@ drawing conclusions from p99.
 | ingressMs | Fetch entry through runtime settings, authentication and parsing |
 | directoryMs | Member directory processing |
 | observationMs | Pre-dispatch observations, when applicable |
-| storageMs | History and counter work, omitted on early dispatch |
+| storageMs | History and counter work awaited before the webhook response; recorded for `/start`, omitted for `help` and `dashboard` |
+| historyMs | Raw-history write (KV or DayBlockManager) from start to settlement; recorded for `/start` and commands dispatched after storage |
+| countersDoMs | CountersDO `/inc` round trip, including its D1 work |
+| d1Ms | D1 time inside CountersDO for this increment (cache seed reads and aggregate batch), reported by the DO; absent on legacy plain-text responses |
+| telegramMs | Outbound Telegram API fetch time while the command handler is active, summed across calls; excludes client delivery and background work after the handler settles |
 | chart | Optional delivery outcome of `sent`, `fallback` or `failed` |
 | completed | Handler returned normally, including handled errors and ignored commands |
 
@@ -24,15 +28,35 @@ They exclude callbacks, ordinary messages, message text, arguments, URLs and IDs
 The standard handler runs in waitUntil, so the HTTP response can finish first.
 Telegram client delivery and detached work fall outside this measurement.
 
+Ordinary `/start` is dispatched alongside its storage writes, like `help` and `dashboard`.
+Its addressee check still runs inside `handleUpdate`, and history and counter writes are
+still awaited before the webhook returns `200`. The `/start` timing event waits for those
+writes to settle so `storageMs`, `historyMs`, `countersDoMs` and `d1Ms` are complete;
+`help` and `dashboard` keep their pre-dispatch timing without storage fields.
+
+`historyMs` and `countersDoMs` can overlap: commands start the raw-history write before
+asking CountersDO, then join both. Their sum may therefore exceed `storageMs`. `d1Ms` is a
+subset of `countersDoMs`; it does not include separate D1 reads or writes made elsewhere.
+`telegramMs` covers instrumented outbound calls made by the active handler; use it to
+separate Telegram waits from local formatting and D1 work.
+
 ## Investigating Slow Requests
 
-- High setupMs warrants checking KV, D1 round trips, DayBlockManager and CountersDO.
-  Preserve fresh privacy checks and the ordering of activity observations before counters.
-- High handlerMs warrants comparing the outbound host timing panel, broken down by
-  Telegram and AI providers. Background analysis can be slow independently of replies.
+- High setupMs warrants checking directory and observation D1 work, settings reads and
+  pre-dispatch storage. Preserve fresh privacy checks and the ordering of activity
+  observations before counters.
+- High storageMs warrants comparing historyMs, countersDoMs and d1Ms. A high countersDoMs
+  with a small d1Ms points at DO storage or queueing rather than the D1 batch.
+- High handlerMs warrants comparing telegramMs with the outbound host timing panel, broken
+  down by Telegram and AI providers. Background analysis can be slow independently of
+  replies.
 - D1 Insights reports SQL execution time. Check count and rows read separately.
   Large result sets with a read-to-return ratio near one usually require reducing the
   requested data, even when the query already uses an index.
+- Message senders counted by CountersDO (including commands) are profiled by its `/inc`
+  batch, so the directory writer no longer issues a second profile upsert for them. The
+  base profile upsert also has a change guard, so retries and older or equal timestamps
+  do not rewrite an unchanged row.
 - For the installation overview, run the constant-query test in
   `tests/admin-installations.test.ts`. Its 25-group fixture counts prepared SQL
   statements, including both statements in the activity batch. KV and Telegram

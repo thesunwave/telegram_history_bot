@@ -1,4 +1,9 @@
-import { beginCommand, commandMetrics } from './core/command-metrics';
+import {
+  beginCommand,
+  commandMetrics,
+  profileCommandStorage,
+  setCommandHandlerActive,
+} from './core/command-metrics';
 import { sendQueuedWrappedAnnouncements } from './features/wrapped/announcements';
 import { runWrappedSnapshots } from './features/wrapped/snapshots';
 import { Env } from "./core/env";
@@ -96,10 +101,12 @@ function adminUnavailableResponse(requestId: string): Response {
 // Measure handler completion, not Telegram client delivery. Never log command text or IDs.
 async function timeCommand<T>(
   env: Env, started: number, route: 'achievements' | 'standard', run: () => Promise<T>,
+  waitFor?: Promise<unknown>,
 ): Promise<T> {
   const dispatched = Date.now();
   let completed = false;
   let declined = false;
+  setCommandHandlerActive(env, true);
   try {
     const result = await run();
     declined = route === 'achievements' && result === false;
@@ -107,10 +114,14 @@ async function timeCommand<T>(
     return result;
   } finally {
     const finished = Date.now();
-    if (!declined) Logger.info(env, 'telegram_command_timing', {
-      ...commandMetrics(env), route, completed, setupMs: dispatched - started,
-      handlerMs: finished - dispatched, totalMs: finished - started,
-    });
+    setCommandHandlerActive(env, false);
+    if (!declined) {
+      if (waitFor) await waitFor.catch(() => undefined);
+      Logger.info(env, 'telegram_command_timing', {
+        ...commandMetrics(env), route, completed, setupMs: dispatched - started,
+        handlerMs: finished - dispatched, totalMs: finished - started,
+      });
+    }
   }
 }
 
@@ -123,7 +134,8 @@ async function acceptTelegramUpdate(
   const invisible = Boolean(message && incomingEphemeralId(message));
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
     try {
-      await recordKnownChatUsers(env.DB, update, !!message && !message.text?.startsWith('/'));
+      // Any accepted message is profiled by CountersDO, including commands.
+      await recordKnownChatUsers(env.DB, update, Boolean(message));
     } catch {
       Logger.warn('Chat member directory write failed', { op: 'recordKnownChatUsers' });
       return new Response("Chat member directory temporarily unavailable", { status: 503 });
@@ -136,9 +148,14 @@ async function acceptTelegramUpdate(
     ? await timeCommand(env, started, 'achievements', achievement)
     : await achievement();
   if (handled) return Response.json({});
+  const earlyStart = command?.command === 'start';
+  const early = command?.command === 'help' || command?.command === 'dashboard' || earlyStart;
+  let finishStorage: (() => void) | undefined;
+  const storageSettled = earlyStart
+    ? new Promise<void>(resolve => { finishStorage = resolve; }) : undefined;
   const dispatch = () => handleUpdate(message, env, origin);
   const schedule = () => ctx.waitUntil(command
-    ? timeCommand(env, started, 'standard', dispatch) : dispatch());
+    ? timeCommand(env, started, 'standard', dispatch, storageSettled) : dispatch());
   if (invisible) {
     schedule();
     return Response.json({});
@@ -165,7 +182,8 @@ async function acceptTelegramUpdate(
     }
   }
   // The retryable writes have succeeded. These commands do not depend on counters.
-  const early = command?.command === 'help' || command?.command === 'dashboard';
+  // Ordinary /start also keeps its addressee check and storage writes: only the
+  // handler is dispatched early, and its timing waits for those writes to settle.
   if (early) {
     command.observationMs = Date.now() - observed;
     schedule();
@@ -180,9 +198,14 @@ async function acceptTelegramUpdate(
   }
   const storageStart = Date.now();
   if (command && !early) command.observationMs = storageStart - observed;
-  await recordMessage(message, env, ctx);
+  if (command && (!early || earlyStart)) profileCommandStorage(env);
+  try {
+    await recordMessage(message, env, ctx);
+  } finally {
+    if (command && (!early || earlyStart)) command.storageMs = Date.now() - storageStart;
+    finishStorage?.();
+  }
   if (!early) {
-    if (command) command.storageMs = Date.now() - storageStart;
     schedule();
   }
   return Response.json({});
