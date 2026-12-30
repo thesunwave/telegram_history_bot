@@ -116,6 +116,47 @@ export function getTextMessage(update: any) {
   return msg;
 }
 
+/** Telegram message content fields that count as non-text activity. */
+const MESSAGE_MEDIA_FIELDS = [
+  'photo', 'video', 'animation', 'sticker', 'voice', 'video_note',
+  'document', 'audio', 'poll', 'location', 'venue', 'contact', 'dice', 'game',
+  'story', 'invoice', 'paid_media',
+] as const;
+
+/** Media that never contributes words, even when Telegram attaches a caption. */
+const ZERO_WORD_MEDIA_FIELDS = [
+  'sticker', 'voice', 'video_note', 'poll', 'location', 'venue', 'contact', 'dice',
+] as const;
+
+export interface MessageActivity {
+  /** Non-empty text for words and history: message text or a media caption. */
+  text?: string;
+  /** True when the message carries non-text content (photo, sticker, voice, …). */
+  media: boolean;
+  words: number;
+}
+
+/**
+ * Classifies a Telegram message for activity counters. Bots, reposts and
+ * service messages are not counted. Text and media messages are; captions count
+ * as words for photo/video/GIF/document/audio, while stickers, voice and video
+ * notes (even with a caption), polls, locations and contacts contribute no words.
+ */
+export function classifyMessageActivity(msg: any): MessageActivity | null {
+  if (!msg || msg.from?.is_bot || isForwardedMessage(msg)) return null;
+  const text = typeof msg.text === 'string' && msg.text.length > 0 ? msg.text : undefined;
+  const caption = typeof msg.caption === 'string' && msg.caption.length > 0 ? msg.caption : undefined;
+  const hasMedia = MESSAGE_MEDIA_FIELDS.some((field) => msg[field] !== undefined && msg[field] !== null);
+  if (!text && !caption && !hasMedia) return null;
+  const content = text ?? caption;
+  const wordless = ZERO_WORD_MEDIA_FIELDS.some((field) => msg[field] !== undefined && msg[field] !== null);
+  return {
+    ...(content !== undefined ? { text: content } : {}),
+    media: hasMedia || (text === undefined && caption !== undefined),
+    words: wordless ? 0 : countWords(content),
+  };
+}
+
 /**
  * Detects Telegram reposts/forwards so reposted text is not counted as user activity.
  */
@@ -257,23 +298,17 @@ async function saveHistory(env: Env, stored: StoredMessage) {
 }
 
 export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) {
-  if (!msg) {
-    Logger.debug(env, 'recordMessage: no message');
-    return;
-  }
-  if (msg.from?.is_bot) {
-    Logger.debug(env, 'recordMessage: bot message, skipping');
-    return;
-  }
-  if (isForwardedMessage(msg)) {
-    Logger.debug(env, 'recordMessage: forwarded message, skipping');
+  const activity = classifyMessageActivity(msg);
+  if (!activity) {
+    Logger.debug(env, 'recordMessage: no countable message, skipping');
     return;
   }
   const chatId = msg.chat.id;
   const userId = msg.from?.id || 0;
   const username = msg.from?.username || `id${userId}`;
   const ts = msg.date;
-  const wordCount = countWords(msg.text);
+  const wordCount = activity.words;
+  const mediaCount = activity.media ? 1 : 0;
   const voiceCount = msg.voice ? 1 : 0;
   const voiceDurationSeconds = Number.isInteger(msg.voice?.duration) ? msg.voice.duration : 0;
   const videoNoteCount = msg.video_note ? 1 : 0;
@@ -288,20 +323,23 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     chat: chatId,
     user: userId,
     username,
-    text: msg.text,
+    text: activity.text ?? '',
     ts,
     messageId: msg.message_id,
     replyTo: extractReplyContext(msg),
   };
 
-  // Commands can store their history while counters are updated. Join before dispatch
-  // so summaries and erasure still see the completed write.
+  // Media without a caption has no text to summarize: count it, but keep empty
+  // entries out of history. Commands can store their history while counters are
+  // updated; join before dispatch so summaries and erasure still see the write.
   const historyStarted = Date.now();
-  const history = saveHistory(env, stored).finally(() => {
-    recordCommandStorageTiming(env, { historyMs: Date.now() - historyStarted });
-  });
-  const overlap = msg.text?.startsWith('/');
-  if (!overlap) await history;
+  const history = activity.text !== undefined
+    ? saveHistory(env, stored).finally(() => {
+      recordCommandStorageTiming(env, { historyMs: Date.now() - historyStarted });
+    })
+    : null;
+  const overlap = Boolean(history && activity.text?.startsWith('/'));
+  if (history && !overlap) await history;
 
   // Check for ENABLE_ACTIVITY_TRACKING flag (default to true)
   const activityTrackingEnabled = env.ENABLE_ACTIVITY_TRACKING !== 'false' && env.ENABLE_ACTIVITY_TRACKING !== false;
@@ -325,6 +363,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
           messageId: msg.message_id,
           hour: new Date(ts * 1000).getUTCHours(),
           wordCount,
+          mediaCount,
           voiceCount,
           voiceDurationSeconds,
           videoNoteCount,
@@ -394,7 +433,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
     });
   }
 
-  if (overlap) await history;
+  if (history && overlap) await history;
   if (!ctx) await metadata;
 
   // Define day for analysis usage if not already defined (in case activity tracking was skipped)

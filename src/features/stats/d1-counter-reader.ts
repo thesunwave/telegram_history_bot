@@ -11,6 +11,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 export interface BaseCounterTotals {
   messageCount: number;
   wordCount: number;
+  mediaCount: number;
   voiceCount: number;
   voiceDurationSeconds: number;
   videoNoteCount: number;
@@ -41,19 +42,48 @@ async function firstRow<T>(db: D1Database, sql: string, params: unknown[]): Prom
   return (res.results as T[] | undefined)?.[0];
 }
 
+/** True when D1 predates the additive migration that added media_count. */
+export function isMissingMediaCountColumnError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /no column named media_count|no such column:\s*media_count/i.test(message);
+}
+
+async function readUserDailyTotals(
+  db: D1Database,
+  chatId: number,
+  day: string,
+  userId: number,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return await firstRow<Record<string, unknown>>(
+      db,
+      `SELECT message_count, word_count, media_count, voice_count, voice_duration_seconds,
+              video_note_count, video_note_duration_seconds
+         FROM stats_daily_user WHERE chat_id = ? AND day = ? AND user_id = ?`,
+      [chatId, day, userId],
+    );
+  } catch (error) {
+    // A Worker published before migration 0036 runs (npm run deploy deploys
+    // then migrates) still has to count messages. Fall back to the pre-0036
+    // columns; media_count reads as 0 until the migration lands.
+    if (!isMissingMediaCountColumnError(error)) throw error;
+    return await firstRow<Record<string, unknown>>(
+      db,
+      `SELECT message_count, word_count, voice_count, voice_duration_seconds,
+              video_note_count, video_note_duration_seconds
+         FROM stats_daily_user WHERE chat_id = ? AND day = ? AND user_id = ?`,
+      [chatId, day, userId],
+    );
+  }
+}
+
 export async function readBaseCounterTotals(
   db: D1Database,
   input: { chatId: number; userId: number; day: string; hour?: number; bucket?: string },
 ): Promise<BaseCounterTotals> {
   const { chatId, userId, day, hour, bucket } = input;
   const [user, activity, chatWords, hourRow, bucketRow] = await Promise.all([
-    firstRow<Record<string, unknown>>(
-      db,
-      `SELECT message_count, word_count, voice_count, voice_duration_seconds,
-              video_note_count, video_note_duration_seconds
-         FROM stats_daily_user WHERE chat_id = ? AND day = ? AND user_id = ?`,
-      [chatId, day, userId],
-    ),
+    readUserDailyTotals(db, chatId, day, userId),
     firstRow<{ count: number }>(db, 'SELECT count FROM activity WHERE chat_id = ? AND day = ?', [chatId, day]),
     firstRow<{ words: number }>(
       db,
@@ -79,6 +109,7 @@ export async function readBaseCounterTotals(
   return {
     messageCount: toInt(user?.message_count),
     wordCount: toInt(user?.word_count),
+    mediaCount: toInt(user?.media_count),
     voiceCount: toInt(user?.voice_count),
     voiceDurationSeconds: toInt(user?.voice_duration_seconds),
     videoNoteCount: toInt(user?.video_note_count),

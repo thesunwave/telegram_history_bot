@@ -325,8 +325,11 @@ describe.each(['/telegram/webhook', '/tg/test-token/webhook'])('achievement disp
     expect(store.rows('SELECT COUNT(*) n, SUM(verified) edges FROM conversation_messages'))
       .toEqual([{ n: 4, edges: 3 }]);
     expect(store.rows('SELECT user_id,badge_id FROM achievement_awards')).toEqual([{ user_id: 1, badge_id: 'spark' }]);
-    expect(counterFetch).not.toHaveBeenCalled();
-    expect(historyPut).not.toHaveBeenCalled();
+    // Photo-only messages are counted as activity but carry no text for history.
+    // Only chat metadata is written; no empty message history entry is stored.
+    expect(counterFetch).toHaveBeenCalledTimes(5);
+    expect(historyPut).toHaveBeenCalledTimes(5);
+    expect(historyPut.mock.calls.every(([key]) => String(key).startsWith('admin_chat:'))).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ method: 'sendMessage', payload: { chat_id: group, text: expect.stringMatching(/^✨ «Искра»/) } });
   });

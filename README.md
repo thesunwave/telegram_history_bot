@@ -67,6 +67,18 @@ New installations **require an explicit storage decision** before Telegram is co
   Telegram/Cloudflare platform logs or optional external AI providers.
   AI summaries, contextual criminal analysis, and their history-dependent
   commands are unavailable in this mode.
+
+  Counted messages include text, photos, video, GIFs, stickers, voice and
+  video notes, documents, audio, polls, locations, contacts and other
+  non-service content (dice, games, stories, invoices, paid media). Captions
+  count as words for photos, video, GIFs, documents and audio; stickers, voice
+  and video notes, polls, locations and contacts never add words. With message
+  history enabled, a caption is stored as message text. Reposts, bot messages
+  and service messages are not counted. `media_count` tracks the non-text part
+  of the message total (it also includes voice and video notes); rows stored
+  before migration 0036 keep `media_count = 0`. Days are keyed by Telegram's
+  message date, so delayed updates delivered after the rollout are counted on
+  their original day, just like `message_count`.
 - **Message history + statistics:** save raw messages temporarily in your Cloudflare
   Durable Objects/KV (seven-day date-based retention by default) to allow
   AI summaries, context analysis and replay.

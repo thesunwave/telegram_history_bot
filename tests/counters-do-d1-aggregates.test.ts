@@ -98,10 +98,10 @@ class FakeD1Database {
   }
 }
 
-async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database }> {
+async function createRealD1(includeMediaCountMigration = true): Promise<{ db: D1Database; harness: FakeD1Database }> {
   const sqlite = new Database(':memory:');
   const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url).href);
-  for (const file of [
+  const files = [
     '0002_activity.sql',
     '0003_criminal_code.sql',
     '0004_text_preview.sql',
@@ -119,7 +119,9 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0032_wrapped_snapshots.sql',
     '0033_wrapped_announcement.sql',
     '0034_criminal_violations_chat_message_index.sql',
-  ]) {
+  ];
+  if (includeMediaCountMigration) files.push('0036_stats_daily_media_count.sql');
+  for (const file of files) {
     sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
   }
   const harness = new FakeD1Database(sqlite);
@@ -914,6 +916,7 @@ describe('CountersDO D1 aggregate writes', () => {
       messageCount: 1,
       activityCount: 1,
       wordCount: 1,
+      mediaCount: 0,
       ts: 5000,
     };
     const first = await writeActivityAggregates(d1.db, input);
@@ -1884,5 +1887,161 @@ describe('CountersDO D1 aggregate writes', () => {
     expect((await post(counters, '/pipeline-snapshots', { days: [42] })).status).toBe(400);
     expect((await post(counters, '/pipeline-snapshots', { days: many })).status).toBe(400);
     expect((await post(counters, '/pipeline-snapshots', { days: ['not-a-date'] })).status).toBe(400);
+  });
+
+  it('counts media messages in message_count and keeps an exact media_count snapshot', async () => {
+    await post(counters, '/inc', basePayload({
+      mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+    }));
+    await post(counters, '/inc', basePayload({
+      mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0,
+      videoNoteCount: 1, videoNoteDurationSeconds: 20, ts: 1100,
+    }));
+    await post(counters, '/inc', basePayload({
+      wordCount: 50, voiceCount: 0, voiceDurationSeconds: 0, ts: 1200,
+    }));
+
+    const select = () => rows(
+      harness.sqlite,
+      'SELECT message_count, word_count, media_count, voice_count, video_note_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0];
+    expect(select()).toEqual({
+      message_count: 3, word_count: 50, media_count: 2, voice_count: 0, video_note_count: 1,
+    });
+
+    // A restarted DO seeds exact totals (including media_count) from D1.
+    const restarted = new CountersDO(makeState(), doEnv);
+    await post(restarted, '/inc', basePayload({
+      mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1300,
+    }));
+    expect(select()).toMatchObject({ message_count: 4, word_count: 50, media_count: 3 });
+    expect(rows(
+      harness.sqlite,
+      'SELECT SUM(message_count) AS total FROM stats_daily_hour WHERE chat_id = 123 AND day = ?',
+      ['2026-05-07'],
+    )[0].total).toBe(4);
+  });
+
+  it('rejects a negative or non-integer mediaCount', async () => {
+    expect((await post(counters, '/inc', basePayload({ mediaCount: -1 }))).status).toBe(400);
+    expect((await post(counters, '/inc', basePayload({ mediaCount: 0.5 }))).status).toBe(400);
+  });
+
+  it('seeds media_count from D1 when a legacy cached user total lacks the field', async () => {
+    const stateMap = new Map<string, unknown>();
+    const first = new CountersDO(makeState(stateMap), doEnv);
+    await post(first, '/inc', basePayload({
+      mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+    }));
+    const legacyKey = 'tot:u:2026-05-07:456';
+    const legacy = { ...(stateMap.get(legacyKey) as Record<string, unknown>) };
+    delete legacy.mediaCount;
+    stateMap.set(legacyKey, legacy);
+
+    const next = new CountersDO(makeState(stateMap), doEnv);
+    await post(next, '/inc', basePayload({
+      mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1100,
+    }));
+    expect(rows(
+      harness.sqlite,
+      'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0]).toEqual({ message_count: 2, media_count: 2 });
+  });
+
+  it('counts a replayed media message only once', async () => {
+    const media = {
+      messageId: 77, mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+    };
+    await post(counters, '/inc', basePayload(media));
+    await post(counters, '/inc', basePayload(media));
+    expect(rows(
+      harness.sqlite,
+      'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0]).toEqual({ message_count: 1, media_count: 1 });
+  });
+
+  it('keeps counting before migration 0036 and restores media_count after it lands', async () => {
+    const legacy = await createRealD1(false);
+    try {
+      legacy.harness.sqlite.prepare(
+        `INSERT INTO stats_daily_user
+          (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+           video_note_count, video_note_duration_seconds)
+         VALUES (123, ?, 456, 5, 10, 0, 0, 0, 0)`,
+      ).run('2026-05-07');
+      const legacyEnv = makeEnv(legacy.db).env;
+      const legacyDo = new CountersDO(makeState(), legacyEnv);
+
+      const first = await post(legacyDo, '/inc', basePayload({
+        mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      }));
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ ok: true, userDayCount: 6 });
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, word_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )).toEqual([{ message_count: 6, word_count: 10 }]);
+
+      legacy.harness.sqlite.exec(readFileSync(
+        fileURLToPath(new URL('../migrations/0036_stats_daily_media_count.sql', import.meta.url).href),
+        'utf8',
+      ));
+      const second = await post(legacyDo, '/inc', basePayload({
+        mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1100,
+      }));
+      expect(second.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )[0]).toEqual({ message_count: 7, media_count: 2 });
+    } finally {
+      legacy.harness.sqlite.close();
+    }
+  });
+
+  it('rechecks the schema before a legacy retry when migration 0036 lands mid-write', async () => {
+    const legacy = await createRealD1(false);
+    try {
+      legacy.harness.sqlite.prepare(
+        `INSERT INTO stats_daily_user
+          (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+           video_note_count, video_note_duration_seconds)
+         VALUES (123, ?, 456, 5, 10, 0, 0, 0, 0)`,
+      ).run('2026-05-07');
+      const base = legacy.db;
+      let raced = false;
+      const racingDb = {
+        prepare: (sql: string) => base.prepare(sql),
+        batch: async (statements: unknown[]) => {
+          if (!raced) {
+            raced = true;
+            legacy.harness.sqlite.exec(readFileSync(
+              fileURLToPath(new URL('../migrations/0036_stats_daily_media_count.sql', import.meta.url).href),
+              'utf8',
+            ));
+            throw new Error('table stats_daily_user has no column named media_count');
+          }
+          return base.batch(statements as never);
+        },
+      } as unknown as D1Database;
+      const racedDo = new CountersDO(makeState(), makeEnv(racingDb).env);
+      const result = await post(racedDo, '/inc', basePayload({
+        mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      }));
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({ ok: true, userDayCount: 6 });
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )[0]).toEqual({ message_count: 6, media_count: 1 });
+    } finally {
+      legacy.harness.sqlite.close();
+    }
   });
 });

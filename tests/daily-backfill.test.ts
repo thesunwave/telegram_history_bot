@@ -137,6 +137,7 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0010_stats_backfill_state.sql',
     '0011_stats_chat_user_profile.sql',
     '0015_stats_daily_media_max_duration.sql',
+    '0036_stats_daily_media_count.sql',
     '0025_directory_name_sort.sql',
   ]) {
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
@@ -1327,6 +1328,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 1,
       wordCount: 40,
+    mediaCount: 0,
       ts: 1234,
     });
     expect(coverageRow(harness.sqlite, 1, '2026-08-27').source).toBe('live');
@@ -1367,6 +1369,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 5,
       wordCount: 41,
+    mediaCount: 0,
       ts: 1234,
     });
 
@@ -1413,6 +1416,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 1,
       wordCount: 40,
+    mediaCount: 0,
       ts: 1234,
     });
 
@@ -1478,6 +1482,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 1,
       wordCount: 40,
+    mediaCount: 0,
       ts: 1234,
     });
     expect(
@@ -1600,6 +1605,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 1,
       wordCount: 1,
+    mediaCount: 0,
       ts: 1234,
     });
 
@@ -1815,6 +1821,7 @@ describe('daily aggregate backfill (corrected Phase 3a)', () => {
       bucket: 'morning',
       bucketCount: 1,
       wordCount: 0,
+    mediaCount: 0,
       ts: 1000,
     });
     expect(coverageRow(harness.sqlite, 99, '2026-08-27').source).toBe('live');
