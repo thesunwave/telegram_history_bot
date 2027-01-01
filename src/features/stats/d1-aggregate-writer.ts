@@ -52,9 +52,8 @@ export interface ActivityAggregateWrite {
   wordCount: number;
   /** Exact post-KV user/day media message total from serialized CountersDO. */
   mediaCount: number;
-  /** Present only for a counted media event: its breakdown kind and exact post-KV total. */
-  mediaKind?: MediaKind;
-  mediaKindCount?: number;
+  /** Exact post-KV media totals by kind to upsert (may hold several pending kinds). */
+  mediaKindCounts?: ReadonlyArray<{ kind: MediaKind; count: number }>;
   /** Exact post-KV media totals. Omit both fields for an untouched media family. */
   voiceCount?: number;
   voiceDurationSeconds?: number;
@@ -347,9 +346,12 @@ export async function writeActivityAggregates(
   db: D1Database,
   input: ActivityAggregateWrite,
 ): Promise<D1Result<unknown>[]> {
-  const { chatId, day, userId, username, ts, mediaKind } = input;
-  if (mediaKind !== undefined && (!isMediaKind(mediaKind) || input.mediaKindCount === undefined)) {
-    throw new Error('invalid media kind aggregate');
+  const { chatId, day, userId, username, ts } = input;
+  const mediaKindCounts = input.mediaKindCounts ?? [];
+  for (const entry of mediaKindCounts) {
+    if (!isMediaKind(entry.kind) || !Number.isInteger(entry.count) || entry.count < 0) {
+      throw new Error('invalid media kind aggregate');
+    }
   }
 
   const voiceTouched = input.voiceCount !== undefined || input.voiceDurationSeconds !== undefined;
@@ -418,16 +420,16 @@ export async function writeActivityAggregates(
       list.push(progressAcceptPendingStatement(db, chatId, day, 'criminal', seq, nowSec));
     }
 
-    if (includeMediaKindTable && mediaKind !== undefined && input.mediaKindCount !== undefined) {
-      list.push(
-        db.prepare(MEDIA_KIND_UPSERT).bind(chatId, day, userId, mediaKind, input.mediaKindCount),
-      );
+    if (includeMediaKindTable) {
+      for (const entry of mediaKindCounts) {
+        list.push(db.prepare(MEDIA_KIND_UPSERT).bind(chatId, day, userId, entry.kind, entry.count));
+      }
     }
     return list;
   };
 
   let statements = buildStatements(true, true);
-  let results: D1Result<unknown>[];
+  let results: D1Result<unknown>[] = [];
   try {
     results = await db.batch(statements);
   } catch (error) {
@@ -435,16 +437,37 @@ export async function writeActivityAggregates(
     // deploy runs first. Retry the atomic batch without the schema that is not
     // there yet so counters keep updating; the first write after the migrations
     // restores the exact snapshots from CountersDO's cache. Re-check the schema
-    // first so a migration that landed during the failure is not missed.
+    // around every retry so a migration that lands between a probe and the
+    // batch, or during a fallback batch, still receives the current snapshot.
     const missingCount = isMissingMediaCountColumnError(error);
     const missingKind = isMissingMediaKindTableError(error);
     if (!missingCount && !missingKind) throw error;
-    const [hasCountColumn, hasKindTable] = await Promise.all([
-      hasMediaCountColumn(db),
-      hasMediaKindTable(db),
-    ]);
-    statements = buildStatements(hasCountColumn, hasKindTable);
-    results = await db.batch(statements);
+    let hasCountColumn = await hasMediaCountColumn(db);
+    let hasKindTable = await hasMediaKindTable(db);
+    for (let attempt = 0; ; attempt++) {
+      statements = buildStatements(hasCountColumn, hasKindTable);
+      try {
+        results = await db.batch(statements);
+      } catch (retryError) {
+        // The schema can still move between a probe and this batch; rebuild
+        // from fresh probes instead of letting a recoverable error escape.
+        const missingOnRetry = isMissingMediaCountColumnError(retryError) ||
+          isMissingMediaKindTableError(retryError);
+        if (!missingOnRetry || attempt >= 2) throw retryError;
+        hasCountColumn = await hasMediaCountColumn(db);
+        hasKindTable = await hasMediaKindTable(db);
+        continue;
+      }
+      if (hasCountColumn && hasKindTable) break;
+      const [countAfter, kindAfter] = await Promise.all([
+        hasMediaCountColumn(db),
+        hasMediaKindTable(db),
+      ]);
+      if (countAfter === hasCountColumn && kindAfter === hasKindTable) break;
+      if (attempt >= 2) break;
+      hasCountColumn = countAfter;
+      hasKindTable = kindAfter;
+    }
   }
   assertAggregateBatchSuccess(statements, results);
   return results;

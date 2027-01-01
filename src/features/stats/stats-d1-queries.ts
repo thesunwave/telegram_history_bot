@@ -247,8 +247,11 @@ export async function deleteChatStats(env: Env, chatId: number, scope: StatsRese
   } catch (error) {
     if (scope !== 'all' || !isMissingMediaKindTableError(error)) throw error;
     // A Worker published before migration 0037 still has to clear every table
-    // that exists. Re-check the schema so a migration that landed meanwhile
-    // is not skipped.
-    await run(await hasMediaKindTable(db));
+    // that exists. If the migration lands during the fallback, clear its rows
+    // for this chat afterwards too.
+    await run(false);
+    if (await hasMediaKindTable(db)) {
+      await db.batch([db.prepare('DELETE FROM stats_daily_media_kind WHERE chat_id = ?').bind(chatId)]);
+    }
   }
 }

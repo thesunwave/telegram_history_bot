@@ -13,7 +13,7 @@ import {
 import {
   readBaseCounterTotals,
   readCriminalCounterTotals,
-  readMediaKindCount,
+  readMediaKindTotals,
   readProfanityCounterTotals,
   type BaseCounterTotals,
   type CriminalCounterTotals,
@@ -99,6 +99,17 @@ const ZERO_BASE_TOTALS: BaseCounterTotals = {
   hourCount: 0,
   bucketCount: 0,
 };
+
+function normalizeMediaKindTotals(value: unknown): Partial<Record<MediaKind, number>> {
+  if (!value || typeof value !== 'object') return {};
+  const totals: Partial<Record<MediaKind, number>> = {};
+  for (const [kind, count] of Object.entries(value as Record<string, unknown>)) {
+    if (isMediaKind(kind) && typeof count === 'number' && Number.isInteger(count) && count >= 0) {
+      totals[kind] = count;
+    }
+  }
+  return totals;
+}
 
 const RESET_SCOPES: readonly StatsResetScope[] = ['all', 'profanity', 'criminal'];
 
@@ -285,8 +296,8 @@ export class CountersDO {
     return `tot:b:${day}:${bucket}:${userId}`;
   }
 
-  private totMediaKindKey(day: string, userId: number, kind: MediaKind): string {
-    return `tot:mk:${day}:${userId}:${kind}`;
+  private totMediaKindsKey(day: string, userId: number): string {
+    return `tot:mk:${day}:${userId}`;
   }
 
   private totProfanityUserKey(day: string, userId: number): string {
@@ -901,10 +912,11 @@ export class CountersDO {
       bucket: validHour !== undefined ? getTimeBucket(validHour) : undefined,
       d1Timing,
     });
-    let mediaKindTotal: number | undefined;
+    let mediaKindTotals: Partial<Record<MediaKind, number>> | undefined;
     if (mediaKind) {
       const kindStarted = Date.now();
-      mediaKindTotal = (await this.readMediaKindTotal(chatId, userId, day, mediaKind)) + 1;
+      mediaKindTotals = { ...(await this.loadMediaKindTotals(chatId, userId, day)) };
+      mediaKindTotals[mediaKind] = (mediaKindTotals[mediaKind] ?? 0) + 1;
       d1Timing.ms += Date.now() - kindStarted;
     }
 
@@ -971,8 +983,8 @@ export class CountersDO {
         bucketCount: bucketCount ?? 0,
       },
     );
-    if (mediaKind && mediaKindTotal !== undefined) {
-      await this.storage().put(this.totMediaKindKey(day, userId, mediaKind), mediaKindTotal);
+    if (mediaKind && mediaKindTotals) {
+      await this.storage().put(this.totMediaKindsKey(day, userId), mediaKindTotals);
     }
 
     if (this.env.DB) {
@@ -996,8 +1008,13 @@ export class CountersDO {
             bucketCount,
             wordCount: userDayWordCount,
             mediaCount: userDayMediaCount,
-            ...(mediaKind && mediaKindTotal !== undefined
-              ? { mediaKind, mediaKindCount: mediaKindTotal }
+            ...(mediaKindTotals && Object.keys(mediaKindTotals).length > 0
+              ? {
+                  mediaKindCounts: Object.entries(mediaKindTotals).map(([kind, count]) => ({
+                    kind: kind as MediaKind,
+                    count: count as number,
+                  })),
+                }
               : {}),
             ...(voiceTotals
               ? {
@@ -1051,22 +1068,21 @@ export class CountersDO {
   }
 
   /**
-   * Cached per-kind total first; a missing key is seeded from D1. Kind totals
+   * Cached per-kind totals first; a missing map is seeded from D1. Kind totals
    * cover media counted by the breakdown-aware Worker: media_count from older
    * releases (or earlier on the rollout day) has no kind rows and is never
-   * backfilled. While migration 0037 is pending the incremented cache is kept
-   * and written on the next successful media write.
+   * backfilled. While migration 0037 is pending the incremented map is kept
+   * and flushed in full by the next media event for this user/day (any kind).
    */
-  private async readMediaKindTotal(
+  private async loadMediaKindTotals(
     chatId: number,
     userId: number,
     day: string,
-    kind: MediaKind,
-  ): Promise<number> {
-    const cached = await this.storage().get<number>(this.totMediaKindKey(day, userId, kind));
-    if (typeof cached === 'number' && Number.isFinite(cached)) return cached;
-    if (!this.env.DB) return 0;
-    return await readMediaKindCount(this.env.DB, { chatId, userId, day, kind });
+  ): Promise<Partial<Record<MediaKind, number>>> {
+    const cached = await this.storage().get<Record<string, unknown>>(this.totMediaKindsKey(day, userId));
+    if (cached !== undefined) return normalizeMediaKindTotals(cached);
+    if (!this.env.DB) return {};
+    return await readMediaKindTotals(this.env.DB, { chatId, userId, day });
   }
 
   // Cached totals first; any row missing from DO storage is read from D1.

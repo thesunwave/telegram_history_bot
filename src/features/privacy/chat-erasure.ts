@@ -100,9 +100,12 @@ export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<n
   } catch (error) {
     if (!isMissingMediaKindTableError(error)) throw error;
     // A Worker published before migration 0037 must still erase every table
-    // that exists. Re-check the schema first so a migration that landed
-    // meanwhile still has its breakdown rows erased.
-    results = await db.batch(statementsFor(await hasMediaKindTable(db)));
+    // that exists. If the migration lands during the fallback, delete the
+    // breakdown rows for this chat afterwards so nothing is left behind.
+    results = await db.batch(statementsFor(false));
+    if (await hasMediaKindTable(db)) {
+      await db.batch([db.prepare('DELETE FROM stats_daily_media_kind WHERE chat_id = ?').bind(chatId)]);
+    }
   }
   return results.reduce((sum, result) => sum + Number(result?.meta?.changes ?? 0), 0);
 }
