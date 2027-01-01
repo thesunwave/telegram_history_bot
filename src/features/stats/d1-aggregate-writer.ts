@@ -17,9 +17,10 @@ import { isMediaKind, type MediaKind } from './media-kind';
  * Best-effort dual-write of daily D1 aggregates from serialized CountersDO
  * mutation paths. All functions are pure write helpers: each emits one
  * `D1Database.batch(...)` (a single SQL transaction per the D1 docs), plus
- * `writeActivityAggregates` retries once when it detects a schema that predates
- * migrations 0036/0037. Callers wrap them in try/catch because aggregate
- * failures must never reverse or throw after legacy KV mutations have completed.
+ * `writeActivityAggregates` uses bounded fallback batches (and idempotent
+ * repairs) when it detects a schema that predates migrations 0036/0037.
+ * Callers wrap them in try/catch because aggregate failures must never reverse
+ * or throw after legacy KV mutations have completed.
  *
  * Privacy: no raw message text, usernames, profanity words, user IDs, or raw day
  * values ever appear in logs. Errors are logged with the base36 chat identity
@@ -338,9 +339,10 @@ function assertAggregateBatchSuccess(
 }
 
 /**
- * Base message aggregate batch: one D1 batch invocation per call, plus one
- * retry when the Worker runs against a schema that predates migration 0036
- * (media_count column) and/or 0037 (media kind table).
+ * Base message aggregate batch: one D1 batch invocation per call, plus bounded
+ * fallback batches and idempotent aggregate repairs when the Worker runs against
+ * a schema that predates migration 0036 (media_count column) and/or 0037 (media
+ * kind table). Progress acceptance is written once and never replayed.
  */
 export async function writeActivityAggregates(
   db: D1Database,
@@ -435,10 +437,9 @@ export async function writeActivityAggregates(
   } catch (error) {
     // A Worker can be published before its migrations when a self-hosted
     // deploy runs first. Retry the atomic batch without the schema that is not
-    // there yet so counters keep updating; the first write after the migrations
-    // restores the exact snapshots from CountersDO's cache. Re-check the schema
-    // around every retry so a migration that lands between a probe and the
-    // batch, or during a fallback batch, still receives the current snapshot.
+    // there yet so counters keep updating. After a successful fallback, repair
+    // only the aggregates that became available since that batch; progress
+    // acceptance is never replayed because it increments pending_count.
     const missingCount = isMissingMediaCountColumnError(error);
     const missingKind = isMissingMediaKindTableError(error);
     if (!missingCount && !missingKind) throw error;
@@ -458,15 +459,36 @@ export async function writeActivityAggregates(
         hasKindTable = await hasMediaKindTable(db);
         continue;
       }
-      if (hasCountColumn && hasKindTable) break;
-      const [countAfter, kindAfter] = await Promise.all([
-        hasMediaCountColumn(db),
-        hasMediaKindTable(db),
-      ]);
-      if (countAfter === hasCountColumn && kindAfter === hasKindTable) break;
-      if (attempt >= 2) break;
-      hasCountColumn = countAfter;
-      hasKindTable = kindAfter;
+      // Repair only newly available aggregates; these upserts are absolute
+      // snapshots and never touch progress or acceptance rows.
+      let repairedCount = hasCountColumn;
+      let repairedKind = hasKindTable;
+      for (let repairAttempt = 0; repairAttempt < 2; repairAttempt++) {
+        const [countNow, kindNow] = await Promise.all([
+          hasMediaCountColumn(db),
+          hasMediaKindTable(db),
+        ]);
+        const repair: D1PreparedStatement[] = [];
+        if (!repairedCount && countNow) {
+          repair.push(userDailyStatement(true));
+          repairedCount = true;
+        }
+        if (!repairedKind && kindNow) {
+          for (const entry of mediaKindCounts) {
+            repair.push(db.prepare(MEDIA_KIND_UPSERT).bind(chatId, day, userId, entry.kind, entry.count));
+          }
+          repairedKind = true;
+        }
+        if (repair.length === 0) break;
+        try {
+          await db.batch(repair);
+        } catch {
+          // The main batch already committed; a failed repair is healed by the
+          // next event's absolute snapshot instead of failing this acceptance.
+          break;
+        }
+      }
+      break;
     }
   }
   assertAggregateBatchSuccess(statements, results);

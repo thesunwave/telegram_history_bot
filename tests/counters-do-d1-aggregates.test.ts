@@ -2285,6 +2285,17 @@ describe('CountersDO D1 aggregate writes', () => {
         'SELECT count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 AND kind = ?',
         ['2026-05-07', 'photo'],
       )[0]?.count).toBe(1);
+      // The fallback batch acceptance is written once; the kind repair must not
+      // replay progress statements and inflate pending_count.
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT category, accepted_seq, completed_seq, pending_count, failed_count FROM stats_daily_pipeline_progress WHERE chat_id = 123 AND day = ? ORDER BY category',
+        ['2026-05-07'],
+      )).toEqual([
+        { category: 'base', accepted_seq: 1, completed_seq: 1, pending_count: 0, failed_count: 0 },
+        { category: 'criminal', accepted_seq: 1, completed_seq: 0, pending_count: 1, failed_count: 0 },
+        { category: 'profanity', accepted_seq: 1, completed_seq: 0, pending_count: 1, failed_count: 0 },
+      ]);
     } finally {
       legacy.harness.sqlite.close();
     }

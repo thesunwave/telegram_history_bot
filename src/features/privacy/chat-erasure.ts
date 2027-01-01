@@ -104,7 +104,10 @@ export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<n
     // breakdown rows for this chat afterwards so nothing is left behind.
     results = await db.batch(statementsFor(false));
     if (await hasMediaKindTable(db)) {
-      await db.batch([db.prepare('DELETE FROM stats_daily_media_kind WHERE chat_id = ?').bind(chatId)]);
+      results = [
+        ...results,
+        ...(await db.batch([db.prepare('DELETE FROM stats_daily_media_kind WHERE chat_id = ?').bind(chatId)])),
+      ];
     }
   }
   return results.reduce((sum, result) => sum + Number(result?.meta?.changes ?? 0), 0);

@@ -173,15 +173,24 @@ describe('eraseChat', () => {
             'utf8',
           ));
           seedTable(d1, 'stats_daily_media_kind', CHAT, SHARED_USER);
+          seedTable(d1, 'stats_daily_media_kind', OTHER, SHARED_USER);
           throw new Error('D1_ERROR: no such table: main.stats_daily_media_kind: SQLITE_ERROR');
         }
         return base.batch(statements);
       },
     } as unknown as D1Database;
 
-    await eraseChatD1Rows(racing, CHAT);
+    const expectedRows = CHAT_SCOPED_TABLES
+      .filter((table) => table !== 'stats_daily_media_kind')
+      .reduce((sum, table) => sum + count(d1, table, CHAT), 0)
+      + 1 // stats_daily_media_kind row seeded for CHAT in the racing batch
+      + 1 // solo stats_user_profile row
+      + 1; // start_source app_settings row
+    const erased = await eraseChatD1Rows(racing, CHAT);
 
+    expect(erased).toBe(expectedRows);
     expect(count(d1, 'stats_daily_media_kind', CHAT)).toBe(0);
+    expect(count(d1, 'stats_daily_media_kind', OTHER)).toBe(1);
     expect(count(d1, 'stats_daily_user', CHAT)).toBe(0);
   });
 
