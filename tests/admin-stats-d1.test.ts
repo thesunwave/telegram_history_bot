@@ -143,24 +143,18 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0015_stats_daily_media_max_duration.sql',
     '0036_stats_daily_media_count.sql',
     '0037_stats_daily_media_kind.sql',
+    '0038_stats_tracking.sql',
   ]) {
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
     for (const statement of sql.split(';')) {
       if (statement.trim()) sqlite.exec(statement);
     }
   }
-  // D1's migration registry supplies the media coverage baseline dates.
+  // Collector activation markers, not migration timing, define coverage.
   sqlite.exec(
-    `CREATE TABLE d1_migrations (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       name TEXT UNIQUE,
-       applied_at TEXT DEFAULT CURRENT_TIMESTAMP
-     )`,
-  );
-  sqlite.exec(
-    `INSERT INTO d1_migrations (name, applied_at) VALUES
-       ('0036_stats_daily_media_count.sql', '2026-12-30 22:59:16'),
-       ('0037_stats_daily_media_kind.sql', '2027-01-01 11:14:50')`,
+    `INSERT INTO stats_tracking (feature, activated_at) VALUES
+       ('media_count', '2026-12-30 22:59:16'),
+       ('media_kind', '2027-01-01T11:14:50Z')`,
   );
   // Minimal criminal_violations table (0003 has a trigger that breaks naive
   // `;` splitting, so create the columns the reader needs directly).
@@ -741,34 +735,55 @@ describe('D1 admin stats reader', () => {
     });
   });
 
-  it('treats media coverage as unknown when the migration registry is missing', async () => {
+  it('treats media coverage as unknown when tracking metadata is missing', async () => {
     const sqlite = harness.sqlite;
     const day = '2027-01-01';
     insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
     insertMediaKind(sqlite, 1, day, 100, 'sticker', 4);
-    sqlite.exec('DROP TABLE d1_migrations');
+    sqlite.exec('DROP TABLE stats_tracking');
 
     const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
 
     expect(result.mediaKinds).toMatchObject({
       totalMedia: null,
-      classifiedMedia: 0,
+      classifiedMedia: 4,
       unclassifiedMedia: null,
       coveragePercent: null,
       mediaTrackedFrom: null,
       breakdownFrom: null,
       untrackedDays: 1,
-      kinds: [],
+      kinds: [{ kind: 'sticker', count: 4 }],
     });
   });
 
-  it('keeps media totals and kinds when only the breakdown migration date is unreadable', async () => {
+  it('reports unknown totals when the media_count activation marker is missing', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    sqlite.prepare("DELETE FROM stats_tracking WHERE feature = 'media_count'").run();
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
+    insertMediaKind(sqlite, 1, day, 100, 'sticker', 4);
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.mediaKinds).toMatchObject({
+      totalMedia: null,
+      classifiedMedia: 4,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      mediaTrackedFrom: null,
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 1,
+      kinds: [{ kind: 'sticker', count: 4 }],
+    });
+  });
+
+  it('keeps media totals and kinds when only the breakdown activation date is unreadable', async () => {
     const sqlite = harness.sqlite;
     const day = '2027-01-01';
     sqlite
       .prepare(
-        `UPDATE d1_migrations SET applied_at = 'not-a-timestamp'
-         WHERE name = '0037_stats_daily_media_kind.sql'`,
+        `UPDATE stats_tracking SET activated_at = 'not-a-timestamp'
+         WHERE feature = 'media_kind'`,
       )
       .run();
     insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
@@ -788,13 +803,13 @@ describe('D1 admin stats reader', () => {
     });
   });
 
-  it('starts media counting on the same UTC day when the migration applied at midnight', async () => {
+  it('starts media counting on the same UTC day when activation happened at midnight', async () => {
     const sqlite = harness.sqlite;
     const day = '2026-12-30';
     sqlite
       .prepare(
-        `UPDATE d1_migrations SET applied_at = '2026-12-30T00:00:00.000Z'
-         WHERE name = '0036_stats_daily_media_count.sql'`,
+        `UPDATE stats_tracking SET activated_at = '2026-12-30T00:00:00.000Z'
+         WHERE feature = 'media_count'`,
       )
       .run();
     insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 7 });
@@ -810,18 +825,18 @@ describe('D1 admin stats reader', () => {
 
   it('keeps classified kinds within the same tracked days on a same-day fresh install', async () => {
     const sqlite = harness.sqlite;
-    // Both migrations applied mid-day: media tracking starts next day, while
+    // Both features activated mid-day: media tracking starts next day, while
     // kind breakdown already starts on the partial install day.
     sqlite
       .prepare(
-        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:00:00'
-         WHERE name = '0036_stats_daily_media_count.sql'`,
+        `UPDATE stats_tracking SET activated_at = '2026-12-30 12:00:00'
+         WHERE feature = 'media_count'`,
       )
       .run();
     sqlite
       .prepare(
-        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:05:00'
-         WHERE name = '0037_stats_daily_media_kind.sql'`,
+        `UPDATE stats_tracking SET activated_at = '2026-12-30 12:05:00'
+         WHERE feature = 'media_kind'`,
       )
       .run();
     insertUser(sqlite, { day: '2026-12-30', user_id: 100, message_count: 10, media_count: 10 });
@@ -881,16 +896,12 @@ describe('D1 admin stats reader', () => {
     });
   });
 
-  it('keeps the dashboard readable while migration 0036 is pending', async () => {
+  it('keeps the dashboard readable while media_count and media_kind schema are missing', async () => {
     const sqlite = harness.sqlite;
     const day = '2027-01-01';
     insertUser(sqlite, { day, user_id: 100, message_count: 5, word_count: 7, media_count: 10 });
     sqlite.exec('ALTER TABLE stats_daily_user DROP COLUMN media_count');
     sqlite.exec('DROP TABLE stats_daily_media_kind');
-    sqlite.exec(
-      `DELETE FROM d1_migrations
-       WHERE name IN ('0036_stats_daily_media_count.sql', '0037_stats_daily_media_kind.sql')`,
-    );
 
     const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
 
@@ -908,14 +919,11 @@ describe('D1 admin stats reader', () => {
     });
   });
 
-  it('keeps the known media total while migration 0037 is pending', async () => {
+  it('keeps the known media total while the media_kind table is missing', async () => {
     const sqlite = harness.sqlite;
     const day = '2027-01-01';
     insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
     sqlite.exec('DROP TABLE stats_daily_media_kind');
-    sqlite.exec(
-      "DELETE FROM d1_migrations WHERE name = '0037_stats_daily_media_kind.sql'",
-    );
 
     const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
 

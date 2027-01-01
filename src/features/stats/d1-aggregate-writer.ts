@@ -7,6 +7,7 @@ import {
   type ProgressCounts,
 } from './pipeline-progress';
 import {
+  hasMediaCountColumn,
   hasMediaKindTable,
   isMissingMediaCountColumnError,
   isMissingMediaKindTableError,
@@ -493,16 +494,6 @@ export async function writeActivityAggregates(
   }
   assertAggregateBatchSuccess(statements, results);
   return results;
-}
-
-async function hasMediaCountColumn(db: D1Database): Promise<boolean> {
-  try {
-    await db.prepare('SELECT media_count FROM stats_daily_user LIMIT 0').all();
-    return true;
-  } catch (error) {
-    if (isMissingMediaCountColumnError(error)) return false;
-    throw error;
-  }
 }
 
 /** Profanity aggregate batch: user total + per-word and per-word-user counts. */

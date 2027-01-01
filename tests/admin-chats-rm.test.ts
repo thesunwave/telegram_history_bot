@@ -116,14 +116,13 @@ function errorResponse(status: number, description = 'error'): Response {
 }
 
 function makeEmptyD1() {
+  const statement = {
+    all: vi.fn(async () => ({ results: [] })),
+    first: vi.fn(async () => null),
+    run: vi.fn(async () => ({ success: true })),
+  };
   return {
-    prepare: vi.fn(() => ({
-      bind: vi.fn(() => ({
-        all: vi.fn(async () => ({ results: [] })),
-        first: vi.fn(async () => null),
-        run: vi.fn(async () => ({ success: true })),
-      })),
-    })),
+    prepare: vi.fn(() => Object.assign(statement, { bind: vi.fn(() => statement) })),
     batch: vi.fn(async (statements: unknown[]) =>
       Array.from({ length: statements.length }, () => ({ results: [] })),
     ),

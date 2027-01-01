@@ -41,6 +41,7 @@ import { ACHIEVEMENT_CRON, runAchievementJobs } from "./features/achievements/jo
 import { handleAdminRequest } from "./api/admin";
 import { recordBotMembership } from "./api/admin-installations";
 import { recordKnownChatUsers } from "./features/stats/known-chat-users";
+import { ensureStatsTrackingActivation } from "./features/stats/stats-tracking";
 import { telegramLoginConfig, telegramLoginSession } from "./api/telegram-oidc";
 import { CountersDO } from "./durable-objects/counters-do";
 import { DayBlockManager } from "./durable-objects/day-block-manager";
@@ -142,6 +143,16 @@ async function acceptTelegramUpdate(
   const command = message?.text?.startsWith('/') ? beginCommand(env, message.text, started) : null;
   // An ephemeral command is invisible to the chat: answer it, but never store or count it.
   const invisible = Boolean(message && incomingEphemeralId(message));
+  const collectorEnabled =
+    env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' &&
+    env.ENABLE_ACTIVITY_TRACKING !== 'false' &&
+    env.ENABLE_ACTIVITY_TRACKING !== false;
+  // Activation is recorded only when this update is eligible for collection
+  // and the collector's schema is ready. A ready isolate turns this into an
+  // in-memory check with no D1 writes.
+  if (env.DB && incoming && collectorEnabled && !invisible) {
+    ctx.waitUntil(ensureStatsTrackingActivation(env.DB).catch(() => {}));
+  }
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
     try {
       // Messages that reach recordMessage are profiled by CountersDO, which falls
