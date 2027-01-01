@@ -281,4 +281,27 @@ describe('renderMediaKinds', () => {
     expect(empty).toContain('Медиа за период не найдено');
     expect(empty).toContain('За выбранный период сообщений с медиа нет.');
   });
+
+  it('uses the defined hyphenated colour token for video-note kinds', () => {
+    const { renderMediaKinds, elements } = loadMediaKindsRenderer();
+    renderMediaKinds(stats('today', {
+      totalMedia: 10,
+      classifiedMedia: 6,
+      unclassifiedMedia: 4,
+      coveragePercent: 60,
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 0,
+      kinds: [{ kind: 'video_note', count: 6 }],
+    }));
+
+    const body = elements.get('mediaKindsBody')!;
+    const segment = elementChildren(descendants(body, 'mediaKindsStack')[0])[0];
+    const row = descendants(body, 'mediaKindRow')[0];
+    expect(segment.style.background).toBe('var(--media-kind-video-note)');
+    expect(elementChildren(row)[0].style.background).toBe('var(--media-kind-video-note)');
+    expect(elementChildren(row)[1].textContent).toBe('Кружочки');
+    expect((elementChildren(row)[2].children[0] as FakeElement).style.background)
+      .toBe('var(--media-kind-video-note)');
+  });
 });

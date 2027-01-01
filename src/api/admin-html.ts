@@ -2384,7 +2384,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function mediaKindColor(kind) {
       return Object.prototype.hasOwnProperty.call(MEDIA_KIND_LABELS, kind)
-        ? 'var(--media-kind-' + kind + ')'
+        ? 'var(--media-kind-' + kind.replaceAll('_', '-') + ')'
         : 'var(--media-kind-other)';
     }
 

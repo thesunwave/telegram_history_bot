@@ -782,6 +782,54 @@ describe('D1 admin stats reader', () => {
     });
   });
 
+  it('keeps classified kinds within the same tracked days on a same-day fresh install', async () => {
+    const sqlite = harness.sqlite;
+    // Both migrations applied mid-day: media tracking starts next day, while
+    // kind breakdown already starts on the partial install day.
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:00:00'
+         WHERE name = '0036_stats_daily_media_count.sql'`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:05:00'
+         WHERE name = '0037_stats_daily_media_kind.sql'`,
+      )
+      .run();
+    insertUser(sqlite, { day: '2026-12-30', user_id: 100, message_count: 10, media_count: 10 });
+    insertMediaKind(sqlite, 1, '2026-12-30', 100, 'sticker', 10);
+    insertUser(sqlite, { day: '2026-12-31', user_id: 100, message_count: 20, media_count: 20 });
+    insertMediaKind(sqlite, 1, '2026-12-31', 100, 'sticker', 20);
+
+    const spanning = await getAdminChatStatsFromD1(
+      db,
+      1,
+      range('custom', ['2026-12-30', '2026-12-31']),
+    );
+    expect(spanning.mediaKinds).toEqual({
+      totalMedia: 20,
+      classifiedMedia: 20,
+      unclassifiedMedia: 0,
+      coveragePercent: 100,
+      kinds: [{ kind: 'sticker', count: 20 }],
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2026-12-30',
+      untrackedDays: 1,
+    });
+
+    const installDay = await getAdminChatStatsFromD1(db, 1, range('custom', ['2026-12-30']));
+    expect(installDay.mediaKinds).toMatchObject({
+      totalMedia: null,
+      classifiedMedia: 0,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      kinds: [],
+      untrackedDays: 1,
+    });
+  });
+
   it('includes media coverage in a provisional live snapshot', async () => {
     const sqlite = harness.sqlite;
     const day = '2027-01-01';

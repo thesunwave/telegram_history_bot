@@ -25,8 +25,12 @@ Media and kind data start at different times, so a single total is not enough:
   row. Coverage exposes that gap instead of hiding it.
 - `totalMedia` is the sum over tracked days in the range, or `null` when the
   range has no tracked day, or when migration dates cannot be read.
-- `classifiedMedia` is the sum of valid kind rows; unknown kind names are
-  ignored. `unclassifiedMedia = totalMedia - classifiedMedia` (never negative).
+- `classifiedMedia` is the sum of valid kind rows on days that are both
+  tracked (`day >= mediaTrackedFrom`) and at or after `breakdownFrom`; unknown
+  kind names are ignored. This keeps classified media inside the total even
+  when a fresh installation applies both migrations mid-day and kind rows
+  exist on the partial install day that the total excludes.
+  `unclassifiedMedia = totalMedia - classifiedMedia` (never negative).
 - `coveragePercent` is `Math.round(classifiedMedia / totalMedia * 100)`, capped
   at 100, and `null` when total media is unknown or zero.
 - `kinds` contains only non-zero valid kinds, sorted by count descending then
@@ -38,8 +42,10 @@ Baseline dates come from `d1_migrations` (`name`, `applied_at`). `applied_at`
 is parsed as UTC for SQLite's `YYYY-MM-DD HH:MM:SS` format and for ISO
 timestamps with a zone. If the registry is absent, or a row is missing or
 unparsable, the corresponding date is `null`; coverage is then treated as
-unknown instead of guessing. The registry query runs next to the aggregate
-batch and is not part of it because migration timestamps are immutable.
+unknown instead of guessing. The registry query runs before the aggregate
+batch and supplies the lower day bound for the kind query; migration
+timestamps are immutable, so this ordering does not affect snapshot
+consistency.
 
 ## API
 

@@ -390,11 +390,25 @@ function buildAdminMediaKinds(
   };
 }
 
+/**
+ * Kinds must cover the same days as the total: a fresh install can apply both
+ * migrations mid-day, putting the first kind rows on the partial day that
+ * media tracking still excludes. Breakdown rows before its own baseline are
+ * ignored as well.
+ */
+function mediaKindFloor(range: AdminDateRange, dates: MediaTrackingDates): string {
+  let floor = range.from;
+  if (dates.mediaTrackedFrom && dates.mediaTrackedFrom > floor) floor = dates.mediaTrackedFrom;
+  if (dates.breakdownFrom && dates.breakdownFrom > floor) floor = dates.breakdownFrom;
+  return floor;
+}
+
 /** Builds all bounded aggregate/profile/criminal statements for an admin response. */
 function createAdminStatsD1QueryPlan(
   db: D1Database,
   chatId: number,
   range: AdminDateRange,
+  mediaDates: MediaTrackingDates = { mediaTrackedFrom: null, breakdownFrom: null },
 ): AdminStatsD1QueryPlan {
   const previousRange = previousRangeOf(range);
   const statements: D1PreparedStatement[] = [
@@ -501,7 +515,7 @@ function createAdminStatsD1QueryPlan(
          WHERE chat_id = ? AND day >= ? AND day <= ?
          GROUP BY kind`,
       )
-      .bind(chatId, range.from, range.to),
+      .bind(chatId, mediaKindFloor(range, mediaDates), range.to),
   ];
   const indexes: AdminStatsD1ResultIndexes = {
     users: 0,
@@ -543,12 +557,13 @@ function createReadyAdminStatsD1QueryPlan(
   db: D1Database,
   chatId: number,
   range: AdminDateRange,
+  mediaDates: MediaTrackingDates,
 ): ReadyAdminStatsD1QueryPlan {
   // The readiness plan includes one multi-day pipeline progress statement for
   // the complete requested range (live-capable), so every `source='live'` day
   // is proven from the same snapshot as the response aggregates.
   const readiness = createD1RangeReadinessQueryPlan(db, chatId, range.days, range.days);
-  const stats = createAdminStatsD1QueryPlan(db, chatId, range);
+  const stats = createAdminStatsD1QueryPlan(db, chatId, range, mediaDates);
   const offset = readiness.statements.length;
   return {
     statements: [...readiness.statements, ...stats.statements],
@@ -585,11 +600,9 @@ export async function getAdminChatStatsFromD1(
   range: AdminDateRange,
   includeAllUsers = true,
 ): Promise<AdminChatStats> {
-  const plan = createAdminStatsD1QueryPlan(db, chatId, range);
-  const [results, mediaDates] = await Promise.all([
-    db.batch(plan.statements),
-    readMediaTrackingDates(db),
-  ]);
+  const mediaDates = await readMediaTrackingDates(db);
+  const plan = createAdminStatsD1QueryPlan(db, chatId, range, mediaDates);
+  const results = await db.batch(plan.statements);
   return mapAdminChatStatsFromD1Results(
     chatId,
     range,
@@ -613,11 +626,9 @@ export async function getReadyAdminChatStatsFromD1(
   range: AdminDateRange,
   liveDay: string | null,
 ): Promise<AdminChatStatsD1Result> {
-  const plan = createReadyAdminStatsD1QueryPlan(db, chatId, range);
-  const [results, mediaDates] = await Promise.all([
-    db.batch(plan.statements),
-    readMediaTrackingDates(db),
-  ]);
+  const mediaDates = await readMediaTrackingDates(db);
+  const plan = createReadyAdminStatsD1QueryPlan(db, chatId, range, mediaDates);
+  const results = await db.batch(plan.statements);
   const readiness = interpretRollingReadiness(
     results.slice(0, plan.readinessResultCount),
     range.days,
