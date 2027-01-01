@@ -335,6 +335,8 @@ const ADMIN_EN: Record<string, string> = {
     '{unclassified} media without a breakdown — type percentages are calculated from {classified} classified media.',
   'Проценты по видам считаются от {classified} классифицированных.':
     'Type percentages are calculated from {classified} classified media.',
+  'Общее количество медиа за период неизвестно — проценты по видам считаются от {classified} классифицированных.':
+    'Total media for this period is unknown — type percentages are calculated from {classified} classified media.',
 
   // Profanity
   'Кто ругается': 'Who swears',

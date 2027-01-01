@@ -122,9 +122,13 @@ All wording uses dates ("с 1 января 2027", "до 1 января 2027 ра
 never migration or release numbers. Empty states distinguish "no tracking yet"
 from "no media found":
 
-- range has no tracked day: `totalMedia: null`, an explanation of when media and
-  kinds started, and a note that voice messages and video notes below still
-  come from the old counters;
+- total media unknown and no kind rows: `totalMedia: null`, an explanation of
+  when media and kinds started, and a note that voice messages and video notes
+  below still come from the old counters;
+- total media unknown but kind rows are known: the coverage summary shows
+  "—" for total and unclassified, the stacked bar is omitted, and the
+  classified count plus kind list remain visible with shares calculated from
+  classified media;
 - total known but `classifiedMedia === 0`: total/unclassified blocks, a full
   hatched bar and a message that this is not zero activity;
 - tracked day with zero media: "Медиа за период не найдено".

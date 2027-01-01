@@ -263,6 +263,50 @@ describe('renderMediaKinds', () => {
     );
   });
 
+  it('keeps known kinds visible when the overall media total is unknown', () => {
+    const { renderMediaKinds, elements } = loadMediaKindsRenderer();
+    renderMediaKinds(stats('custom', {
+      totalMedia: null,
+      classifiedMedia: 4,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      mediaTrackedFrom: null,
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 1,
+      kinds: [{ kind: 'sticker', count: 4 }],
+    }));
+
+    const body = elements.get('mediaKindsBody')!;
+    expect(descendants(body, 'mediaKindsStack')).toEqual([]);
+    expect(descendants(body, 'mediaKindsEmpty')).toEqual([]);
+    const blocks = descendants(body, 'mediaCovBlock');
+    expect(blocks.map((block) => elementChildren(block).map((child) => child.textContent))).toEqual([
+      ['Всего медиа', '—'],
+      ['Классифицировано', '4'],
+      ['Без разбивки', '—'],
+    ]);
+    expect(descendants(body, 'mediaCovPct')).toEqual([]);
+
+    const listHead = descendants(body, 'mediaKindsListHead')[0];
+    expect(listHead.textContent).toBe('Виды медиа% от классифицированных (4)');
+    const rows = descendants(body, 'mediaKindRow');
+    expect(rows).toHaveLength(1);
+    expect(elementChildren(rows[0]).map((child) => child.textContent)).toEqual([
+      '',
+      'Стикеры',
+      '',
+      '4',
+      '100,0%',
+    ]);
+    expect((elementChildren(rows[0])[2].children[0] as FakeElement).style.width).toBe('100.0%');
+
+    const note = descendants(body, 'mediaCoverageNote')[0].textContent;
+    expect(note).toContain('Разбивка по видам ведётся с 01.01.2027.');
+    expect(note).toContain(
+      'Общее количество медиа за период неизвестно — проценты по видам считаются от 4 классифицированных.',
+    );
+  });
+
   it('renders an honest empty state for periods before both counters existed', () => {
     const { renderMediaKinds, elements } = loadMediaKindsRenderer();
     renderMediaKinds(stats('custom', {

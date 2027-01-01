@@ -2399,12 +2399,15 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function mediaCovSummary(total, classified, unclassified, coveragePercent) {
       const box = el('div', 'mediaCovSummary');
+      const optionalNumber = (value) => value === null || value === undefined
+        ? '—'
+        : formatNumber(value);
       const block = (labelNode, valueNode) => {
         const item = el('div', 'mediaCovBlock');
         item.append(labelNode, valueNode);
         box.append(item);
       };
-      block(el('span', 'mediaCovLabel', ${js('Всего медиа')}), el('span', 'mediaCovVal', formatNumber(total)));
+      block(el('span', 'mediaCovLabel', ${js('Всего медиа')}), el('span', 'mediaCovVal', optionalNumber(total)));
       const classifiedLabel = el('span', 'mediaCovLabel');
       const classifiedSwatch = el('span', 'swatch');
       classifiedSwatch.style.background = 'var(--accent)';
@@ -2417,7 +2420,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       block(classifiedLabel, classifiedVal);
       const unknownLabel = el('span', 'mediaCovLabel');
       unknownLabel.append(el('span', 'swatch hatched'), document.createTextNode(${js('Без разбивки')}));
-      block(unknownLabel, el('span', 'mediaCovVal', formatNumber(unclassified)));
+      block(unknownLabel, el('span', 'mediaCovVal', optionalNumber(unclassified)));
       return box;
     }
 
@@ -2436,6 +2439,41 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       noteIcon.innerHTML = MEDIA_INFO_SVG;
       note.append(noteIcon, el('span', '', text));
       return note;
+    }
+
+    function appendMediaKindsList(body, kinds, classified) {
+      const listHead = el('div', 'mediaKindsListHead');
+      listHead.append(
+        el('strong', '', ${js('Виды медиа')}),
+        el('span', '', fmt(${js('% от классифицированных ({count})')}, { count: formatNumber(classified) })),
+      );
+      body.append(listHead);
+      const grid = el('div', 'mediaKindsGrid');
+      for (const item of kinds) {
+        const count = Math.max(0, Number(item.count) || 0);
+        if (count <= 0) continue;
+        const label = mediaKindLabel(item.kind);
+        const color = mediaKindColor(item.kind);
+        const share = classified > 0 ? (count / classified) * 100 : 0;
+        const row = el('div', 'mediaKindRow');
+        const swatch = el('span', 'mediaKindSwatch');
+        swatch.style.background = color;
+        const bar = el('span', 'mediaKindBar');
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = el('span');
+        fill.style.width = share.toFixed(1) + '%';
+        fill.style.background = color;
+        bar.append(fill);
+        row.append(
+          swatch,
+          el('span', 'mediaKindName', label),
+          bar,
+          el('span', 'mediaKindCount', formatNumber(count)),
+          el('span', 'mediaKindShare', formatMediaShare(share)),
+        );
+        grid.append(row);
+      }
+      body.append(grid);
     }
 
     function renderMediaKinds(stats) {
@@ -2463,7 +2501,27 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, unavailableText));
         return;
       }
-      if (data.totalMedia === null || data.totalMedia === undefined) {
+      const kinds = Array.isArray(data.kinds) ? data.kinds : [];
+      const classified = Number(data.classifiedMedia) || 0;
+      const knownKinds = kinds.some((item) => Math.max(0, Number(item.count) || 0) > 0);
+      const totalKnown = data.totalMedia !== null && data.totalMedia !== undefined;
+      if (!totalKnown) {
+        if (classified > 0 && knownKinds) {
+          body.append(mediaCovSummary(null, classified, null, null));
+          appendMediaKindsList(body, kinds, classified);
+          const noteParts = [];
+          if (breakdownFrom) {
+            noteParts.push(fmt(${js('Разбивка по видам ведётся с {date}.')}, { date: breakdownFrom }));
+          }
+          noteParts.push(
+            fmt(
+              ${js('Общее количество медиа за период неизвестно — проценты по видам считаются от {classified} классифицированных.')},
+              { classified: formatNumber(classified) },
+            ),
+          );
+          body.append(mediaCoverageNote(noteParts.join(' ')));
+          return;
+        }
         const tracked = data.mediaTrackedFrom ? formatMediaDay(data.mediaTrackedFrom) : '';
         let text = unavailableText;
         if (breakdownFrom && tracked) {
@@ -2477,7 +2535,6 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         return;
       }
       const total = Number(data.totalMedia) || 0;
-      const classified = Number(data.classifiedMedia) || 0;
       const unclassified = data.unclassifiedMedia === null || data.unclassifiedMedia === undefined
         ? Math.max(0, total - classified)
         : Math.max(0, Number(data.unclassifiedMedia) || 0);
@@ -2523,7 +2580,6 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         body.append(mediaKindsEmpty(title, text, true));
         return;
       }
-      const kinds = Array.isArray(data.kinds) ? data.kinds : [];
       const stack = el('div', 'mediaKindsStack');
       stack.setAttribute('role', 'img');
       stack.setAttribute(
@@ -2561,38 +2617,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         stack.append(unknown);
       }
       body.append(stack);
-      const listHead = el('div', 'mediaKindsListHead');
-      listHead.append(
-        el('strong', '', ${js('Виды медиа')}),
-        el('span', '', fmt(${js('% от классифицированных ({count})')}, { count: formatNumber(classified) })),
-      );
-      body.append(listHead);
-      const grid = el('div', 'mediaKindsGrid');
-      for (const item of kinds) {
-        const count = Math.max(0, Number(item.count) || 0);
-        if (count <= 0) continue;
-        const label = mediaKindLabel(item.kind);
-        const color = mediaKindColor(item.kind);
-        const share = classified > 0 ? (count / classified) * 100 : 0;
-        const row = el('div', 'mediaKindRow');
-        const swatch = el('span', 'mediaKindSwatch');
-        swatch.style.background = color;
-        const bar = el('span', 'mediaKindBar');
-        bar.setAttribute('aria-hidden', 'true');
-        const fill = el('span');
-        fill.style.width = share.toFixed(1) + '%';
-        fill.style.background = color;
-        bar.append(fill);
-        row.append(
-          swatch,
-          el('span', 'mediaKindName', label),
-          bar,
-          el('span', 'mediaKindCount', formatNumber(count)),
-          el('span', 'mediaKindShare', formatMediaShare(share)),
-        );
-        grid.append(row);
-      }
-      body.append(grid);
+      appendMediaKindsList(body, kinds, classified);
       const noteParts = [];
       if (breakdownFrom) {
         noteParts.push(fmt(${js('Разбивка по видам ведётся с {date}.')}, { date: breakdownFrom }));
