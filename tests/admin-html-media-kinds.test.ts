@@ -226,9 +226,10 @@ describe('renderMediaKinds', () => {
     const blocks = descendants(body, 'mediaCovBlock');
     expect(blocks.map((block) => elementChildren(block).map((child) => child.textContent))).toEqual([
       ['Всего медиа', '296'],
-      ['Классифицировано', '0'],
+      ['Классифицировано', '00%'],
       ['Без разбивки', '296'],
     ]);
+    expect(descendants(body, 'mediaCovPct')[0].textContent).toBe('0%');
     const segments = elementChildren(descendants(body, 'mediaKindsStack')[0]);
     expect(segments).toHaveLength(1);
     expect(segments[0].className).toBe('unknown');
@@ -238,6 +239,28 @@ describe('renderMediaKinds', () => {
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('За выбранный период разбивки ещё нет');
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('известно 296 медиа');
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('это не нулевая активность');
+  });
+
+  it('shows untracked days and the 0% badge when a known total has no classifications', () => {
+    const { renderMediaKinds, elements } = loadMediaKindsRenderer();
+    renderMediaKinds(stats('custom', {
+      totalMedia: 296,
+      classifiedMedia: 0,
+      unclassifiedMedia: 296,
+      coveragePercent: 0,
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 6,
+      kinds: [],
+    }));
+
+    const body = elements.get('mediaKindsBody')!;
+    expect(descendants(body, 'mediaCovPct')[0].textContent).toBe('0%');
+    expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('известно 296 медиа');
+    const note = descendants(body, 'mediaCoverageNote')[0];
+    expect(note?.textContent).toContain(
+      'За дни до 31.12.2026 данные о медиа не велись — в количестве медиа они не учтены.',
+    );
   });
 
   it('renders an honest empty state for periods before both counters existed', () => {

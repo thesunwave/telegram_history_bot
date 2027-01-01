@@ -2411,7 +2411,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       classifiedLabel.append(classifiedSwatch, document.createTextNode(${js('Классифицировано')}));
       const classifiedVal = el('span', 'mediaCovVal');
       classifiedVal.append(document.createTextNode(formatNumber(classified)));
-      if (classified > 0 && coveragePercent !== null) {
+      if (coveragePercent !== null) {
         classifiedVal.append(el('span', 'mediaCovPct', coveragePercent + '%'));
       }
       block(classifiedLabel, classifiedVal);
@@ -2419,6 +2419,23 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       unknownLabel.append(el('span', 'swatch hatched'), document.createTextNode(${js('Без разбивки')}));
       block(unknownLabel, el('span', 'mediaCovVal', formatNumber(unclassified)));
       return box;
+    }
+
+    function mediaUntrackedNote(data) {
+      if (!(data.untrackedDays > 0) || !data.mediaTrackedFrom) return '';
+      return fmt(
+        ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
+        { date: formatMediaDay(data.mediaTrackedFrom) },
+      );
+    }
+
+    function mediaCoverageNote(text) {
+      const note = el('div', 'mediaCoverageNote');
+      const noteIcon = el('span', 'mediaNoteIcon');
+      noteIcon.setAttribute('aria-hidden', 'true');
+      noteIcon.innerHTML = MEDIA_INFO_SVG;
+      note.append(noteIcon, el('span', '', text));
+      return note;
     }
 
     function renderMediaKinds(stats) {
@@ -2490,6 +2507,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             text = ${js('Классификация медиа по видам пока недоступна. Это не нулевая активность.')};
           }
           body.append(mediaKindsEmpty(${js('За выбранный период разбивки ещё нет')}, text, true));
+          const untrackedNote = mediaUntrackedNote(data);
+          if (untrackedNote) body.append(mediaCoverageNote(untrackedNote));
           return;
         }
         const title = data.untrackedDays > 0
@@ -2593,20 +2612,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           ),
         );
       }
-      if (data.untrackedDays > 0 && data.mediaTrackedFrom) {
-        noteParts.push(
-          fmt(
-            ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
-            { date: formatMediaDay(data.mediaTrackedFrom) },
-          ),
-        );
-      }
-      const note = el('div', 'mediaCoverageNote');
-      const noteIcon = el('span', 'mediaNoteIcon');
-      noteIcon.setAttribute('aria-hidden', 'true');
-      noteIcon.innerHTML = MEDIA_INFO_SVG;
-      note.append(noteIcon, el('span', '', noteParts.join(' ')));
-      body.append(note);
+      const untrackedNote = mediaUntrackedNote(data);
+      if (untrackedNote) noteParts.push(untrackedNote);
+      body.append(mediaCoverageNote(noteParts.join(' ')));
     }
 
     function renderMedia(stats) {
