@@ -1,5 +1,6 @@
 import type { D1Database, D1Result } from '@cloudflare/workers-types';
 import { hasMediaCountColumn, hasMediaKindTable } from './d1-counter-reader';
+import { Logger } from '../../core/logger';
 
 /**
  * Universal activation markers for data-collection features. The collector
@@ -191,9 +192,13 @@ async function activate(db: D1Database, state: ActivationState): Promise<void> {
         parseTrackingInstant(refreshed.get(MEDIA_KIND_FEATURE)) !== null;
     }
     if (hasMediaCount && hasMediaKind && countTracked && kindTracked) state.ready = true;
-  } catch {
+  } catch (error) {
     // Activation metadata must never block update ingestion. Retry after the
     // cooldown while the binding remains active.
+    Logger.warn('Stats tracking activation failed', {
+      op: 'statsTrackingActivation',
+      errorClass: error instanceof Error ? error.name : 'UnknownError',
+    });
   }
 }
 

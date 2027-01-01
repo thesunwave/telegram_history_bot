@@ -107,7 +107,7 @@ describe('stats tracking activation', () => {
     vi.setSystemTime(new Date('2027-01-02T11:00:00.000Z'));
     await ensureStatsTrackingActivation(counted.db);
 
-    expect(counted.calls().writeCalls).toBe(0);
+    expect(counted.calls()).toMatchObject({ batchCalls: 0, writeCalls: 0 });
     expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
       .toEqual([
         { feature: 'media_count', activated_at: '2027-01-02T10:00:00.000Z' },
