@@ -2,6 +2,7 @@ import type { Env } from '../core/env';
 import { getAdminChatStatsFromD1 } from '../features/stats/admin-stats-d1';
 import type { LiveProgressSnapshot } from '../features/stats/d1-coverage';
 import { AdminUnavailable } from '../features/stats/admin-stats-errors';
+import type { MediaKind } from '../features/stats/media-kind';
 
 export type AdminPeriod = 'today' | 'week' | 'month' | 'custom';
 
@@ -32,6 +33,30 @@ export interface AdminUserCount {
   lastMessageTs: number | null;
 }
 
+/**
+ * Media coverage for the selected chat and period.
+ *
+ * `totalMedia` sums `media_count` over days with media counting available and
+ * is null when the range has no such day. `classifiedMedia` is the sum of the
+ * kind breakdown, which starts later, so it can be lower than `totalMedia`.
+ * Unknown media is never folded into the `other` kind.
+ */
+export interface AdminMediaKinds {
+  totalMedia: number | null;
+  classifiedMedia: number;
+  unclassifiedMedia: number | null;
+  /** Percent of classified media in total media, rounded; null without known media. */
+  coveragePercent: number | null;
+  /** Non-zero kinds, sorted by count descending then kind name. */
+  kinds: Array<{ kind: MediaKind; count: number }>;
+  /** First UTC day with a full day of media counting; null when unknown. */
+  mediaTrackedFrom: string | null;
+  /** First UTC day of kind breakdown; null when unknown. */
+  breakdownFrom: string | null;
+  /** Days in the range before media counting started. */
+  untrackedDays: number;
+}
+
 export interface AdminChatStats {
   chatId: number;
   period: AdminPeriod;
@@ -57,6 +82,7 @@ export interface AdminChatStats {
     totalVideoNoteMinutes: number;
     profanityTotal: number;
   } | null;
+  mediaKinds: AdminMediaKinds;
   activity: {
     total: number;
     totalWords: number;

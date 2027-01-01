@@ -164,6 +164,45 @@ describe('renderAdminHtml', () => {
     expect(deltaInfo(118, 100)).toEqual({ text: '▲ 18% к прошлому периоду', tone: 'up' });
     expect(deltaInfo(88, 100)).toEqual({ text: '▼ 12% к прошлому периоду', tone: 'down' });
   });
+
+  it('renders the media breakdown above the voice and video note section', () => {
+    const html = renderAdminHtml({
+      botUsername: 'stats_bot',
+      principal: { type: 'telegram', username: 'admin', telegramId: 123 },
+    });
+
+    expect(html).toContain('data-view-link="media"');
+    expect(html).toContain('<span>Медиа</span>');
+    expect(html).toContain('media: \'Медиа\'');
+    expect(html).toContain('Медиа по видам');
+    expect(html).toContain('id="mediaKindsBody"');
+    expect(html).toContain('stats.mediaKinds');
+    expect(html).toContain('Голосовые и кружочки');
+    // Voice uses the accent colour in the breakdown and in the duration chart.
+    expect(html).toContain('--media-kind-voice: var(--accent);');
+    expect(html).toContain('--media-kind-video-note: var(--orange);');
+    // Dates only: the interface never exposes migration or release numbers.
+    expect(html).not.toContain('0037');
+    expect(html).not.toContain('релиз');
+    // Approved hierarchy: total media and breakdown first, voice details below.
+    const order = [
+      'id="mediaKindsHeading"',
+      'id="mediaKindsBody"',
+      'id="mediaVoiceHeading"',
+      'id="mediaKpis"',
+      'id="mediaDailyChart"',
+      'id="activityVoiceUsers"',
+    ].map((needle) => html.indexOf(needle));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) {
+      expect(() => new Function(script)).not.toThrow();
+    }
+  });
+
   it('renders an accessible participant rhythm heatmap', () => {
     const html = renderAdminHtml({
       botUsername: 'stats_bot',

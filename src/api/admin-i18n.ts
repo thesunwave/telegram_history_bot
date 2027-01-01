@@ -46,6 +46,7 @@ const ADMIN_EN: Record<string, string> = {
   'Обзор': 'Overview',
   'Люди': 'People',
   'Голос': 'Voice',
+  'Медиа': 'Media',
   'Репосты': 'Forwards',
   'Достижения': 'Achievements',
   'Достижения в чате': 'Chat achievements',
@@ -284,6 +285,60 @@ const ADMIN_EN: Record<string, string> = {
   'Штук': 'Count',
   'Средн.': 'Avg',
   'Макс.': 'Max',
+
+  // Media breakdown
+  'Медиа по видам': 'Media by type',
+  'распределение медиа-сообщений за сегодня': 'media message mix for today',
+  'распределение медиа-сообщений за период': 'media message mix for the period',
+  'Голосовые и кружочки': 'Voice messages and video notes',
+  'длительность, минуты по дням и топы участников': 'duration, minutes per day and top members',
+  'с {date}': 'since {date}',
+  'Всего медиа': 'Total media',
+  'Классифицировано': 'Classified',
+  'Без разбивки': 'Without breakdown',
+  'Виды медиа': 'Media types',
+  '% от классифицированных ({count})': '% of classified ({count})',
+  'Стикеры': 'Stickers',
+  'Фото': 'Photos',
+  'Видео': 'Video',
+  'GIF-анимации': 'GIFs',
+  'Аудио': 'Audio',
+  'Документы': 'Documents',
+  'Опросы': 'Polls',
+  'Геопозиции': 'Locations',
+  'Контакты': 'Contacts',
+  'Медиа без разбивки: {unclassified}': 'Media without breakdown: {unclassified}',
+  'Структура медиа: {classified} классифицировано, {unclassified} без разбивки':
+    'Media mix: {classified} classified, {unclassified} without breakdown',
+  '{label} — {count} ({share} от всех медиа)': '{label} — {count} ({share} of all media)',
+  'Данных о медиа за этот период нет': 'No media data for this period',
+  'Данные о медиа за этот период недоступны. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.':
+    'Media data for this period is unavailable. Voice messages and video notes below remain available from the older counters.',
+  'До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}, а полный учёт количества медиа гарантирован только с {tracked}. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.':
+    'There is no breakdown before {breakdown}: media is classified by type from {breakdown}, and complete media totals are only guaranteed from {tracked}. Voice messages and video notes below remain available from the older counters.',
+  'До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}. Количество медиа за этот период неизвестно. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.':
+    'There is no breakdown before {breakdown}: media is classified by type from {breakdown}. Total media for this period is unknown. Voice messages and video notes below remain available from the older counters.',
+  'До {tracked} полный учёт медиа не гарантирован, поэтому за этот период данных нет. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.':
+    'Until {tracked}, complete media tracking is not guaranteed, so there is no data for this period. Voice messages and video notes below remain available from the older counters.',
+  'За выбранный период разбивки ещё нет': 'No breakdown for the selected period yet',
+  'За этот период известно {total} медиа, но классификация по видам ведётся с {date}. Поэтому разбивки нет — это не нулевая активность.':
+    'This period has {total} known media, but classification by type starts on {date}. So there is no breakdown — this is not zero activity.',
+  'За этот период известно {total} медиа, но разбивка по видам недоступна. Это не нулевая активность.':
+    'This period has {total} known media, but the breakdown by type is unavailable. This is not zero activity.',
+  'Классификация медиа по видам пока недоступна. Это не нулевая активность.':
+    'Media classification by type is not available yet. This is not zero activity.',
+  'В учтённые дни медиа не найдено': 'No media found on tracked days',
+  'Медиа за период не найдено': 'No media found for the period',
+  'За выбранный период сообщений с медиа нет.': 'There were no media messages in the selected period.',
+  'До {date} полный учёт медиа не гарантирован, поэтому эти дни не включены.':
+    'Until {date}, complete media tracking is not guaranteed, so those days are not included.',
+  'Разбивка по видам ведётся с {date}.': 'The breakdown by type has been tracked since {date}.',
+  '{unclassified} медиа без разбивки — проценты по видам считаются от {classified} классифицированных.':
+    '{unclassified} media without a breakdown — type percentages are calculated from {classified} classified media.',
+  'Проценты по видам считаются от {classified} классифицированных.':
+    'Type percentages are calculated from {classified} classified media.',
+  'Общее количество медиа за период неизвестно — проценты по видам считаются от {classified} классифицированных.':
+    'Total media for this period is unknown — type percentages are calculated from {classified} classified media.',
 
   // Profanity
   'Кто ругается': 'Who swears',

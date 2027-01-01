@@ -2,10 +2,12 @@ import type { D1Database, D1PreparedStatement, D1Result } from '@cloudflare/work
 import type {
   AdminChatStats,
   AdminDateRange,
+  AdminMediaKinds,
   AdminUserCount,
 } from '../../api/admin-stats';
 import { PROFANITY_RATE_MIN_WORDS } from './stats';
 import { AdminUnavailable, HistoricalStatsNotReady } from './admin-stats-errors';
+import { isMediaKind, type MediaKind } from './media-kind';
 import {
   addSentenceTotals,
   calculateSentenceFromViolationCount,
@@ -50,6 +52,8 @@ const ALL_USERS_LIMIT = 500;
 const TOP_LIMIT = 10;
 const BUCKET_TOP_LIMIT = 5;
 const HOURS_PER_DAY = 24;
+const MEDIA_COUNT_MIGRATION = '0036_stats_daily_media_count.sql';
+const MEDIA_KIND_MIGRATION = '0037_stats_daily_media_kind.sql';
 
 interface User {
   user_id: number;
@@ -72,11 +76,37 @@ interface DayRow {
   day: string;
   count: number;
   active: number;
+  media_count: number;
   voice_count: number;
   voice_duration_seconds: number;
   video_note_count: number;
   video_note_duration_seconds: number;
 }
+
+interface MediaKindRow {
+  kind: string;
+  count: number;
+}
+
+interface MigrationRow {
+  name: string;
+  applied_at: string | null;
+}
+
+type MediaTrackingDates = Pick<AdminMediaKinds, 'mediaTrackedFrom' | 'breakdownFrom'>;
+
+/** Dates plus which media migrations are recorded in D1's registry. */
+interface MediaReadMetadata extends MediaTrackingDates {
+  hasMediaCountMigration: boolean;
+  hasMediaKindMigration: boolean;
+}
+
+const EMPTY_MEDIA_METADATA: MediaReadMetadata = {
+  mediaTrackedFrom: null,
+  breakdownFrom: null,
+  hasMediaCountMigration: false,
+  hasMediaKindMigration: false,
+};
 
 interface PreviousTotalsRow {
   message_count: number | null;
@@ -140,6 +170,7 @@ interface AdminStatsD1ResultIndexes {
   word: number;
   wordUser: number;
   previous: number;
+  mediaKinds?: number;
   criminalSentence?: number;
 }
 
@@ -249,13 +280,158 @@ function longestRecording(
   };
 }
 
+function isMissingMigrationRegistryError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /no such table:\s*(?:main\.)?d1_migrations\b/i.test(message);
+}
+
+/** Parses SQLite `CURRENT_TIMESTAMP` (UTC, no zone) and ISO instants with a zone. */
+function parseMigrationInstant(value: string | null): Date | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const dateOnly = new Date(`${trimmed}T00:00:00Z`);
+    return Number.isNaN(dateOnly.getTime()) ? null : dateOnly;
+  }
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasZone ? trimmed.replace(' ', 'T') : `${trimmed.replace(' ', 'T')}Z`;
+  const instant = new Date(normalized);
+  return Number.isNaN(instant.getTime()) ? null : instant;
+}
+
+/**
+ * 0036 only counts media events received after it was applied, so a mid-day
+ * apply leaves that UTC day partial: media counting starts fully on the next
+ * day. 0037 writes a kind for every media event it sees, so its first UTC day
+ * is already breakdown-aware; coverage percentages expose that partial day.
+ */
+function trackingDateFromMigration(
+  row: MigrationRow | undefined,
+  firstFullDay: boolean,
+): string | null {
+  const instant = parseMigrationInstant(row?.applied_at ?? null);
+  if (!instant) return null;
+  const partialDay =
+    instant.getUTCHours() !== 0 ||
+    instant.getUTCMinutes() !== 0 ||
+    instant.getUTCSeconds() !== 0 ||
+    instant.getUTCMilliseconds() !== 0;
+  if (firstFullDay && partialDay) instant.setUTCDate(instant.getUTCDate() + 1);
+  return instant.toISOString().slice(0, 10);
+}
+
+/**
+ * Reads when media counting and kind breakdown started. Migration dates live
+ * in D1's registry, outside the aggregates batch; a missing registry (local or
+ * legacy schema) yields unknown dates instead of failing the whole read.
+ */
+async function readMediaTrackingDates(db: D1Database): Promise<MediaReadMetadata> {
+  let rows: MigrationRow[];
+  try {
+    const result = await db
+      .prepare('SELECT name, applied_at FROM d1_migrations WHERE name IN (?, ?)')
+      .bind(MEDIA_COUNT_MIGRATION, MEDIA_KIND_MIGRATION)
+      .all<MigrationRow>();
+    rows = result.results ?? [];
+  } catch (error) {
+    if (isMissingMigrationRegistryError(error)) {
+      return { ...EMPTY_MEDIA_METADATA };
+    }
+    throw error;
+  }
+
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  const countMigration = byName.get(MEDIA_COUNT_MIGRATION);
+  const kindMigration = byName.get(MEDIA_KIND_MIGRATION);
+  return {
+    mediaTrackedFrom: trackingDateFromMigration(countMigration, true),
+    breakdownFrom: trackingDateFromMigration(kindMigration, false),
+    hasMediaCountMigration: countMigration !== undefined,
+    hasMediaKindMigration: kindMigration !== undefined,
+  };
+}
+
+/**
+ * Splits known media into classified kinds and unclassified remainder. Days
+ * before media counting are not zeros: they are excluded from the total and
+ * reported through `untrackedDays`. Unknown media never becomes `other`.
+ */
+function buildAdminMediaKinds(
+  range: AdminDateRange,
+  dayRows: ReadonlyMap<string, DayRow>,
+  kindRows: readonly MediaKindRow[],
+  dates: MediaTrackingDates,
+): AdminMediaKinds {
+  const { mediaTrackedFrom, breakdownFrom } = dates;
+  const trackedDays = mediaTrackedFrom
+    ? range.days.filter((day) => day >= mediaTrackedFrom)
+    : [];
+  const untrackedDays = mediaTrackedFrom
+    ? range.days.length - trackedDays.length
+    : range.days.length;
+  const totalMedia = trackedDays.length > 0
+    ? trackedDays.reduce(
+        (sum, day) => sum + (Number(dayRows.get(day)?.media_count) || 0),
+        0,
+      )
+    : null;
+
+  const countByKind = new Map<MediaKind, number>();
+  let classifiedMedia = 0;
+  for (const row of kindRows) {
+    if (!isMediaKind(row.kind)) continue;
+    const count = Number(row.count) || 0;
+    if (count <= 0) continue;
+    countByKind.set(row.kind, (countByKind.get(row.kind) ?? 0) + count);
+    classifiedMedia += count;
+  }
+  const kinds = [...countByKind.entries()]
+    .map(([kind, count]) => ({ kind, count }))
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
+  const unclassifiedMedia = totalMedia === null
+    ? null
+    : Math.max(0, totalMedia - classifiedMedia);
+  const coveragePercent = totalMedia !== null && totalMedia > 0
+    ? Math.min(100, Math.round((classifiedMedia / totalMedia) * 100))
+    : null;
+
+  return {
+    totalMedia,
+    classifiedMedia,
+    unclassifiedMedia,
+    coveragePercent,
+    kinds,
+    mediaTrackedFrom,
+    breakdownFrom,
+    untrackedDays,
+  };
+}
+
+/**
+ * Kinds must cover the same days as the total. A fresh install can apply both
+ * migrations mid-day, putting the first kind rows on the partial day that
+ * media tracking still excludes. Once a tracked day is reached, however, kind
+ * rows dated before `breakdownFrom` are valid delayed updates and are kept.
+ * Without a tracking date the full requested range is used.
+ */
+function mediaKindFloor(range: AdminDateRange, dates: MediaTrackingDates): string {
+  return dates.mediaTrackedFrom && dates.mediaTrackedFrom > range.from
+    ? dates.mediaTrackedFrom
+    : range.from;
+}
+
 /** Builds all bounded aggregate/profile/criminal statements for an admin response. */
 function createAdminStatsD1QueryPlan(
   db: D1Database,
   chatId: number,
   range: AdminDateRange,
+  media: MediaReadMetadata = EMPTY_MEDIA_METADATA,
 ): AdminStatsD1QueryPlan {
   const previousRange = previousRangeOf(range);
+  // Deployments can run the Worker before pending migrations. Omit media
+  // inputs whose migration is not recorded so every other dashboard statistic
+  // keeps loading; the missing breakdown is then reported as unavailable.
+  const mediaCountSelect = media.hasMediaCountMigration ? 'SUM(media_count)' : '0';
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
@@ -284,6 +460,7 @@ function createAdminStatsD1QueryPlan(
       .prepare(
         `SELECT day, SUM(message_count) AS count,
                 COUNT(CASE WHEN message_count > 0 THEN 1 END) AS active,
+                ${mediaCountSelect} AS media_count,
                 SUM(voice_count) AS voice_count,
                 SUM(voice_duration_seconds) AS voice_duration_seconds,
                 SUM(video_note_count) AS video_note_count,
@@ -364,6 +541,20 @@ function createAdminStatsD1QueryPlan(
     previous: 7,
   };
 
+  if (media.hasMediaKindMigration) {
+    indexes.mediaKinds = statements.length;
+    statements.push(
+      db
+        .prepare(
+          `SELECT kind, SUM(count) AS count
+           FROM stats_daily_media_kind
+           WHERE chat_id = ? AND day >= ? AND day <= ?
+           GROUP BY kind`,
+        )
+        .bind(chatId, mediaKindFloor(range, media), range.to),
+    );
+  }
+
   if (range.period !== 'custom') {
     indexes.criminalSentence = statements.length;
     // Prefer violation_day (canonical message day) when present; fallback to created_at for old rows.
@@ -392,12 +583,13 @@ function createReadyAdminStatsD1QueryPlan(
   db: D1Database,
   chatId: number,
   range: AdminDateRange,
+  media: MediaReadMetadata,
 ): ReadyAdminStatsD1QueryPlan {
   // The readiness plan includes one multi-day pipeline progress statement for
   // the complete requested range (live-capable), so every `source='live'` day
   // is proven from the same snapshot as the response aggregates.
   const readiness = createD1RangeReadinessQueryPlan(db, chatId, range.days, range.days);
-  const stats = createAdminStatsD1QueryPlan(db, chatId, range);
+  const stats = createAdminStatsD1QueryPlan(db, chatId, range, media);
   const offset = readiness.statements.length;
   return {
     statements: [...readiness.statements, ...stats.statements],
@@ -411,6 +603,9 @@ function createReadyAdminStatsD1QueryPlan(
       word: stats.indexes.word + offset,
       wordUser: stats.indexes.wordUser + offset,
       previous: stats.indexes.previous + offset,
+      ...(stats.indexes.mediaKinds === undefined
+        ? {}
+        : { mediaKinds: stats.indexes.mediaKinds + offset }),
       ...(stats.indexes.criminalSentence === undefined
         ? {}
         : { criminalSentence: stats.indexes.criminalSentence + offset }),
@@ -433,9 +628,19 @@ export async function getAdminChatStatsFromD1(
   range: AdminDateRange,
   includeAllUsers = true,
 ): Promise<AdminChatStats> {
-  const plan = createAdminStatsD1QueryPlan(db, chatId, range);
+  const mediaDates = await readMediaTrackingDates(db);
+  const plan = createAdminStatsD1QueryPlan(db, chatId, range, mediaDates);
   const results = await db.batch(plan.statements);
-  return mapAdminChatStatsFromD1Results(chatId, range, results, plan.indexes, 'final', undefined, includeAllUsers);
+  return mapAdminChatStatsFromD1Results(
+    chatId,
+    range,
+    results,
+    plan.indexes,
+    mediaDates,
+    'final',
+    undefined,
+    includeAllUsers,
+  );
 }
 
 /**
@@ -449,7 +654,8 @@ export async function getReadyAdminChatStatsFromD1(
   range: AdminDateRange,
   liveDay: string | null,
 ): Promise<AdminChatStatsD1Result> {
-  const plan = createReadyAdminStatsD1QueryPlan(db, chatId, range);
+  const mediaDates = await readMediaTrackingDates(db);
+  const plan = createReadyAdminStatsD1QueryPlan(db, chatId, range, mediaDates);
   const results = await db.batch(plan.statements);
   const readiness = interpretRollingReadiness(
     results.slice(0, plan.readinessResultCount),
@@ -460,7 +666,14 @@ export async function getReadyAdminChatStatsFromD1(
     case 'final':
       return {
         kind: 'final',
-        stats: mapAdminChatStatsFromD1Results(chatId, range, results, plan.indexes, 'final'),
+        stats: mapAdminChatStatsFromD1Results(
+          chatId,
+          range,
+          results,
+          plan.indexes,
+          mediaDates,
+          'final',
+        ),
         live: readiness.live,
       };
     case 'provisional':
@@ -473,6 +686,7 @@ export async function getReadyAdminChatStatsFromD1(
           range,
           results,
           plan.indexes,
+          mediaDates,
           'provisional',
           readiness.live.snapshots[liveDay!],
         ),
@@ -554,6 +768,7 @@ function mapAdminChatStatsFromD1Results(
   range: AdminDateRange,
   results: readonly D1Result<unknown>[],
   indexes: AdminStatsD1ResultIndexes,
+  mediaDates: MediaTrackingDates,
   status: 'final' | 'provisional' = 'final',
   progress?: LiveProgressSnapshot,
   includeAllUsers = true,
@@ -566,6 +781,9 @@ function mapAdminChatStatsFromD1Results(
   const words = resultRows<WordRow>(results, indexes.word);
   const wordUsers = resultRows<WordUserRow>(results, indexes.wordUser);
   const previousRow = resultRows<PreviousTotalsRow>(results, indexes.previous)[0];
+  const mediaKindRows = indexes.mediaKinds === undefined
+    ? []
+    : resultRows<MediaKindRow>(results, indexes.mediaKinds);
   const criminalSentenceRows = indexes.criminalSentence === undefined
     ? []
     : resultRows<CriminalSentenceRow>(results, indexes.criminalSentence);
@@ -659,6 +877,7 @@ function mapAdminChatStatsFromD1Results(
     0,
   );
   const dayCount = range.days.length;
+  const mediaKinds = buildAdminMediaKinds(range, dayRows, mediaKindRows, mediaDates);
 
   const byIdAsc = (a: User, b: User): number => a.user_id - b.user_id;
 
@@ -850,6 +1069,7 @@ function mapAdminChatStatsFromD1Results(
     status,
     ...(progress ? { progress } : {}),
     previous,
+    mediaKinds,
     activity: {
       total,
       totalWords,

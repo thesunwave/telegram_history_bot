@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="ru" data-theme-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мокап · Медиа по видам — админ-дашборд</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f7;
+      --panel: #ffffff;
+      --surface: #f6f8fa;
+      --text: #121a23;
+      --text-2: #3b4654;
+      --muted: #5b6675;
+      --line: #dde2e9;
+      --line-soft: #eef1f4;
+      --track: #eef1f4;
+      --accent: #176b87;
+      --accent-strong: #0f4f66;
+      --accent-soft: #e6f1f4;
+      --orange: #c8691f;
+      --orange-soft: #fcefe4;
+      --orange-text: #7a3e0e;
+      --purple: #6d5bd0;
+      --green: #16825d;
+      --good: #0e6b47;
+      --bad: #a3341f;
+      --input: #ffffff;
+      --seg: #e8ecf0;
+      --shadow: rgba(18, 26, 35, .12);
+      --cta: #176b87;
+      --cta-text: #ffffff;
+
+      --kind-sticker: #a57a10;
+      --kind-photo: #16825d;
+      --kind-voice: var(--accent);
+      --kind-video: #b4417e;
+      --kind-animation: #6d5bd0;
+      --kind-audio: #4a6580;
+      --kind-video-note: var(--orange);
+      --kind-document: #2f66a8;
+      --kind-poll: #0f7f72;
+      --kind-location: #4f7f1a;
+      --kind-contact: #8a4cab;
+      --kind-other: #64707f;
+    }
+    :root[data-theme-mode="dark"] {
+      color-scheme: dark;
+      --bg: #0f1419;
+      --panel: #171d24;
+      --surface: #1c242d;
+      --text: #f2f5f7;
+      --text-2: #c9d2db;
+      --muted: #a9b4c0;
+      --line: #2b3540;
+      --line-soft: #222b35;
+      --track: #26303b;
+      --accent: #62b6d2;
+      --accent-strong: #8bd3e9;
+      --accent-soft: #132a34;
+      --orange: #f2a15f;
+      --orange-soft: #33241a;
+      --orange-text: #f6c493;
+      --purple: #a99df5;
+      --green: #50c891;
+      --good: #6fd6a6;
+      --bad: #ff9a8f;
+      --input: #10161d;
+      --seg: #222b35;
+      --shadow: rgba(0, 0, 0, .45);
+      --cta: #62b6d2;
+      --cta-text: #0b1c22;
+
+      --kind-sticker: #e7c65c;
+      --kind-photo: #6fd6a6;
+      --kind-voice: var(--accent);
+      --kind-video: #e57fb0;
+      --kind-animation: #a99df5;
+      --kind-audio: #9fb3c8;
+      --kind-video-note: var(--orange);
+      --kind-document: #8fb7e8;
+      --kind-poll: #5fd0c0;
+      --kind-location: #a8d86b;
+      --kind-contact: #d8a6f0;
+      --kind-other: #8b98a9;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    button, select, input { font: inherit; color: inherit; }
+    svg { flex: none; }
+    .hidden { display: none !important; }
+
+    /* Mockup-only toolbar (hidden with ?clean=1 for screenshots) */
+    body.clean .mockBar { display: none; }
+    .mockBar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px;
+      min-height: 48px; padding: 8px 18px; background: var(--panel);
+      border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--muted);
+    }
+    .mockBar strong { color: var(--text); font-weight: 600; }
+    .mockBarTitle { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; }
+    .mockDot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .mockBarGroup { display: inline-flex; align-items: center; gap: 8px; }
+    .mockSeg { display: inline-flex; gap: 2px; padding: 2px; background: var(--seg); border-radius: 9px; }
+    .mockSeg button {
+      border: 0; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 500;
+      padding: 5px 9px; min-height: 28px; border-radius: 7px; cursor: pointer;
+    }
+    .mockSeg button.is-active { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+    .mockBarNote { margin-left: auto; opacity: .75; }
+
+    .app { display: flex; flex-wrap: wrap; min-height: 100vh; }
+    .sidebar {
+      flex: 1 1 232px; max-width: 260px; padding: 20px 14px; background: var(--panel);
+      border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; font-weight: 700; font-size: 15px; }
+    .brandMark {
+      width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--cta-text);
+      display: flex; align-items: center; justify-content: center; font-weight: 700;
+    }
+    .chatSwitcher { display: flex; flex-direction: column; gap: 6px; }
+    .chatSwitcher select {
+      width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line);
+      border-radius: 12px; background: var(--surface); font-weight: 600;
+    }
+    .navGroup { display: flex; flex-direction: column; gap: 2px; }
+    .navLabel {
+      font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+      color: var(--muted); padding: 0 12px;
+    }
+    .navLink {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+      color: var(--text-2); font-weight: 500; min-height: 40px;
+    }
+    .navLink[aria-current="page"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .navDivider { height: 1px; background: var(--line-soft); }
+    .sidebarFooter { margin-top: auto; padding: 12px 6px 0; border-top: 1px solid var(--line-soft); }
+    .themeControl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+    .themeControl select {
+      min-height: 34px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); padding: 4px 8px;
+      font-size: 13px; color: var(--text);
+    }
+
+    .main {
+      flex: 999 1 560px; min-width: 0; padding: 28px 32px 48px;
+      display: flex; flex-direction: column; gap: 14px; max-width: 1240px;
+    }
+    .pageHeader { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
+    .pageTitle { display: flex; flex-direction: column; gap: 6px; }
+    .pageTitle h1 { margin: 0; font-size: 26px; font-weight: 700; }
+    .status { font-size: 13px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .seg { display: flex; gap: 2px; padding: 3px; background: var(--seg); border-radius: 11px; }
+    .seg button {
+      border: 0; background: transparent; font-size: 13px; font-weight: 500; color: var(--text-2);
+      padding: 8px 14px; border-radius: 8px; min-height: 36px; white-space: nowrap; cursor: default;
+    }
+    .seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px var(--shadow); font-weight: 600; }
+    .customPeriod { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+    input[type="date"] {
+      min-height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--input);
+      padding: 4px 8px; color: var(--text);
+    }
+    button.secondary {
+      min-height: 36px; padding: 8px 14px; border-radius: 10px; font-weight: 600; cursor: pointer;
+      border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    }
+
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; min-width: 0; }
+    .cardHead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .cardHead h2 { margin: 0; font-size: 16px; font-weight: 600; }
+    .cardHint { font-size: 12px; color: var(--muted); }
+
+    .kpiGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .kpi { display: flex; flex-direction: column; gap: 6px; padding: 18px; }
+    .kpiLabel { font-size: 13px; color: var(--muted); font-weight: 500; display: flex; align-items: center; gap: 8px; }
+    .kpiValue { font-size: 30px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .kpiHint { font-size: 12px; color: var(--muted); }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+
+    /* ---------- Media kinds card ---------- */
+    .kindsTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+    .kindsMeta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; }
+    .coverageChip {
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+      padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
+      font-size: 11.5px; font-weight: 600; line-height: 1.4;
+    }
+    .coverageChip svg { width: 13px; height: 13px; }
+    .kindsTotal { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+    .kindsTotal b { font-size: 28px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; line-height: 1; }
+    .kindsTotal span { font-size: 12px; color: var(--muted); }
+
+    .kindsStack { display: flex; gap: 3px; height: 12px; margin: 4px 0 16px; }
+    .kindsStack span { display: block; min-width: 3px; border-radius: 4px; }
+    .kindsStack span.unknown {
+      background: repeating-linear-gradient(135deg, var(--line) 0 2px, var(--track) 2px 5px);
+    }
+
+    .covSummary {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin: 2px 0 14px; border: 1px solid var(--line-soft); border-radius: 12px;
+      background: var(--surface); overflow: hidden;
+    }
+    .covBlock { padding: 12px 16px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .covBlock + .covBlock { border-left: 1px solid var(--line-soft); }
+    .covLabel {
+      display: flex; align-items: flex-start; gap: 7px; min-width: 0;
+      font-size: 12px; line-height: 1.3; color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .covLabel .swatch { margin-top: 2px; }
+    .covVal {
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
+      font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; font-variant-numeric: tabular-nums;
+    }
+    .covPct {
+      font-size: 12px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft);
+      border-radius: 999px; padding: 1px 7px; line-height: 1.5;
+    }
+    .swatch.hatched { background: repeating-linear-gradient(135deg, var(--line) 0 2px, var(--track) 2px 5px); }
+
+    .kindsListHead {
+      display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px;
+      margin: 0 0 6px; font-size: 12px; color: var(--muted);
+    }
+    .kindsListHead strong { font-weight: 600; color: var(--text-2); }
+    .kindsGrid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px;
+    }
+    .kindRow {
+      display: grid; grid-template-columns: 10px minmax(84px, 112px) minmax(46px, 1fr) auto 52px;
+      align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); min-width: 0;
+    }
+    .kindRow:nth-child(-n+2) { border-top: 0; padding-top: 2px; }
+    .kindSwatch { width: 10px; height: 10px; border-radius: 3px; }
+    .kindName { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kindBar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+    .kindBar > span { display: block; height: 100%; min-width: 3px; border-radius: 3px; }
+    .kindCount { font-weight: 600; font-size: 13.5px; font-variant-numeric: tabular-nums; text-align: right; }
+    .kindShare { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+
+    .coverageNote {
+      display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 10px 12px;
+      background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px;
+      color: var(--text-2); font-size: 12.5px; line-height: 1.5;
+    }
+    .coverageNote svg { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+
+    .kindsEmpty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 30px 16px 22px; }
+    .emptyIcon {
+      width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+      background: var(--accent-soft); color: var(--accent-strong); margin-bottom: 4px;
+    }
+    .emptyIcon svg { width: 24px; height: 24px; }
+    .kindsEmpty h3 { margin: 0; font-size: 15px; font-weight: 600; }
+    .kindsEmpty p { margin: 0; max-width: 480px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .kindsEmpty button { margin-top: 8px; }
+    .kindsEmpty.compact { padding: 20px 16px 16px; }
+
+    .sectionHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin: 6px 2px 0; }
+    .sectionHead h2 { margin: 0; font-size: 18px; font-weight: 600; }
+    .voiceSection { display: flex; flex-direction: column; gap: 14px; }
+
+    /* ---------- Existing sections below, for context ---------- */
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mockChart { display: flex; align-items: flex-end; gap: 14px; height: 190px; padding: 10px 6px 0; overflow-x: auto; }
+    .mockChart.many { gap: 8px; padding-bottom: 4px; }
+    .mockChart.many .barGroup { flex: 1 0 34px; min-width: 34px; }
+    .barGroup { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; height: 100%; justify-content: flex-end; }
+    .bars { display: flex; align-items: flex-end; justify-content: center; gap: 5px; height: 152px; width: 100%;
+      background: linear-gradient(to top, var(--line-soft) 1px, transparent 1px) 0 0 / 100% 33.333%; }
+    .bars span { flex: 0 1 18px; border-radius: 4px 4px 2px 2px; min-width: 6px; }
+    .bars .voice { background: var(--accent); }
+    .bars .note { background: var(--orange); }
+    .barGroup small { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .mediaGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .leaderRow { display: grid; grid-template-columns: 30px minmax(80px, 1fr) minmax(40px, 1.2fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+    .leaderRow:first-child { border-top: 0; padding-top: 2px; }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 12px; color: #121a23; background: var(--accent); flex: none;
+    }
+    .avatar.orange { background: var(--orange); }
+    .leaderRow .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .leaderBar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+    .leaderBar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+    .leaderRow.warm .leaderBar span { background: var(--orange); }
+    .leaderRow .value { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+    @media (max-width: 860px) {
+      .app { flex-direction: column; flex-wrap: nowrap; }
+      .sidebar {
+        max-width: none; flex: none; border-right: 0; border-bottom: 1px solid var(--line);
+        padding: 12px 16px; gap: 10px;
+      }
+      .brand { display: none; }
+      .chatSwitcher .navLabel { display: none; }
+      .navLabel, .navDivider { display: none; }
+      .navGroup { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+      .navGroup.settings { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+      .navLink {
+        justify-content: center; text-align: center; height: 40px; min-height: 40px; padding: 0 4px;
+        border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+        font-size: 13px; line-height: 1; white-space: nowrap;
+      }
+      .navLink svg { display: none; }
+      .navLink[data-view-link="achievements"] { grid-column: span 2; }
+      .navLink[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--cta-text); }
+      .navLink span { overflow: hidden; text-overflow: ellipsis; }
+      .sidebarFooter { margin-top: 0; padding: 8px 0 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+      .main { padding: 16px 16px 40px; }
+      .pageTitle h1 { font-size: 22px; }
+      .controls, .seg { width: 100%; }
+      .seg button { flex: 1; padding: 8px 4px; }
+      .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .kpi { padding: 14px; }
+      .kpiValue { font-size: 24px; }
+      .card { padding: 16px; }
+      .mediaGrid { grid-template-columns: 1fr; }
+      .kindsGrid { grid-template-columns: 1fr; column-gap: 0; }
+      .kindRow { border-top: 1px solid var(--line-soft); padding: 9px 0; }
+      .kindRow:first-child { border-top: 0; padding-top: 2px; }
+      .kindRow:nth-child(2) { border-top: 1px solid var(--line-soft); padding-top: 9px; }
+      .kindsMeta { justify-content: flex-start; }
+      .covBlock { padding: 10px 12px; }
+      .covVal { font-size: 21px; gap: 5px; margin-top: auto; }
+      .covLabel { font-size: 11.5px; gap: 5px; }
+      .covPct { font-size: 11px; padding: 0 6px; }
+      .sectionHead { margin-top: 4px; }
+      .mockBar { font-size: 12px; }
+      .mockBarNote { margin-left: 0; }
+    }
+    @media (max-width: 560px) {
+      .covSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .covBlock:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--line-soft); }
+      .covBlock:nth-child(2) { border-left: 0; }
+      .covLabel { min-height: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="mockBar" role="note">
+    <span class="mockBarTitle"><span class="mockDot"></span>Мокап · разбивка медиа по видам</span>
+    <span class="mockBarGroup">
+      <span>Данные:</span>
+      <span class="mockSeg" id="mockStateSeg">
+        <button type="button" data-state="today" class="is-active">1 января</button>
+        <button type="button" data-state="week">7 дней</button>
+        <button type="button" data-state="dec31">31.12.2026</button>
+        <button type="button" data-state="older">Декабрь до 31.12</button>
+      </span>
+    </span>
+    <span class="mockBarGroup">
+      <span>Тема:</span>
+      <span class="mockSeg" id="mockThemeSeg">
+        <button type="button" data-theme="dark" class="is-active">Тёмная</button>
+        <button type="button" data-theme="light">Светлая</button>
+      </span>
+    </span>
+    <span class="mockBarNote">Статичный макет · это не экран продакшена</span>
+  </div>
+
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brandMark">H</span><span>Chat History</span></div>
+      <div class="chatSwitcher">
+        <span class="navLabel">ЧАТ</span>
+        <select aria-label="Чат"><option>Друзья</option></select>
+      </div>
+      <nav class="navGroup" aria-label="Разделы">
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span>Обзор</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18 14.8c1.9.7 3.1 2.5 3.5 5.2"/></svg><span>Люди</span></a>
+        <a class="navLink" href="#" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L7 19"/></svg><span>Медиа</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5l6 6-6 6M20 11h-8a7 7 0 00-7 7"/></svg><span>Репосты</span></a>
+        <a class="navLink" href="#" data-view-link="achievements"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8 14-2 7 6-3 6 3-2-7"/></svg><span>Достижения</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M9 9l6 4M15 9l-6 4"/></svg><span>Мат</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V7z"/></svg><span>УК РФ</span></a>
+      </nav>
+      <div class="navDivider"></div>
+      <span class="navLabel">ЧАТ</span>
+      <nav class="navGroup settings" aria-label="Настройки чата">
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h11v8H8l-4 3z"/><path d="M15 9h5v8l-3-2h-6v-2"/></svg><span>Все чаты</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Модули</span></a>
+        <a class="navLink" href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/></svg><span>Модели</span></a>
+      </nav>
+      <div class="sidebarFooter">
+        <label class="themeControl">Тема
+          <select id="themeSelect" aria-label="Тема">
+            <option value="dark">Тёмная</option>
+            <option value="light">Светлая</option>
+          </select>
+        </label>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="pageHeader">
+        <div class="pageTitle">
+          <h1>Медиа</h1>
+          <div class="status" id="statusLine"></div>
+        </div>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Период" id="periodSeg">
+            <button type="button" data-period="today">Сегодня</button>
+            <button type="button" data-period="week">7 дней</button>
+            <button type="button" data-period="month">30 дней</button>
+            <button type="button" data-period="custom">Период…</button>
+          </div>
+          <label class="customPeriod hidden" id="fromWrap">С <input type="date" id="dateFrom" value="2026-12-01"></label>
+          <label class="customPeriod hidden" id="toWrap">по <input type="date" id="dateTo" value="2026-12-31"></label>
+          <button type="button" class="secondary customPeriod hidden" id="showBtn">Показать</button>
+        </div>
+      </div>
+
+      <section class="card" id="mediaKindsCard" aria-labelledby="kindsHeading">
+        <div class="cardHead">
+          <div class="kindsTitle">
+            <h2 id="kindsHeading">Медиа по видам</h2>
+            <span class="cardHint" id="kindsHint"></span>
+          </div>
+          <div class="kindsMeta" id="kindsMeta"></div>
+        </div>
+        <div id="kindsBody"></div>
+      </section>
+
+      <section class="voiceSection" aria-labelledby="voiceHeading">
+        <div class="sectionHead">
+          <h2 id="voiceHeading">Голосовые и кружочки</h2>
+          <span class="cardHint">длительность, минуты по дням и топы участников</span>
+        </div>
+        <div class="kpiGrid" id="mediaKpis"></div>
+
+        <section class="card" aria-labelledby="minutesHeading">
+        <div class="cardHead">
+          <h2 id="minutesHeading">Минуты по дням</h2>
+          <div class="legend">
+            <span><span class="swatch" style="background:var(--accent)"></span>голосовые</span>
+            <span><span class="swatch" style="background:var(--orange)"></span>кружочки</span>
+          </div>
+        </div>
+        <div class="mockChart" id="mediaChart" aria-hidden="true"></div>
+        </section>
+
+        <div class="mediaGrid">
+        <section class="card">
+          <div class="cardHead"><h2>Голосовые</h2><span class="cardHint">кто больше наговорил</span></div>
+          <div class="leaderRow"><span class="avatar">М</span><span class="name">Максим</span><span class="leaderBar"><span style="width:100%"></span></span><span class="value">12:41</span></div>
+          <div class="leaderRow"><span class="avatar" style="background:var(--purple)">А</span><span class="name">Аня</span><span class="leaderBar"><span style="width:72%"></span></span><span class="value">9:06</span></div>
+          <div class="leaderRow"><span class="avatar" style="background:var(--green)">И</span><span class="name">Игорь</span><span class="leaderBar"><span style="width:62%"></span></span><span class="value">7:52</span></div>
+        </section>
+        <section class="card">
+          <div class="cardHead"><h2>Кружочки</h2><span class="cardHint">кто больше снял</span></div>
+          <div class="leaderRow warm"><span class="avatar orange">О</span><span class="name">Оля</span><span class="leaderBar"><span style="width:100%"></span></span><span class="value">1:12</span></div>
+          <div class="leaderRow warm"><span class="avatar orange">М</span><span class="name">Максим</span><span class="leaderBar"><span style="width:80%"></span></span><span class="value">0:58</span></div>
+          <div class="leaderRow warm"><span class="avatar" style="background:var(--purple)">Т</span><span class="name">Тимур</span><span class="leaderBar"><span style="width:56%"></span></span><span class="value">0:41</span></div>
+        </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const KIND_META = {
+        sticker: { label: 'Стикеры', color: 'var(--kind-sticker)' },
+        photo: { label: 'Фото', color: 'var(--kind-photo)' },
+        voice: { label: 'Голосовые', color: 'var(--kind-voice)' },
+        video: { label: 'Видео', color: 'var(--kind-video)' },
+        animation: { label: 'GIF-анимации', color: 'var(--kind-animation)' },
+        audio: { label: 'Аудио', color: 'var(--kind-audio)' },
+        video_note: { label: 'Кружочки', color: 'var(--kind-video-note)' },
+        document: { label: 'Документы', color: 'var(--kind-document)' },
+        poll: { label: 'Опросы', color: 'var(--kind-poll)' },
+        location: { label: 'Геопозиции', color: 'var(--kind-location)' },
+        contact: { label: 'Контакты', color: 'var(--kind-contact)' },
+        other: { label: 'Другое', color: 'var(--kind-other)' },
+      };
+      const KINDS_TODAY = [
+        { key: 'sticker', count: 153 },
+        { key: 'photo', count: 60 },
+        { key: 'voice', count: 24 },
+        { key: 'video', count: 11 },
+        { key: 'animation', count: 6 },
+        { key: 'audio', count: 2 },
+      ];
+      const MONTH_LABELS = Array.from({ length: 30 }, (_, i) => {
+        const date = new Date(Date.UTC(2026, 11, 3 + i));
+        return String(date.getUTCDate()).padStart(2, '0') + '.' + String(date.getUTCMonth() + 1).padStart(2, '0');
+      });
+      const MONTH_VOICE = [
+        5.2, 6.1, 4.7, 6.8, 5.5, 6.4, 5.0, 7.1, 5.6, 6.2, 4.9, 6.6, 5.4, 7.0, 5.8,
+        6.3, 5.1, 6.7, 5.9, 6.0, 5.3, 6.5, 5.7,
+        5.8, 6.2, 6.9, 4.7, 7.4, 6.5, 5.0,
+      ];
+      const MONTH_NOTES = [
+        2.1, 2.5, 1.8, 2.9, 2.2, 2.6, 1.9, 3.0, 2.3, 2.7, 2.0, 2.8, 2.2, 3.1, 2.4,
+        2.6, 2.1, 2.9, 2.5, 2.7, 2.0, 2.8, 2.3,
+        2.8, 3.1, 2.4, 1.5, 3.3, 2.9, 2.3,
+      ];
+      const round1 = (n) => Math.round(n * 10) / 10;
+      const MONTH_VOICE_MIN = round1(MONTH_VOICE.reduce((sum, n) => sum + n, 0));
+      const MONTH_NOTES_MIN = round1(MONTH_NOTES.reduce((sum, n) => sum + n, 0));
+      const formatAvg = (minutes, count) => {
+        const total = Math.round(minutes * 60 / count);
+        return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+      };
+      const STATES = {
+        today: {
+          status: 'Обновлено только что · 01.01.2027',
+          period: 'today',
+          range: null,
+          chart: { labels: ['01.01'], voice: [6.4], notes: [0.3] },
+          kindsHint: 'распределение медиа-сообщений за сегодня',
+          kpis: [
+            { label: 'Голосовые', swatch: 'var(--accent)', value: '25', hint: '6,4 мин за период' },
+            { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: '0:15', hint: 'самое длинное 1:37, Максим' },
+            { label: 'Кружочки', swatch: 'var(--orange)', value: '2', hint: '0,3 мин за период' },
+            { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: '0:09', hint: 'самый длинный 0:15, Оля' },
+          ],
+          breakdown: {
+            total: 337, classified: 256, kinds: KINDS_TODAY,
+            note: 'Разбивка по видам ведётся с 1 января 2027. 81 медиа за сегодня не классифицировано — проценты по видам считаются от 256 классифицированных.',
+          },
+        },
+        week: {
+          status: 'Обновлено только что · 26.12.2026 – 01.01.2027',
+          period: 'week',
+          range: null,
+          chart: {
+            labels: ['26.12', '27.12', '28.12', '29.12', '30.12', '31.12', '01.01'],
+            voice: [5.8, 6.2, 6.9, 4.7, 7.4, 6.5, 5.0],
+            notes: [2.8, 3.1, 2.4, 1.5, 3.3, 2.9, 2.3],
+          },
+          kindsHint: 'распределение медиа-сообщений за период',
+          kpis: [
+            { label: 'Голосовые', swatch: 'var(--accent)', value: '175', hint: '42,5 мин за период' },
+            { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: '0:15', hint: 'самое длинное 2:14, Максим' },
+            { label: 'Кружочки', swatch: 'var(--orange)', value: '51', hint: '18,3 мин за период' },
+            { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: '0:22', hint: 'самый длинный 0:58, Оля' },
+          ],
+          breakdown: {
+            total: 633, classified: 256, kinds: KINDS_TODAY,
+            note: 'Разбивка по видам ведётся с 1 января 2027. За 26–30 декабря данные о медиа не велись; за 31 декабря 296 медиа без разбивки, за 1 января — 81. Проценты по видам считаются от 256 классифицированных.',
+          },
+        },
+        dec31: {
+          status: 'Обновлено только что · 31.12.2026',
+          period: 'custom',
+          range: { from: '2026-12-31', to: '2026-12-31' },
+          chart: { labels: ['31.12'], voice: [5.9], notes: [5.4] },
+          kindsHint: 'распределение медиа-сообщений за 31.12.2026',
+          kpis: [
+            { label: 'Голосовые', swatch: 'var(--accent)', value: '24', hint: '5,9 мин за период' },
+            { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: '0:15', hint: 'самое длинное 2:10, Максим' },
+            { label: 'Кружочки', swatch: 'var(--orange)', value: '19', hint: '5,4 мин за период' },
+            { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: '0:17', hint: 'самый длинный 0:45, Оля' },
+          ],
+          breakdown: {
+            total: 296, classified: 0, kinds: [],
+            emptyTitle: 'За 31 декабря разбивки ещё нет',
+            emptyText: 'В этот день известно 296 медиа, но классификация по видам ведётся с 1 января 2027. Поэтому разбивки нет — это не нулевая активность.',
+          },
+        },
+        older: {
+          status: 'Обновлено только что · 01.12.2026 – 30.12.2026',
+          period: 'custom',
+          range: { from: '2026-12-01', to: '2026-12-30' },
+          chart: {
+            labels: ['01.12', '08.12', '15.12', '22.12', '29.12'],
+            voice: [4.5, 6.1, 5.2, 7.0, 5.2],
+            notes: [1.8, 2.1, 1.6, 2.3, 2.3],
+          },
+          kindsHint: 'распределение медиа-сообщений за период',
+          kpis: [
+            { label: 'Голосовые', swatch: 'var(--accent)', value: '120', hint: '28,0 мин за период' },
+            { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: '0:14', hint: 'самое длинное 1:52, Максим' },
+            { label: 'Кружочки', swatch: 'var(--orange)', value: '35', hint: '10,1 мин за период' },
+            { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: '0:17', hint: 'самый длинный 0:44, Оля' },
+          ],
+          breakdown: {
+            total: null, classified: 0, kinds: [],
+            emptyTitle: 'Данных о медиа за этот период нет',
+            emptyText: 'До 1 января 2027 разбивки нет: классификация медиа по видам ведётся с 1 января 2027, а общее количество медиа начало учитываться только с 31 декабря 2026. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.',
+          },
+        },
+      };
+      STATES.month = {
+        status: 'Обновлено только что · 03.12.2026 – 01.01.2027',
+        period: 'month',
+        range: null,
+        chart: { labels: MONTH_LABELS, voice: MONTH_VOICE, notes: MONTH_NOTES },
+        kindsHint: 'распределение медиа-сообщений за период',
+        kpis: [
+          { label: 'Голосовые', swatch: 'var(--accent)', value: '720', hint: MONTH_VOICE_MIN.toLocaleString('ru-RU') + ' мин за период' },
+          { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: formatAvg(MONTH_VOICE_MIN, 720), hint: 'самое длинное 2:14, Максим' },
+          { label: 'Кружочки', swatch: 'var(--orange)', value: '200', hint: MONTH_NOTES_MIN.toLocaleString('ru-RU') + ' мин за период' },
+          { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: formatAvg(MONTH_NOTES_MIN, 200), hint: 'самый длинный 0:58, Оля' },
+        ],
+        breakdown: {
+          total: 633, classified: 256, kinds: KINDS_TODAY,
+          note: 'Разбивка по видам ведётся с 1 января 2027. За 03–30 декабря данные о медиа не велись; за 31 декабря 296 медиа без разбивки, за 1 января — 81. Проценты по видам считаются от 256 классифицированных.',
+        },
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const fmtInt = (n) => n.toLocaleString('ru-RU');
+      const fmtPct = (n) => (Math.round(n * 10) / 10).toLocaleString('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+      const chip = () => '<span class="coverageChip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>с 01.01.2027</span>';
+      const emptyIcon = '<div class="emptyIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L7 19"/><path d="M7 3v3M17 3v3" opacity=".45"/></svg></div>';
+
+      function renderChart(chart) {
+        const max = Math.max(1, ...chart.voice, ...chart.notes);
+        const chartEl = $('mediaChart');
+        chartEl.classList.toggle('many', chart.labels.length > 12);
+        chartEl.innerHTML = chart.labels.map((label, i) => `
+          <div class="barGroup">
+            <div class="bars">
+              <span class="voice" style="height:${(chart.voice[i] / max * 100).toFixed(1)}%"></span>
+              <span class="note" style="height:${(chart.notes[i] / max * 100).toFixed(1)}%"></span>
+            </div>
+            <small>${label}</small>
+          </div>`).join('');
+      }
+
+      function renderKpis(kpis) {
+        $('mediaKpis').innerHTML = kpis.map((k) => `
+          <div class="kpi card">
+            <div class="kpiLabel">${k.swatch ? `<span class="swatch" style="background:${k.swatch}"></span>` : ''}${k.label}</div>
+            <div class="kpiValue">${k.value}</div>
+            <div class="kpiHint">${k.hint}</div>
+          </div>`).join('');
+      }
+
+      function renderBreakdown(state) {
+        const b = state.breakdown;
+        $('kindsHint').textContent = state.kindsHint;
+        $('kindsMeta').innerHTML = chip();
+        if (b.total === null) {
+          $('kindsBody').innerHTML = `
+            <div class="kindsEmpty">
+              ${emptyIcon}
+              <h3>${b.emptyTitle}</h3>
+              <p>${b.emptyText}</p>
+            </div>`;
+          return;
+        }
+        const total = b.total;
+        const classified = b.classified;
+        const unclassified = total - classified;
+        const coveragePct = total > 0 ? Math.round(classified / total * 100) : 0;
+        const cov = `
+          <div class="covSummary">
+            <div class="covBlock">
+              <span class="covLabel">Всего медиа</span>
+              <span class="covVal">${fmtInt(total)}</span>
+            </div>
+            <div class="covBlock">
+              <span class="covLabel"><span class="swatch" style="background:var(--accent)"></span>Классифицировано</span>
+              <span class="covVal">${fmtInt(classified)}${total > 0 ? `<span class="covPct">${coveragePct}%</span>` : ''}</span>
+            </div>
+            <div class="covBlock">
+              <span class="covLabel"><span class="swatch hatched"></span>Без разбивки</span>
+              <span class="covVal">${fmtInt(unclassified)}</span>
+            </div>
+          </div>`;
+        if (classified === 0) {
+          $('kindsBody').innerHTML = `${cov}
+            <div class="kindsStack" role="img" aria-label="Медиа без разбивки: ${fmtInt(unclassified)}"><span class="unknown" style="flex:1 1 0"></span></div>
+            <div class="kindsEmpty compact">
+              ${emptyIcon}
+              <h3>${b.emptyTitle}</h3>
+              <p>${b.emptyText}</p>
+            </div>`;
+          return;
+        }
+        const stackParts = b.kinds.map((k) => {
+          const meta = KIND_META[k.key];
+          const share = k.count / total * 100;
+          return `<span style="flex:${k.count} 1 0;background:${meta.color}" title="${meta.label} — ${fmtInt(k.count)} (${fmtPct(share)} от всех медиа)"></span>`;
+        });
+        if (unclassified > 0) {
+          stackParts.push(`<span class="unknown" style="flex:${unclassified} 1 0" title="Без разбивки — ${fmtInt(unclassified)} (${fmtPct(unclassified / total * 100)} от всех медиа)"></span>`);
+        }
+        const rows = b.kinds.map((k) => {
+          const meta = KIND_META[k.key];
+          const share = k.count / classified * 100;
+          return `
+            <div class="kindRow">
+              <span class="kindSwatch" style="background:${meta.color}"></span>
+              <span class="kindName">${meta.label}</span>
+              <span class="kindBar" aria-hidden="true"><span style="width:${share.toFixed(1)}%;background:${meta.color}"></span></span>
+              <span class="kindCount">${fmtInt(k.count)}</span>
+              <span class="kindShare">${fmtPct(share)}</span>
+            </div>`;
+        }).join('');
+        $('kindsBody').innerHTML = `${cov}
+          <div class="kindsStack" role="img" aria-label="Структура медиа: ${fmtInt(classified)} классифицировано, ${fmtInt(unclassified)} без разбивки">${stackParts.join('')}</div>
+          <div class="kindsListHead"><strong>Виды медиа</strong><span>% от классифицированных (${fmtInt(classified)})</span></div>
+          <div class="kindsGrid">${rows}</div>
+          <div class="coverageNote">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>
+            <span>${b.note}</span>
+          </div>`;
+      }
+
+      function setTheme(theme) {
+        document.documentElement.dataset.themeMode = theme;
+        document.querySelectorAll('#mockThemeSeg button').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.theme === theme);
+        });
+        $('themeSelect').value = theme;
+      }
+
+      function setState(name) {
+        const state = STATES[name] || STATES.today;
+        $('statusLine').textContent = state.status;
+        renderKpis(state.kpis);
+        renderChart(state.chart);
+        renderBreakdown(state);
+        document.querySelectorAll('#periodSeg button').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.period === state.period));
+        });
+        const custom = state.period === 'custom';
+        ['fromWrap', 'toWrap', 'showBtn'].forEach((id) => $(id).classList.toggle('hidden', !custom));
+        if (state.range) {
+          $('dateFrom').value = state.range.from;
+          $('dateTo').value = state.range.to;
+        }
+        document.querySelectorAll('#mockStateSeg button').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.state === name);
+        });
+      }
+
+      const params = new URLSearchParams(location.search);
+      if (params.get('clean') === '1') document.body.classList.add('clean');
+      setTheme(params.get('theme') === 'light' ? 'light' : 'dark');
+      setState(params.get('state') || 'today');
+
+      document.querySelectorAll('#mockStateSeg button').forEach((btn) => {
+        btn.addEventListener('click', () => setState(btn.dataset.state));
+      });
+      document.querySelectorAll('#mockThemeSeg button').forEach((btn) => {
+        btn.addEventListener('click', () => setTheme(btn.dataset.theme));
+      });
+      $('themeSelect').addEventListener('change', (event) => setTheme(event.target.value));
+      // Static period controls: the real app would re-query the API here.
+      document.querySelectorAll('#periodSeg button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.period === 'today') setState('today');
+          else if (btn.dataset.period === 'week') setState('week');
+          else if (btn.dataset.period === 'month') setState('month');
+          else if (btn.dataset.period === 'custom') setState('older');
+        });
+      });
+      $('showBtn').addEventListener('click', () => {
+        const from = $('dateFrom').value;
+        const to = $('dateTo').value;
+        if (from === '2026-12-31' && to === '2026-12-31') setState('dec31');
+        else if (from === '2027-01-01' && to === '2027-01-01') setState('today');
+        else setState('older');
+      });
+    })();
+  </script>
+</body>
+</html>

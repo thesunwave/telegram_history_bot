@@ -9,7 +9,10 @@ import {
   parseAdminPeriod,
   type AdminDateRange,
 } from '../src/api/admin-stats';
-import { getAdminChatStatsFromD1 } from '../src/features/stats/admin-stats-d1';
+import {
+  getAdminChatStatsFromD1,
+  getReadyAdminChatStatsFromD1,
+} from '../src/features/stats/admin-stats-d1';
 import { isD1RangeReady, BACKFILL_JOB_NAME } from '../src/features/stats/d1-coverage';
 import { JOB_VERSION } from '../src/features/stats/daily-backfill';
 import {
@@ -138,12 +141,27 @@ async function createRealD1(): Promise<{ db: D1Database; harness: FakeD1Database
     '0011_stats_chat_user_profile.sql',
     '0012_stats_daily_pipeline_progress.sql',
     '0015_stats_daily_media_max_duration.sql',
+    '0036_stats_daily_media_count.sql',
+    '0037_stats_daily_media_kind.sql',
   ]) {
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
     for (const statement of sql.split(';')) {
       if (statement.trim()) sqlite.exec(statement);
     }
   }
+  // D1's migration registry supplies the media coverage baseline dates.
+  sqlite.exec(
+    `CREATE TABLE d1_migrations (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT UNIQUE,
+       applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+     )`,
+  );
+  sqlite.exec(
+    `INSERT INTO d1_migrations (name, applied_at) VALUES
+       ('0036_stats_daily_media_count.sql', '2026-12-30 22:59:16'),
+       ('0037_stats_daily_media_kind.sql', '2027-01-01 11:14:50')`,
+  );
   // Minimal criminal_violations table (0003 has a trigger that breaks naive
   // `;` splitting, so create the columns the reader needs directly).
   sqlite.exec(
@@ -185,6 +203,7 @@ function insertUser(
   sqlite: Sqlite,
   row: Partial<{
     chat_id: number; day: string; user_id: number; message_count: number; word_count: number;
+    media_count: number;
     voice_count: number; voice_duration_seconds: number; video_note_count: number;
     video_note_duration_seconds: number; profanity_count: number; criminal_count: number;
     last_message_ts: number | null;
@@ -193,9 +212,9 @@ function insertUser(
   sqlite
     .prepare(
       `INSERT INTO stats_daily_user
-         (chat_id, day, user_id, message_count, word_count, voice_count, voice_duration_seconds,
+         (chat_id, day, user_id, message_count, word_count, media_count, voice_count, voice_duration_seconds,
           video_note_count, video_note_duration_seconds, profanity_count, criminal_count, last_message_ts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.chat_id ?? 1,
@@ -203,6 +222,7 @@ function insertUser(
       row.user_id ?? 100,
       row.message_count ?? 0,
       row.word_count ?? 0,
+      row.media_count ?? 0,
       row.voice_count ?? 0,
       row.voice_duration_seconds ?? 0,
       row.video_note_count ?? 0,
@@ -219,6 +239,22 @@ function insertProfile(sqlite: Sqlite, chatId: number, userId: number, username:
       'INSERT INTO stats_chat_user_profile (chat_id, user_id, username, last_message_ts) VALUES (?, ?, ?, ?)',
     )
     .run(chatId, userId, username, ts);
+}
+
+function insertMediaKind(
+  sqlite: Sqlite,
+  chatId: number,
+  day: string,
+  userId: number,
+  kind: string,
+  count: number,
+): void {
+  sqlite
+    .prepare(
+      `INSERT INTO stats_daily_media_kind (chat_id, day, user_id, kind, count)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(chatId, day, userId, kind, count);
 }
 
 function insertHour(sqlite: Sqlite, chatId: number, day: string, hour: number, count: number): void {
@@ -620,6 +656,306 @@ describe('D1 admin stats reader', () => {
       totalVideoNoteMinutes: 0,
       profanityTotal: 3,
     });
+  });
+
+  it('reports media coverage, sorted kinds and untracked days across the rollout', async () => {
+    const sqlite = harness.sqlite;
+    const dec31 = '2026-12-31';
+    const jan1 = '2027-01-01';
+    // A stray value before counting began must not turn untracked days into zeros.
+    insertUser(sqlite, { day: '2026-12-26', user_id: 100, message_count: 4, media_count: 9 });
+    insertUser(sqlite, { chat_id: 1, day: dec31, user_id: 100, message_count: 100, media_count: 296 });
+    insertUser(sqlite, { chat_id: 1, day: jan1, user_id: 100, message_count: 200, media_count: 200 });
+    insertUser(sqlite, { chat_id: 1, day: jan1, user_id: 200, message_count: 100, media_count: 137 });
+    insertUser(sqlite, { chat_id: 2, day: jan1, user_id: 300, message_count: 5, media_count: 10 });
+    insertMediaKind(sqlite, 1, jan1, 100, 'sticker', 153);
+    insertMediaKind(sqlite, 1, jan1, 100, 'photo', 60);
+    insertMediaKind(sqlite, 1, jan1, 200, 'voice', 24);
+    insertMediaKind(sqlite, 1, jan1, 200, 'video', 11);
+    insertMediaKind(sqlite, 1, jan1, 200, 'animation', 6);
+    insertMediaKind(sqlite, 1, jan1, 200, 'audio', 2);
+    // Unknown kind names are ignored, never folded into `other` or classified.
+    insertMediaKind(sqlite, 1, jan1, 100, 'reaction', 50);
+    insertMediaKind(sqlite, 2, jan1, 300, 'sticker', 4);
+
+    const today = await getAdminChatStatsFromD1(db, 1, range('custom', [jan1]));
+    expect(today.mediaKinds).toEqual({
+      totalMedia: 337,
+      classifiedMedia: 256,
+      unclassifiedMedia: 81,
+      coveragePercent: 76,
+      kinds: [
+        { kind: 'sticker', count: 153 },
+        { kind: 'photo', count: 60 },
+        { kind: 'voice', count: 24 },
+        { kind: 'video', count: 11 },
+        { kind: 'animation', count: 6 },
+        { kind: 'audio', count: 2 },
+      ],
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 0,
+    });
+
+    const week = await getAdminChatStatsFromD1(db, 1, range('custom', [dec31, jan1]));
+    expect(week.mediaKinds).toMatchObject({
+      totalMedia: 633,
+      classifiedMedia: 256,
+      unclassifiedMedia: 377,
+      coveragePercent: 40,
+      untrackedDays: 0,
+    });
+    expect(week.mediaKinds.kinds).toHaveLength(6);
+
+    const dec31Only = await getAdminChatStatsFromD1(db, 1, range('custom', [dec31]));
+    expect(dec31Only.mediaKinds).toMatchObject({
+      totalMedia: 296,
+      classifiedMedia: 0,
+      unclassifiedMedia: 296,
+      coveragePercent: 0,
+      kinds: [],
+      untrackedDays: 0,
+    });
+
+    const beforeTracking = await getAdminChatStatsFromD1(
+      db,
+      1,
+      range('custom', ['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30']),
+    );
+    expect(beforeTracking.mediaKinds).toMatchObject({
+      totalMedia: null,
+      classifiedMedia: 0,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      kinds: [],
+      untrackedDays: 5,
+    });
+
+    const otherChat = await getAdminChatStatsFromD1(db, 2, range('custom', [jan1]));
+    expect(otherChat.mediaKinds).toMatchObject({
+      totalMedia: 10,
+      classifiedMedia: 4,
+      unclassifiedMedia: 6,
+      coveragePercent: 40,
+      kinds: [{ kind: 'sticker', count: 4 }],
+    });
+  });
+
+  it('treats media coverage as unknown when the migration registry is missing', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
+    insertMediaKind(sqlite, 1, day, 100, 'sticker', 4);
+    sqlite.exec('DROP TABLE d1_migrations');
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.mediaKinds).toMatchObject({
+      totalMedia: null,
+      classifiedMedia: 0,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      mediaTrackedFrom: null,
+      breakdownFrom: null,
+      untrackedDays: 1,
+      kinds: [],
+    });
+  });
+
+  it('keeps media totals and kinds when only the breakdown migration date is unreadable', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = 'not-a-timestamp'
+         WHERE name = '0037_stats_daily_media_kind.sql'`,
+      )
+      .run();
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
+    insertMediaKind(sqlite, 1, day, 100, 'sticker', 4);
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.mediaKinds).toMatchObject({
+      totalMedia: 10,
+      classifiedMedia: 4,
+      unclassifiedMedia: 6,
+      coveragePercent: 40,
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: null,
+      untrackedDays: 0,
+      kinds: [{ kind: 'sticker', count: 4 }],
+    });
+  });
+
+  it('starts media counting on the same UTC day when the migration applied at midnight', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2026-12-30';
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = '2026-12-30T00:00:00.000Z'
+         WHERE name = '0036_stats_daily_media_count.sql'`,
+      )
+      .run();
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 7 });
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.mediaKinds).toMatchObject({
+      mediaTrackedFrom: '2026-12-30',
+      totalMedia: 7,
+      untrackedDays: 0,
+    });
+  });
+
+  it('keeps classified kinds within the same tracked days on a same-day fresh install', async () => {
+    const sqlite = harness.sqlite;
+    // Both migrations applied mid-day: media tracking starts next day, while
+    // kind breakdown already starts on the partial install day.
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:00:00'
+         WHERE name = '0036_stats_daily_media_count.sql'`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `UPDATE d1_migrations SET applied_at = '2026-12-30 12:05:00'
+         WHERE name = '0037_stats_daily_media_kind.sql'`,
+      )
+      .run();
+    insertUser(sqlite, { day: '2026-12-30', user_id: 100, message_count: 10, media_count: 10 });
+    insertMediaKind(sqlite, 1, '2026-12-30', 100, 'sticker', 10);
+    insertUser(sqlite, { day: '2026-12-31', user_id: 100, message_count: 20, media_count: 20 });
+    insertMediaKind(sqlite, 1, '2026-12-31', 100, 'sticker', 20);
+
+    const spanning = await getAdminChatStatsFromD1(
+      db,
+      1,
+      range('custom', ['2026-12-30', '2026-12-31']),
+    );
+    expect(spanning.mediaKinds).toEqual({
+      totalMedia: 20,
+      classifiedMedia: 20,
+      unclassifiedMedia: 0,
+      coveragePercent: 100,
+      kinds: [{ kind: 'sticker', count: 20 }],
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2026-12-30',
+      untrackedDays: 1,
+    });
+
+    const installDay = await getAdminChatStatsFromD1(db, 1, range('custom', ['2026-12-30']));
+    expect(installDay.mediaKinds).toMatchObject({
+      totalMedia: null,
+      classifiedMedia: 0,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      kinds: [],
+      untrackedDays: 1,
+    });
+  });
+
+  it('keeps kind rows for delayed messages dated before the breakdown rollout', async () => {
+    const sqlite = harness.sqlite;
+    insertUser(sqlite, { day: '2026-12-31', user_id: 100, message_count: 5, media_count: 5 });
+    insertMediaKind(sqlite, 1, '2026-12-31', 100, 'photo', 5);
+    insertUser(sqlite, { day: '2027-01-01', user_id: 100, message_count: 10, media_count: 10 });
+    insertMediaKind(sqlite, 1, '2027-01-01', 100, 'photo', 10);
+
+    const result = await getAdminChatStatsFromD1(
+      db,
+      1,
+      range('custom', ['2026-12-31', '2027-01-01']),
+    );
+
+    expect(result.mediaKinds).toEqual({
+      totalMedia: 15,
+      classifiedMedia: 15,
+      unclassifiedMedia: 0,
+      coveragePercent: 100,
+      kinds: [{ kind: 'photo', count: 15 }],
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: '2027-01-01',
+      untrackedDays: 0,
+    });
+  });
+
+  it('keeps the dashboard readable while migration 0036 is pending', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, word_count: 7, media_count: 10 });
+    sqlite.exec('ALTER TABLE stats_daily_user DROP COLUMN media_count');
+    sqlite.exec('DROP TABLE stats_daily_media_kind');
+    sqlite.exec(
+      `DELETE FROM d1_migrations
+       WHERE name IN ('0036_stats_daily_media_count.sql', '0037_stats_daily_media_kind.sql')`,
+    );
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.activity.total).toBe(5);
+    expect(result.activity.totalWords).toBe(7);
+    expect(result.mediaKinds).toEqual({
+      totalMedia: null,
+      classifiedMedia: 0,
+      unclassifiedMedia: null,
+      coveragePercent: null,
+      kinds: [],
+      mediaTrackedFrom: null,
+      breakdownFrom: null,
+      untrackedDays: 1,
+    });
+  });
+
+  it('keeps the known media total while migration 0037 is pending', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    insertUser(sqlite, { day, user_id: 100, message_count: 5, media_count: 10 });
+    sqlite.exec('DROP TABLE stats_daily_media_kind');
+    sqlite.exec(
+      "DELETE FROM d1_migrations WHERE name = '0037_stats_daily_media_kind.sql'",
+    );
+
+    const result = await getAdminChatStatsFromD1(db, 1, range('custom', [day]));
+
+    expect(result.activity.total).toBe(5);
+    expect(result.mediaKinds).toEqual({
+      totalMedia: 10,
+      classifiedMedia: 0,
+      unclassifiedMedia: 10,
+      coveragePercent: 0,
+      kinds: [],
+      mediaTrackedFrom: '2026-12-31',
+      breakdownFrom: null,
+      untrackedDays: 0,
+    });
+  });
+
+  it('includes media coverage in a provisional live snapshot', async () => {
+    const sqlite = harness.sqlite;
+    const day = '2027-01-01';
+    seedLiveDay(sqlite, day, 2, 2);
+    sqlite
+      .prepare('UPDATE stats_daily_user SET media_count = 5 WHERE chat_id = 1 AND day = ?')
+      .run(day);
+    insertMediaKind(sqlite, 1, day, 100, 'photo', 3);
+
+    const result = await getReadyAdminChatStatsFromD1(db, 1, range('today', [day]), day);
+
+    expect(result.kind).toBe('provisional');
+    if (result.kind === 'provisional') {
+      expect(result.stats.mediaKinds).toMatchObject({
+        totalMedia: 5,
+        classifiedMedia: 3,
+        unclassifiedMedia: 2,
+        coveragePercent: 60,
+        mediaTrackedFrom: '2026-12-31',
+        breakdownFrom: '2027-01-01',
+        untrackedDays: 0,
+        kinds: [{ kind: 'photo', count: 3 }],
+      });
+    }
   });
 
   it('reports no previous window and no longest recordings when that data is absent', async () => {

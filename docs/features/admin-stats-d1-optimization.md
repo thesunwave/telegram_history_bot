@@ -494,6 +494,32 @@ Source KV key patterns (consumed by the backfill; not read by admin stats):
   per-bucket, or per-word rows render zero in their respective rankings.
 - **Never mix sources for one range**: the whole response comes from the single
   D1 read.
+- `mediaKinds` reports media coverage for the same chat and range.
+  `totalMedia` sums `media_count` only on days from the first full UTC day
+  after migration 0036 was applied. `classifiedMedia` sums valid
+  `stats_daily_media_kind` rows on those same tracked days; delayed updates
+  dated before `breakdownFrom` are kept, while a fresh install's partial
+  install day is excluded. `kinds` is sorted by count descending.
+  `unclassifiedMedia` is the remainder. Per-kind list percentages use
+  `classifiedMedia`; overall `coveragePercent` is
+  `classifiedMedia / totalMedia`. Days before media tracking produce
+  `totalMedia: null` plus `untrackedDays`, never fake zeros. Baseline dates
+  come from `d1_migrations` in a bounded query before the aggregate batch;
+  migration timestamps are immutable, so this does not affect snapshot
+  consistency. A missing registry makes both dates null and coverage unknown.
+  Missing or unparsable rows are handled independently: a missing 0036 row
+  makes totals and coverage unknown; a missing 0037 row leaves totals known
+  but makes the breakdown unavailable; an unparsable 0037 row nulls only
+  `breakdownFrom` while available kind rows are still counted.
+- Pending-migration compatibility: the public-install `npm run deploy` can
+  publish the Worker before migrations apply (self-hosted upgrades use
+  `npm run deploy:upgrade`, which migrates first), so the query plan uses
+  migration rows as schema gates. Without a recorded 0036 the daily query
+  selects `0 AS media_count`;
+  without a recorded 0037 the kind statement is omitted. The rest of the
+  dashboard stays readable, and media coverage is unavailable or shows a known
+  total with zero classified. Unknown media is never folded into `other`. No
+  schema changes.
 
 ## Failure Semantics
 
