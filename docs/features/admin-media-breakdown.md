@@ -71,12 +71,13 @@ table reports unknown coverage even when both schema objects already exist.
 
 `stats_tracking(feature TEXT PRIMARY KEY, activated_at TEXT NOT NULL)` stores
 collector activation. Migration 0038 creates only the table. The collector
-calls `ensureStatsTrackingActivation` from the webhook and scheduled paths. It
-checks the tracking table and media schema readiness, writes `media_count` and
+calls `ensureStatsTrackingActivation` for eligible inbound message updates:
+storage must be configured, activity tracking enabled and the command not
+invisible. It checks the tracking table and media schema readiness, writes `media_count` and
 `media_kind` with `INSERT OR IGNORE`, and caches readiness per isolate. A
-one-minute retry cooldown limits probes while a schema migration is pending;
-after activation no D1 write happens for this metadata, including per-message
-processing.
+one-minute retry cooldown limits probes and idempotent writes while either
+schema is pending. After both features activate in an isolate, no D1 write
+happens for this metadata during per-message processing.
 
 Existing installations without markers report media coverage as unknown until
 the new collector activates; they do not invent a baseline from migration

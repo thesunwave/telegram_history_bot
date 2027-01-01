@@ -60,6 +60,7 @@ let d1: RealD1;
 
 afterEach(async () => {
   await Promise.allSettled(tasks);
+  resetStatsTrackingActivationState();
   await bindings.mf.dispose();
 });
 
@@ -233,6 +234,20 @@ describe("webhook", () => {
 
     expect(d1.rows('SELECT feature FROM stats_tracking ORDER BY feature'))
       .toEqual([{ feature: 'media_count' }, { feature: 'media_kind' }]);
+  });
+
+  it('does not record collector activation while activity tracking is disabled', async () => {
+    resetStatsTrackingActivationState();
+    const response = await worker.fetch(new Request('https://bot.example/telegram/webhook', {
+      method: 'POST',
+      headers: { 'X-Telegram-Bot-Api-Secret-Token': 's', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { message_id: 1, text: 'hello', chat: { id: 147, type: 'group' },
+        from: { id: 248, username: 'member' }, date: Math.floor(Date.now() / 1000) } }),
+    }), { ...env, ENABLE_ACTIVITY_TRACKING: 'false' }, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(d1.rows('SELECT feature FROM stats_tracking')).toEqual([]);
   });
 
   const adminAuth = `Basic ${btoa("admin:password")}`;

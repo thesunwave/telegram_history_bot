@@ -167,6 +167,16 @@ describe('readMediaTrackingMetadata', () => {
       breakdownFrom: '2027-01-01',
     });
 
+    // Day overflow must not normalize into a plausible activation date.
+    real.sqlite.exec(
+      `UPDATE stats_tracking SET activated_at = '2027-02-30T10:00:00Z'
+       WHERE feature = 'media_count'`,
+    );
+    await expect(readMediaTrackingMetadata(real.db)).resolves.toEqual({
+      mediaTrackedFrom: null,
+      breakdownFrom: '2027-01-01',
+    });
+
     real.sqlite.exec('DROP TABLE stats_tracking');
     await expect(readMediaTrackingMetadata(real.db)).resolves.toEqual({
       mediaTrackedFrom: null,

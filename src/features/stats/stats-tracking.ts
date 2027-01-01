@@ -55,6 +55,16 @@ function parseTrackingInstant(value: string | null | undefined): Date | null {
   if (!value) return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
+  const datePart = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(trimmed)?.[1];
+  if (datePart) {
+    const calendarDay = new Date(`${datePart}T00:00:00Z`);
+    if (
+      Number.isNaN(calendarDay.getTime()) ||
+      calendarDay.toISOString().slice(0, 10) !== datePart
+    ) {
+      return null;
+    }
+  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
     const dateOnly = new Date(`${trimmed}T00:00:00Z`);
     return Number.isNaN(dateOnly.getTime()) ? null : dateOnly;

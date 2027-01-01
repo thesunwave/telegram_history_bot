@@ -137,17 +137,22 @@ async function timeCommand<T>(
 async function acceptTelegramUpdate(
   update: unknown, env: Env, ctx: ExecutionContext, origin: string, started: number,
 ) {
-  // The collector records feature activation only after its schema is ready;
-  // a ready isolate turns this into an in-memory check with no D1 writes.
-  if (env.DB) {
-    ctx.waitUntil(ensureStatsTrackingActivation(env.DB).catch(() => {}));
-  }
   const message = getTextMessage(update);
   const incoming = (update as { message?: unknown } | null)?.message;
   const activity = classifyMessageActivity(incoming);
   const command = message?.text?.startsWith('/') ? beginCommand(env, message.text, started) : null;
   // An ephemeral command is invisible to the chat: answer it, but never store or count it.
   const invisible = Boolean(message && incomingEphemeralId(message));
+  const collectorEnabled =
+    env.RAW_MESSAGE_STORAGE_MODE !== 'unconfigured' &&
+    env.ENABLE_ACTIVITY_TRACKING !== 'false' &&
+    env.ENABLE_ACTIVITY_TRACKING !== false;
+  // Activation is recorded only when this update is eligible for collection
+  // and the collector's schema is ready. A ready isolate turns this into an
+  // in-memory check with no D1 writes.
+  if (env.DB && incoming && collectorEnabled && !invisible) {
+    ctx.waitUntil(ensureStatsTrackingActivation(env.DB).catch(() => {}));
+  }
   if (String(env.ENABLE_ACTIVITY_TRACKING) !== 'false' && !invisible) {
     try {
       // Messages that reach recordMessage are profiled by CountersDO, which falls
@@ -966,9 +971,6 @@ export default {
     _ctx: ExecutionContext,
   ): Promise<void> {
     env = await withRuntimeSettings(env);
-    if (env.DB) {
-      await ensureStatsTrackingActivation(env.DB);
-    }
     // Phase 3a: the distinct temporary backfill cron (`* * * * *`) runs ONLY
     // the D1 aggregate backfill and returns before provider initialization,
     // summary, and cleanup. The exact daily cron (`59 23 * * *`) keeps its
