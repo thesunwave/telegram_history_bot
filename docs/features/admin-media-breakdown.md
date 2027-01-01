@@ -48,7 +48,11 @@ Media and kind data start at different times, so a single total is not enough:
 - `kinds` contains only non-zero valid kinds, sorted by count descending then
   name. Rows are scoped to the selected chat and range.
 - `untrackedDays` counts range days before `mediaTrackedFrom`. No historical
-  backfill is attempted, and no absent data is rendered as zero activity.
+  backfill is attempted, and days before the first full tracked day are not
+  rendered as zero activity. `stats_tracking` records only first activation,
+  not continuous coverage: if collection is later disabled, rolled back or
+  interrupted by an ingestion outage, post-activation days can still appear as
+  zero or partial. Continuous coverage monitoring is outside this feature.
 
 Timestamps accept SQLite's `YYYY-MM-DD HH:MM:SS` UTC shape and ISO instants
 with a zone. Missing or unparsable markers make only their own window unknown.
