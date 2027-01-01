@@ -84,7 +84,10 @@ New installations **require an explicit storage decision** before Telegram is co
   `contact`, `other`); it starts with migration 0037 and covers media counted
   from that release onward. Earlier media (`media_count` recorded before the
   breakdown rollout, including earlier events on the rollout day) has no kind
-  rows, so kind sums can be lower than `media_count` for those days.
+  rows, so kind sums can be lower than `media_count` for those days. The
+  admin dashboard's **Media** tab shows the selected period's total media,
+  classification coverage and kind breakdown, with days before tracking shown
+  as unknown rather than zero; type percentages use classified media only.
 - **Message history + statistics:** save raw messages temporarily in your Cloudflare
   Durable Objects/KV (seven-day date-based retention by default) to allow
   AI summaries, context analysis and replay.

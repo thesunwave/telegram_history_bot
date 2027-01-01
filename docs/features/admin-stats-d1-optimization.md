@@ -494,6 +494,17 @@ Source KV key patterns (consumed by the backfill; not read by admin stats):
   per-bucket, or per-word rows render zero in their respective rankings.
 - **Never mix sources for one range**: the whole response comes from the single
   D1 read.
+- `mediaKinds` reports media coverage for the same chat and range.
+  `totalMedia` sums `media_count` only on days from the first full UTC day
+  after migration 0036 was applied, `classifiedMedia` sums
+  `stats_daily_media_kind`, and `kinds` is sorted by count descending.
+  `unclassifiedMedia` is the remainder, and coverage percentages use
+  `classifiedMedia` as their denominator. Days before media tracking produce
+  `totalMedia: null` plus `untrackedDays`, never fake zeros. Baseline dates come
+  from `d1_migrations` in a separate bounded query alongside the aggregate
+  batch; the registry is immutable, so snapshot consistency is unaffected. If
+  the registry or a row is missing, dates are null and coverage is unknown.
+  Unknown media is never folded into the `other` kind. No schema changes.
 
 ## Failure Semantics
 

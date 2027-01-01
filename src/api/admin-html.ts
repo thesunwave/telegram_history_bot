@@ -692,6 +692,145 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     @media (max-width: 860px), (pointer: coarse) {
       input, select, textarea, .selectInput { font-size: 16px !important; }
     }
+
+    /* Media breakdown palette: voice matches the accent chart series, circles match orange. */
+    :root {
+      --media-kind-sticker: #a57a10;
+      --media-kind-photo: #16825d;
+      --media-kind-voice: var(--accent);
+      --media-kind-video: #b4417e;
+      --media-kind-animation: #6d5bd0;
+      --media-kind-audio: #4a6580;
+      --media-kind-video-note: var(--orange);
+      --media-kind-document: #2f66a8;
+      --media-kind-poll: #0f7f72;
+      --media-kind-location: #4f7f1a;
+      --media-kind-contact: #8a4cab;
+      --media-kind-other: #64707f;
+    }
+    :root[data-theme-mode="dark"] {
+      --media-kind-sticker: #e7c65c;
+      --media-kind-photo: #6fd6a6;
+      --media-kind-voice: var(--accent);
+      --media-kind-video: #e57fb0;
+      --media-kind-animation: #a99df5;
+      --media-kind-audio: #9fb3c8;
+      --media-kind-video-note: var(--orange);
+      --media-kind-document: #8fb7e8;
+      --media-kind-poll: #5fd0c0;
+      --media-kind-location: #a8d86b;
+      --media-kind-contact: #d8a6f0;
+      --media-kind-other: #8b98a9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme-mode="system"] {
+        --media-kind-sticker: #e7c65c;
+        --media-kind-photo: #6fd6a6;
+        --media-kind-voice: var(--accent);
+        --media-kind-video: #e57fb0;
+        --media-kind-animation: #a99df5;
+        --media-kind-audio: #9fb3c8;
+        --media-kind-video-note: var(--orange);
+        --media-kind-document: #8fb7e8;
+        --media-kind-poll: #5fd0c0;
+        --media-kind-location: #a8d86b;
+        --media-kind-contact: #d8a6f0;
+        --media-kind-other: #8b98a9;
+      }
+    }
+
+    .mediaKindsTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+    .mediaKindsMeta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; }
+    .mediaCoverageChip {
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+      padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
+      font-size: 11.5px; font-weight: 600; line-height: 1.4;
+    }
+    .mediaCoverageChip svg { width: 13px; height: 13px; }
+    .mediaCovSummary {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin: 2px 0 14px; border: 1px solid var(--line-soft); border-radius: 12px;
+      background: var(--surface); overflow: hidden;
+    }
+    .mediaCovBlock { padding: 12px 16px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .mediaCovBlock + .mediaCovBlock { border-left: 1px solid var(--line-soft); }
+    .mediaCovLabel {
+      display: flex; align-items: flex-start; gap: 7px; min-width: 0;
+      font-size: 12px; line-height: 1.3; color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .mediaCovLabel .swatch { margin-top: 2px; }
+    .mediaCovVal {
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
+      font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; font-variant-numeric: tabular-nums;
+    }
+    .mediaCovPct {
+      font-size: 12px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft);
+      border-radius: 999px; padding: 1px 7px; line-height: 1.5;
+    }
+    .swatch.hatched { background: repeating-linear-gradient(135deg, var(--line) 0 2px, var(--track) 2px 5px); }
+
+    .mediaKindsStack { display: flex; gap: 3px; height: 12px; margin: 4px 0 16px; }
+    .mediaKindsStack span { display: block; min-width: 3px; border-radius: 4px; }
+    .mediaKindsStack span.unknown {
+      background: repeating-linear-gradient(135deg, var(--line) 0 2px, var(--track) 2px 5px);
+    }
+    .mediaKindsListHead {
+      display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px;
+      margin: 0 0 6px; font-size: 12px; color: var(--muted);
+    }
+    .mediaKindsListHead strong { font-weight: 600; color: var(--text-2); }
+    .mediaKindsGrid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px;
+    }
+    .mediaKindRow {
+      display: grid; grid-template-columns: 10px minmax(84px, 112px) minmax(46px, 1fr) auto 52px;
+      align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); min-width: 0;
+    }
+    .mediaKindRow:nth-child(-n+2) { border-top: 0; padding-top: 2px; }
+    .mediaKindSwatch { width: 10px; height: 10px; border-radius: 3px; }
+    .mediaKindName { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mediaKindBar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+    .mediaKindBar > span { display: block; height: 100%; min-width: 3px; border-radius: 3px; }
+    .mediaKindCount { font-weight: 600; font-size: 13.5px; font-variant-numeric: tabular-nums; text-align: right; }
+    .mediaKindShare { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+    .mediaCoverageNote {
+      display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 10px 12px;
+      background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px;
+      color: var(--text-2); font-size: 12.5px; line-height: 1.5;
+    }
+    .mediaCoverageNote svg { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+    .mediaKindsEmpty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 30px 16px 22px; }
+    .mediaEmptyIcon {
+      width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+      background: var(--accent-soft); color: var(--accent-strong); margin-bottom: 4px;
+    }
+    .mediaEmptyIcon svg { width: 24px; height: 24px; }
+    .mediaKindsEmpty h3 { margin: 0; font-size: 15px; font-weight: 600; }
+    .mediaKindsEmpty p { margin: 0; max-width: 480px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .mediaKindsEmpty.compact { padding: 20px 16px 16px; }
+    .mediaVoiceSection { display: flex; flex-direction: column; gap: 14px; }
+    .mediaSectionHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin: 6px 2px 0; }
+    .mediaSectionHead h2 { margin: 0; font-size: 18px; font-weight: 600; }
+
+    @media (max-width: 860px) {
+      .mediaKindsGrid { grid-template-columns: 1fr; column-gap: 0; }
+      .mediaKindRow { border-top: 1px solid var(--line-soft); padding: 9px 0; }
+      .mediaKindRow:first-child { border-top: 0; padding-top: 2px; }
+      .mediaKindRow:nth-child(2) { border-top: 1px solid var(--line-soft); padding-top: 9px; }
+      .mediaKindsMeta { justify-content: flex-start; }
+      .mediaCovBlock { padding: 10px 12px; }
+      .mediaCovVal { font-size: 21px; gap: 5px; margin-top: auto; }
+      .mediaCovLabel { font-size: 11.5px; gap: 5px; }
+      .mediaCovPct { font-size: 11px; padding: 0 6px; }
+      .mediaSectionHead { margin-top: 4px; }
+    }
+    @media (max-width: 560px) {
+      .mediaCovSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mediaCovBlock:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--line-soft); }
+      .mediaCovBlock:nth-child(2) { border-left: 0; }
+      .mediaCovLabel { min-height: 0; }
+    }
   </style>
 </head>
 <body>
@@ -707,7 +846,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       <nav class="navGroup" aria-label="${h('Разделы')}">
         <a class="navLink" href="#overview" data-view-link="overview">${navIcon('overview')}<span>${h('Обзор')}</span></a>
         <a class="navLink" href="#people" data-view-link="people">${navIcon('people')}<span>${h('Люди')}</span></a>
-        <a class="navLink" href="#media" data-view-link="media">${navIcon('media')}<span>${h('Голос')}</span></a>
+        <a class="navLink" href="#media" data-view-link="media">${navIcon('media')}<span>${h('Медиа')}</span></a>
         <a class="navLink" href="#forwards" data-view-link="forwards">${navIcon('forwards')}<span>${h('Репосты')}</span></a>
         <a class="navLink" href="#achievements" data-view-link="achievements">${navIcon('achievements')}<span>${h('Достижения')}</span></a>
         <a class="navLink" href="#profanity" data-view-link="profanity">${navIcon('profanity')}<span>${h('Мат')}</span></a>
@@ -900,28 +1039,45 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
         <section class="view hidden" data-view="media">
           <div class="stack">
-            <div class="grid" id="mediaKpis"></div>
-            <section class="card">
+            <section class="card" aria-labelledby="mediaKindsHeading">
               <div class="cardHead">
-                <h2>${h('Минуты по дням')}</h2>
-                <div class="legend">
-                  <span><span class="swatch" style="background:var(--accent)"></span>${h('голосовые')}</span>
-                  <span><span class="swatch" style="background:var(--orange)"></span>${h('кружочки')}</span>
+                <div class="mediaKindsTitle">
+                  <h2 id="mediaKindsHeading">${h('Медиа по видам')}</h2>
+                  <span class="cardHint" id="mediaKindsHint">${h('распределение медиа-сообщений за период')}</span>
                 </div>
+                <div class="mediaKindsMeta" id="mediaKindsMeta"></div>
               </div>
-              <div class="chartBox"><canvas id="mediaDailyChart" aria-label="${h('Минуты голосовых и кружочков по дням')}" role="img"></canvas></div>
-              <div class="chartEmpty hidden" id="mediaDailyEmpty">${h('Нет данных')}</div>
+              <div id="mediaKindsBody"></div>
             </section>
-            <div class="mediaGrid">
+
+            <section class="mediaVoiceSection" aria-labelledby="mediaVoiceHeading">
+              <div class="mediaSectionHead">
+                <h2 id="mediaVoiceHeading">${h('Голосовые и кружочки')}</h2>
+                <span class="cardHint">${h('длительность, минуты по дням и топы участников')}</span>
+              </div>
+              <div class="grid" id="mediaKpis"></div>
               <section class="card">
-                <div class="cardHead"><h2>${h('Голосовые')}</h2><span class="cardHint">${h('кто больше наговорил')}</span></div>
-                <div id="activityVoiceUsers"></div>
+                <div class="cardHead">
+                  <h2>${h('Минуты по дням')}</h2>
+                  <div class="legend">
+                    <span><span class="swatch" style="background:var(--accent)"></span>${h('голосовые')}</span>
+                    <span><span class="swatch" style="background:var(--orange)"></span>${h('кружочки')}</span>
+                  </div>
+                </div>
+                <div class="chartBox"><canvas id="mediaDailyChart" aria-label="${h('Минуты голосовых и кружочков по дням')}" role="img"></canvas></div>
+                <div class="chartEmpty hidden" id="mediaDailyEmpty">${h('Нет данных')}</div>
               </section>
-              <section class="card">
-                <div class="cardHead"><h2>${h('Кружочки')}</h2><span class="cardHint">${h('кто больше снял')}</span></div>
-                <div id="activityVideoNoteUsers"></div>
-              </section>
-            </div>
+              <div class="mediaGrid">
+                <section class="card">
+                  <div class="cardHead"><h2>${h('Голосовые')}</h2><span class="cardHint">${h('кто больше наговорил')}</span></div>
+                  <div id="activityVoiceUsers"></div>
+                </section>
+                <section class="card">
+                  <div class="cardHead"><h2>${h('Кружочки')}</h2><span class="cardHint">${h('кто больше снял')}</span></div>
+                  <div id="activityVideoNoteUsers"></div>
+                </section>
+              </div>
+            </section>
           </div>
         </section>
 
@@ -1133,7 +1289,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     const VIEWS = {
       overview: ${js('Обзор')},
       people: ${js('Люди')},
-      media: ${js('Голос и кружки')},
+      media: ${js('Медиа')},
       forwards: ${js('Репосты')},
       achievements: ${js('Достижения')},
       profanity: ${js('Мат')},
@@ -2192,7 +2348,269 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     // ---------- media ----------
 
+    const MEDIA_CALENDAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>';
+    const MEDIA_EMPTY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L7 19"/><path d="M7 3v3M17 3v3" opacity=".45"/></svg>';
+    const MEDIA_INFO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>';
+    const MEDIA_KIND_LABELS = {
+      sticker: ${js('Стикеры')},
+      photo: ${js('Фото')},
+      voice: ${js('Голосовые')},
+      video: ${js('Видео')},
+      animation: ${js('GIF-анимации')},
+      audio: ${js('Аудио')},
+      video_note: ${js('Кружочки')},
+      document: ${js('Документы')},
+      poll: ${js('Опросы')},
+      location: ${js('Геопозиции')},
+      contact: ${js('Контакты')},
+      other: ${js('Другое')}
+    };
+
+    function formatMediaDay(day) {
+      const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(day || ''));
+      return match ? match[3] + '.' + match[2] + '.' + match[1] : String(day || '');
+    }
+
+    function formatMediaShare(value) {
+      const rounded = Math.round((Number(value) || 0) * 10) / 10;
+      return rounded.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+    }
+
+    function mediaKindLabel(kind) {
+      return Object.prototype.hasOwnProperty.call(MEDIA_KIND_LABELS, kind)
+        ? MEDIA_KIND_LABELS[kind]
+        : ${js('Другое')};
+    }
+
+    function mediaKindColor(kind) {
+      return Object.prototype.hasOwnProperty.call(MEDIA_KIND_LABELS, kind)
+        ? 'var(--media-kind-' + kind + ')'
+        : 'var(--media-kind-other)';
+    }
+
+    function mediaKindsEmpty(title, text, compact) {
+      const box = el('div', 'mediaKindsEmpty' + (compact ? ' compact' : ''));
+      const icon = el('div', 'mediaEmptyIcon');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = MEDIA_EMPTY_SVG;
+      box.append(icon, el('h3', '', title), el('p', '', text));
+      return box;
+    }
+
+    function mediaCovSummary(total, classified, unclassified, coveragePercent) {
+      const box = el('div', 'mediaCovSummary');
+      const block = (labelNode, valueNode) => {
+        const item = el('div', 'mediaCovBlock');
+        item.append(labelNode, valueNode);
+        box.append(item);
+      };
+      block(el('span', 'mediaCovLabel', ${js('Всего медиа')}), el('span', 'mediaCovVal', formatNumber(total)));
+      const classifiedLabel = el('span', 'mediaCovLabel');
+      const classifiedSwatch = el('span', 'swatch');
+      classifiedSwatch.style.background = 'var(--accent)';
+      classifiedLabel.append(classifiedSwatch, document.createTextNode(${js('Классифицировано')}));
+      const classifiedVal = el('span', 'mediaCovVal');
+      classifiedVal.append(document.createTextNode(formatNumber(classified)));
+      if (classified > 0 && coveragePercent !== null) {
+        classifiedVal.append(el('span', 'mediaCovPct', coveragePercent + '%'));
+      }
+      block(classifiedLabel, classifiedVal);
+      const unknownLabel = el('span', 'mediaCovLabel');
+      unknownLabel.append(el('span', 'swatch hatched'), document.createTextNode(${js('Без разбивки')}));
+      block(unknownLabel, el('span', 'mediaCovVal', formatNumber(unclassified)));
+      return box;
+    }
+
+    function renderMediaKinds(stats) {
+      const data = stats.mediaKinds || null;
+      const hint = document.getElementById('mediaKindsHint');
+      const meta = document.getElementById('mediaKindsMeta');
+      const body = document.getElementById('mediaKindsBody');
+      if (!hint || !meta || !body) return;
+      hint.textContent = stats.period === 'today'
+        ? ${js('распределение медиа-сообщений за сегодня')}
+        : ${js('распределение медиа-сообщений за период')};
+      meta.replaceChildren();
+      body.replaceChildren();
+      const breakdownFrom = data && data.breakdownFrom ? formatMediaDay(data.breakdownFrom) : '';
+      if (breakdownFrom) {
+        const chip = el('span', 'mediaCoverageChip');
+        const icon = el('span', 'mediaChipIcon');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = MEDIA_CALENDAR_SVG;
+        chip.append(icon, el('span', '', fmt(${js('с {date}')}, { date: breakdownFrom })));
+        meta.append(chip);
+      }
+      const unavailableText = ${js('Данные о медиа за этот период недоступны. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')};
+      if (!data) {
+        body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, unavailableText));
+        return;
+      }
+      if (data.totalMedia === null || data.totalMedia === undefined) {
+        const tracked = data.mediaTrackedFrom ? formatMediaDay(data.mediaTrackedFrom) : '';
+        let text = unavailableText;
+        if (breakdownFrom && tracked) {
+          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}, а общее количество медиа начало учитываться только с {tracked}. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom, tracked });
+        } else if (breakdownFrom) {
+          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}. Количество медиа за этот период неизвестно. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom });
+        } else if (tracked) {
+          text = fmt(${js('До {tracked} данные о медиа не велись, поэтому за этот период их нет. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { tracked });
+        }
+        body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, text));
+        return;
+      }
+      const total = Number(data.totalMedia) || 0;
+      const classified = Number(data.classifiedMedia) || 0;
+      const unclassified = data.unclassifiedMedia === null || data.unclassifiedMedia === undefined
+        ? Math.max(0, total - classified)
+        : Math.max(0, Number(data.unclassifiedMedia) || 0);
+      const coveragePercent = data.coveragePercent === null || data.coveragePercent === undefined
+        ? null
+        : Number(data.coveragePercent);
+      body.append(mediaCovSummary(total, classified, unclassified, coveragePercent));
+      if (classified === 0) {
+        if (total > 0) {
+          const stack = el('div', 'mediaKindsStack');
+          stack.setAttribute('role', 'img');
+          stack.setAttribute(
+            'aria-label',
+            fmt(${js('Медиа без разбивки: {unclassified}')}, { unclassified: formatNumber(unclassified) }),
+          );
+          const unknown = el('span', 'unknown');
+          unknown.style.flex = '1 1 0';
+          stack.append(unknown);
+          body.append(stack);
+          let text;
+          if (breakdownFrom) {
+            text = fmt(
+              ${js('За этот период известно {total} медиа, но классификация по видам ведётся с {date}. Поэтому разбивки нет — это не нулевая активность.')},
+              { total: formatNumber(total), date: breakdownFrom },
+            );
+          } else {
+            text = ${js('Классификация медиа по видам пока недоступна. Это не нулевая активность.')};
+          }
+          body.append(mediaKindsEmpty(${js('За выбранный период разбивки ещё нет')}, text, true));
+          return;
+        }
+        const title = data.untrackedDays > 0
+          ? ${js('В учтённые дни медиа не найдено')}
+          : ${js('Медиа за период не найдено')};
+        const text = data.untrackedDays > 0 && data.mediaTrackedFrom
+          ? fmt(
+              ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
+              { date: formatMediaDay(data.mediaTrackedFrom) },
+            )
+          : ${js('За выбранный период сообщений с медиа нет.')};
+        body.append(mediaKindsEmpty(title, text, true));
+        return;
+      }
+      const kinds = Array.isArray(data.kinds) ? data.kinds : [];
+      const stack = el('div', 'mediaKindsStack');
+      stack.setAttribute('role', 'img');
+      stack.setAttribute(
+        'aria-label',
+        fmt(
+          ${js('Структура медиа: {classified} классифицировано, {unclassified} без разбивки')},
+          { classified: formatNumber(classified), unclassified: formatNumber(unclassified) },
+        ),
+      );
+      for (const item of kinds) {
+        const count = Math.max(0, Number(item.count) || 0);
+        if (count <= 0) continue;
+        const label = mediaKindLabel(item.kind);
+        const shareOfAll = total > 0 ? (count / total) * 100 : 0;
+        const segment = el('span');
+        segment.style.flex = count + ' 1 0';
+        segment.style.background = mediaKindColor(item.kind);
+        segment.title = fmt(
+          ${js('{label} — {count} ({share} от всех медиа)')},
+          { label, count: formatNumber(count), share: formatMediaShare(shareOfAll) },
+        );
+        stack.append(segment);
+      }
+      if (unclassified > 0) {
+        const unknown = el('span', 'unknown');
+        unknown.style.flex = unclassified + ' 1 0';
+        unknown.title = fmt(
+          ${js('{label} — {count} ({share} от всех медиа)')},
+          {
+            label: ${js('Без разбивки')},
+            count: formatNumber(unclassified),
+            share: formatMediaShare(total > 0 ? (unclassified / total) * 100 : 0),
+          },
+        );
+        stack.append(unknown);
+      }
+      body.append(stack);
+      const listHead = el('div', 'mediaKindsListHead');
+      listHead.append(
+        el('strong', '', ${js('Виды медиа')}),
+        el('span', '', fmt(${js('% от классифицированных ({count})')}, { count: formatNumber(classified) })),
+      );
+      body.append(listHead);
+      const grid = el('div', 'mediaKindsGrid');
+      for (const item of kinds) {
+        const count = Math.max(0, Number(item.count) || 0);
+        if (count <= 0) continue;
+        const label = mediaKindLabel(item.kind);
+        const color = mediaKindColor(item.kind);
+        const share = classified > 0 ? (count / classified) * 100 : 0;
+        const row = el('div', 'mediaKindRow');
+        const swatch = el('span', 'mediaKindSwatch');
+        swatch.style.background = color;
+        const bar = el('span', 'mediaKindBar');
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = el('span');
+        fill.style.width = share.toFixed(1) + '%';
+        fill.style.background = color;
+        bar.append(fill);
+        row.append(
+          swatch,
+          el('span', 'mediaKindName', label),
+          bar,
+          el('span', 'mediaKindCount', formatNumber(count)),
+          el('span', 'mediaKindShare', formatMediaShare(share)),
+        );
+        grid.append(row);
+      }
+      body.append(grid);
+      const noteParts = [];
+      if (breakdownFrom) {
+        noteParts.push(fmt(${js('Разбивка по видам ведётся с {date}.')}, { date: breakdownFrom }));
+      }
+      if (unclassified > 0) {
+        noteParts.push(
+          fmt(
+            ${js('{unclassified} медиа без разбивки — проценты по видам считаются от {classified} классифицированных.')},
+            { unclassified: formatNumber(unclassified), classified: formatNumber(classified) },
+          ),
+        );
+      } else {
+        noteParts.push(
+          fmt(
+            ${js('Проценты по видам считаются от {classified} классифицированных.')},
+            { classified: formatNumber(classified) },
+          ),
+        );
+      }
+      if (data.untrackedDays > 0 && data.mediaTrackedFrom) {
+        noteParts.push(
+          fmt(
+            ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
+            { date: formatMediaDay(data.mediaTrackedFrom) },
+          ),
+        );
+      }
+      const note = el('div', 'mediaCoverageNote');
+      const noteIcon = el('span', 'mediaNoteIcon');
+      noteIcon.setAttribute('aria-hidden', 'true');
+      noteIcon.innerHTML = MEDIA_INFO_SVG;
+      note.append(noteIcon, el('span', '', noteParts.join(' ')));
+      body.append(note);
+    }
+
     function renderMedia(stats) {
+      renderMediaKinds(stats);
       const activity = stats.activity || {};
       const previous = stats.previous || null;
       const longestVoice = activity.longestVoice;
