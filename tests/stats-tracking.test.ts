@@ -9,14 +9,24 @@ import {
 
 function countingDb(db: D1Database): {
   db: D1Database;
-  calls: () => { prepareCalls: number; batchCalls: number };
+  calls: () => { prepareCalls: number; batchCalls: number; writeCalls: number };
 } {
   let prepareCalls = 0;
   let batchCalls = 0;
+  let writeCalls = 0;
+  const wrapStatement = (statement: any, sql: string): any => ({
+    bind: (...values: unknown[]) => wrapStatement(statement.bind(...values), sql),
+    all: () => statement.all(),
+    first: (column?: string) => statement.first(column),
+    run: () => {
+      if (/\bINSERT\b/i.test(sql)) writeCalls += 1;
+      return statement.run();
+    },
+  });
   const wrapped = {
     prepare(sql: string) {
       prepareCalls += 1;
-      return db.prepare(sql);
+      return wrapStatement(db.prepare(sql), sql);
     },
     batch(statements: unknown[]) {
       batchCalls += 1;
@@ -26,7 +36,7 @@ function countingDb(db: D1Database): {
       return db.exec(sql);
     },
   } as unknown as D1Database;
-  return { db: wrapped, calls: () => ({ prepareCalls, batchCalls }) };
+  return { db: wrapped, calls: () => ({ prepareCalls, batchCalls, writeCalls }) };
 }
 
 describe('stats tracking activation', () => {
@@ -53,7 +63,8 @@ describe('stats tracking activation', () => {
         { feature: 'media_kind', activated_at: '2027-01-02T10:15:00.000Z' },
       ]);
     const afterFirstCall = counted.calls();
-    expect(afterFirstCall.batchCalls).toBe(1);
+    expect(afterFirstCall.writeCalls).toBe(1);
+    expect(afterFirstCall.batchCalls).toBe(0);
 
     vi.setSystemTime(new Date('2027-01-02T11:15:00.000Z'));
     await ensureStatsTrackingActivation(counted.db);
@@ -96,7 +107,7 @@ describe('stats tracking activation', () => {
     vi.setSystemTime(new Date('2027-01-02T11:00:00.000Z'));
     await ensureStatsTrackingActivation(counted.db);
 
-    expect(counted.calls().batchCalls).toBe(0);
+    expect(counted.calls().writeCalls).toBe(0);
     expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
       .toEqual([
         { feature: 'media_count', activated_at: '2027-01-02T10:00:00.000Z' },

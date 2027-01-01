@@ -1,4 +1,4 @@
-import type { D1Database, D1PreparedStatement, D1Result } from '@cloudflare/workers-types';
+import type { D1Database, D1Result } from '@cloudflare/workers-types';
 import { hasMediaCountColumn, hasMediaKindTable } from './d1-counter-reader';
 
 /**
@@ -10,8 +10,6 @@ import { hasMediaCountColumn, hasMediaKindTable } from './d1-counter-reader';
 export const MEDIA_COUNT_FEATURE = 'media_count';
 export const MEDIA_KIND_FEATURE = 'media_kind';
 
-const TRACKING_UPSERT =
-  'INSERT OR IGNORE INTO stats_tracking (feature, activated_at) VALUES (?, ?)';
 // While a schema migration is pending, retry probes at most once a minute per
 // binding. Once both media features are tracked for a binding, calls with that
 // binding never touch D1 for activation again.
@@ -134,7 +132,7 @@ export async function readMediaTrackingMetadata(
   };
 }
 
-function isSuccessfulBatchResult(result: D1Result<unknown>): boolean {
+function isSuccessfulResult(result: D1Result<unknown>): boolean {
   return (result as unknown as { error?: unknown }).error === undefined &&
     (result as unknown as { success?: boolean }).success !== false;
 }
@@ -149,21 +147,23 @@ async function activate(db: D1Database, state: ActivationState): Promise<void> {
     ]);
     const mediaCountKnown = parseTrackingInstant(activations.get(MEDIA_COUNT_FEATURE)) !== null;
     const mediaKindKnown = parseTrackingInstant(activations.get(MEDIA_KIND_FEATURE)) !== null;
-    const statements: D1PreparedStatement[] = [];
+    const entries: Array<[string, string]> = [];
     const activatedAt = new Date().toISOString();
     if (hasMediaCount && !mediaCountKnown) {
-      statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_COUNT_FEATURE, activatedAt));
+      entries.push([MEDIA_COUNT_FEATURE, activatedAt]);
     }
     if (hasMediaKind && !mediaKindKnown) {
-      statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_KIND_FEATURE, activatedAt));
+      entries.push([MEDIA_KIND_FEATURE, activatedAt]);
     }
     let countTracked = mediaCountKnown;
     let kindTracked = mediaKindKnown;
-    if (statements.length > 0) {
-      const results = await db.batch(statements);
-      const succeeded = results.length === statements.length &&
-        results.every(isSuccessfulBatchResult);
-      if (!succeeded) return;
+    if (entries.length > 0) {
+      const placeholders = entries.map(() => '(?, ?)').join(', ');
+      const result = await db
+        .prepare(`INSERT OR IGNORE INTO stats_tracking (feature, activated_at) VALUES ${placeholders}`)
+        .bind(...entries.flatMap(([feature, timestamp]) => [feature, timestamp]))
+        .run();
+      if (!isSuccessfulResult(result)) return;
       countTracked = countTracked || hasMediaCount;
       kindTracked = kindTracked || hasMediaKind;
     }
