@@ -1,4 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import type { MediaKind } from './media-kind';
 
 /**
  * Current aggregate totals read back from D1 by the serialized CountersDO
@@ -46,6 +47,43 @@ async function firstRow<T>(db: D1Database, sql: string, params: unknown[]): Prom
 export function isMissingMediaCountColumnError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /no column named media_count|no such column:\s*media_count/i.test(message);
+}
+
+/** True when D1 predates the additive migration that created the breakdown table. */
+export function isMissingMediaKindTableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /no such table:\s*stats_daily_media_kind\b/i.test(message);
+}
+
+/** True when migration 0037 (media kind breakdown table) is present. */
+export async function hasMediaKindTable(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT 1 FROM stats_daily_media_kind LIMIT 0').all();
+    return true;
+  } catch (error) {
+    if (isMissingMediaKindTableError(error)) return false;
+    throw error;
+  }
+}
+
+/** Exact per-user/day/kind total from D1; a pre-0037 schema reads as zero. */
+export async function readMediaKindCount(
+  db: D1Database,
+  input: { chatId: number; userId: number; day: string; kind: MediaKind },
+): Promise<number> {
+  try {
+    const row = await firstRow<{ count: number }>(
+      db,
+      'SELECT count FROM stats_daily_media_kind WHERE chat_id = ? AND day = ? AND user_id = ? AND kind = ?',
+      [input.chatId, input.day, input.userId, input.kind],
+    );
+    return toInt(row?.count);
+  } catch (error) {
+    // A Worker published before migration 0037 runs keeps counting media; the
+    // breakdown row is written after the migration lands.
+    if (isMissingMediaKindTableError(error)) return 0;
+    throw error;
+  }
 }
 
 async function readUserDailyTotals(

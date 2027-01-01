@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type { Env } from '../../core/env';
+import { hasMediaKindTable, isMissingMediaKindTableError } from './d1-counter-reader';
 
 /**
  * D1 read helpers for the Telegram stats commands. Day bounds are inclusive
@@ -205,11 +206,12 @@ export type StatsResetScope = 'all' | 'profanity' | 'criminal';
 export async function deleteChatStats(env: Env, chatId: number, scope: StatsResetScope): Promise<void> {
   const db = requireDb(env);
   // Any reset makes a built year in review stale; the job rebuilds it from what is left.
-  const statements: string[] = [
+  const baseStatements: string[] = [
     'DELETE FROM wrapped_engagement WHERE chat_id = ?',
     'DELETE FROM wrapped_snapshots WHERE chat_id = ?',
     'DELETE FROM wrapped_member_snapshots WHERE chat_id = ?',
   ];
+  const statements: string[] = [...baseStatements];
   if (scope === 'all') {
     statements.push(
       'DELETE FROM stats_daily_user WHERE chat_id = ?',
@@ -234,5 +236,19 @@ export async function deleteChatStats(env: Env, chatId: number, scope: StatsRese
       'DELETE FROM violation_stats WHERE chat_id = ?',
     );
   }
-  await db.batch(statements.map((sql) => db.prepare(sql).bind(chatId)));
+  const run = (includeMediaKind: boolean) => {
+    const sql = scope === 'all' && includeMediaKind
+      ? [...statements, 'DELETE FROM stats_daily_media_kind WHERE chat_id = ?']
+      : statements;
+    return db.batch(sql.map((statement) => db.prepare(statement).bind(chatId)));
+  };
+  try {
+    await run(scope === 'all');
+  } catch (error) {
+    if (scope !== 'all' || !isMissingMediaKindTableError(error)) throw error;
+    // A Worker published before migration 0037 still has to clear every table
+    // that exists. Re-check the schema so a migration that landed meanwhile
+    // is not skipped.
+    await run(await hasMediaKindTable(db));
+  }
 }

@@ -140,6 +140,19 @@ describe('eraseChat', () => {
     expect([...CHAT_SCOPED_TABLES].sort()).toEqual(tablesWithChatId(d1));
   });
 
+  it('erases a chat whose schema predates the media breakdown table', async () => {
+    await seedEverything();
+    d1.sqlite.exec('DROP TABLE stats_daily_media_kind');
+
+    const report = await eraseChat(env, CHAT, NOW);
+
+    expect(report.complete).toBe(true);
+    for (const table of CHAT_SCOPED_TABLES.filter((t) => t !== 'stats_daily_media_kind')) {
+      expect({ table, rows: count(d1, table, CHAT) }).toEqual({ table, rows: 0 });
+    }
+    expect(await bindings.history.get(`msg:${CHAT}:1700000000:1`)).toBeNull();
+  });
+
   it('removes every D1 table, KV key and durable state for one chat only', async () => {
     await seedEverything();
     // Warm the counters DO cache so an old total would otherwise be re-written.

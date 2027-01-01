@@ -3,6 +3,7 @@ import { START_SOURCE_PREFIX } from '../../api/start-source';
 import type { Env } from '../../core/env';
 import { Logger } from '../../core/logger';
 import type { NotificationType } from '../../core/models/notification-settings';
+import { hasMediaKindTable, isMissingMediaKindTableError } from '../stats/d1-counter-reader';
 
 /**
  * Per-chat erasure (`/forget_chat`, issue #173).
@@ -28,6 +29,7 @@ export const CHAT_SCOPED_TABLES = [
   'stats_daily_user',
   'stats_daily_hour',
   'stats_daily_bucket_user',
+  'stats_daily_media_kind',
   'stats_daily_profanity_word',
   'stats_daily_profanity_word_user',
   'stats_forwards',
@@ -81,17 +83,27 @@ export interface ChatErasureReport {
  * Global usernames are removed only for members seen in no other chat.
  */
 export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<number> {
-  const statements = [
+  const statementsFor = (includeMediaKind: boolean) => [
     db.prepare(
       `DELETE FROM stats_user_profile
        WHERE user_id IN (SELECT user_id FROM stats_chat_user_profile WHERE chat_id = ?)
          AND user_id NOT IN (SELECT user_id FROM stats_chat_user_profile WHERE chat_id <> ?)`,
     ).bind(chatId, chatId),
-    ...CHAT_SCOPED_TABLES.map((table) =>
-      db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId)),
+    ...CHAT_SCOPED_TABLES
+      .filter((table) => includeMediaKind || table !== 'stats_daily_media_kind')
+      .map((table) => db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId)),
     db.prepare('DELETE FROM app_settings WHERE scope = ?').bind(START_SOURCE_PREFIX + chatId),
   ];
-  const results = await db.batch(statements);
+  let results;
+  try {
+    results = await db.batch(statementsFor(true));
+  } catch (error) {
+    if (!isMissingMediaKindTableError(error)) throw error;
+    // A Worker published before migration 0037 must still erase every table
+    // that exists. Re-check the schema first so a migration that landed
+    // meanwhile still has its breakdown rows erased.
+    results = await db.batch(statementsFor(await hasMediaKindTable(db)));
+  }
   return results.reduce((sum, result) => sum + Number(result?.meta?.changes ?? 0), 0);
 }
 

@@ -6,15 +6,20 @@ import {
   type ProgressCategory,
   type ProgressCounts,
 } from './pipeline-progress';
-import { isMissingMediaCountColumnError } from './d1-counter-reader';
+import {
+  hasMediaKindTable,
+  isMissingMediaCountColumnError,
+  isMissingMediaKindTableError,
+} from './d1-counter-reader';
+import { isMediaKind, type MediaKind } from './media-kind';
 
 /**
  * Best-effort dual-write of daily D1 aggregates from serialized CountersDO
  * mutation paths. All functions are pure write helpers: each emits one
  * `D1Database.batch(...)` (a single SQL transaction per the D1 docs), plus
- * `writeActivityAggregates` retries once when it detects a pre-0036 schema.
- * Callers wrap them in try/catch because aggregate failures must never reverse
- * or throw after legacy KV mutations have completed.
+ * `writeActivityAggregates` retries once when it detects a schema that predates
+ * migrations 0036/0037. Callers wrap them in try/catch because aggregate
+ * failures must never reverse or throw after legacy KV mutations have completed.
  *
  * Privacy: no raw message text, usernames, profanity words, user IDs, or raw day
  * values ever appear in logs. Errors are logged with the base36 chat identity
@@ -47,6 +52,9 @@ export interface ActivityAggregateWrite {
   wordCount: number;
   /** Exact post-KV user/day media message total from serialized CountersDO. */
   mediaCount: number;
+  /** Present only for a counted media event: its breakdown kind and exact post-KV total. */
+  mediaKind?: MediaKind;
+  mediaKindCount?: number;
   /** Exact post-KV media totals. Omit both fields for an untouched media family. */
   voiceCount?: number;
   voiceDurationSeconds?: number;
@@ -144,6 +152,12 @@ const USER_DAILY_UPSERT_ACTIVITY_LEGACY = `
     last_message_ts = MAX(COALESCE(stats_daily_user.last_message_ts, 0), COALESCE(excluded.last_message_ts, 0)),
     voice_max_duration_seconds = MAX(stats_daily_user.voice_max_duration_seconds, excluded.voice_max_duration_seconds),
     video_note_max_duration_seconds = MAX(stats_daily_user.video_note_max_duration_seconds, excluded.video_note_max_duration_seconds)
+`;
+
+const MEDIA_KIND_UPSERT = `
+  INSERT INTO stats_daily_media_kind (chat_id, day, user_id, kind, count)
+  VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(chat_id, day, user_id, kind) DO UPDATE SET count = excluded.count
 `;
 
 const USER_DAILY_UPSERT_PROFANITY = `
@@ -326,14 +340,17 @@ function assertAggregateBatchSuccess(
 
 /**
  * Base message aggregate batch: one D1 batch invocation per call, plus one
- * retry without media_count while the Worker runs against a pre-0036 schema.
+ * retry when the Worker runs against a schema that predates migration 0036
+ * (media_count column) and/or 0037 (media kind table).
  */
 export async function writeActivityAggregates(
   db: D1Database,
   input: ActivityAggregateWrite,
 ): Promise<D1Result<unknown>[]> {
-  const { chatId, day, userId, username, ts } = input;
-  const statements: D1PreparedStatement[] = [];
+  const { chatId, day, userId, username, ts, mediaKind } = input;
+  if (mediaKind !== undefined && (!isMediaKind(mediaKind) || input.mediaKindCount === undefined)) {
+    throw new Error('invalid media kind aggregate');
+  }
 
   const voiceTouched = input.voiceCount !== undefined || input.voiceDurationSeconds !== undefined;
   const videoNoteTouched = input.videoNoteCount !== undefined || input.videoNoteDurationSeconds !== undefined;
@@ -365,60 +382,69 @@ export async function writeActivityAggregates(
       .prepare(includeMediaCount ? USER_DAILY_UPSERT_ACTIVITY : USER_DAILY_UPSERT_ACTIVITY_LEGACY)
       .bind(...args);
   };
-  statements.push(userDailyStatement(true));
+  const buildStatements = (includeMediaCount: boolean, includeMediaKindTable: boolean) => {
+    const list: D1PreparedStatement[] = [userDailyStatement(includeMediaCount)];
+    list.push(profileStatement(db, chatId, userId, username, lastMessageTs));
 
-  statements.push(profileStatement(db, chatId, userId, username, lastMessageTs));
+    if (isUsableHour(input.hour) && input.hourCount !== undefined) {
+      list.push(db.prepare(HOUR_UPSERT).bind(chatId, day, input.hour, input.hourCount));
+      if (
+        typeof input.bucket === 'string' &&
+        input.bucket.length > 0 &&
+        input.bucketCount !== undefined
+      ) {
+        list.push(
+          db.prepare(BUCKET_USER_UPSERT).bind(chatId, day, input.bucket, userId, input.bucketCount),
+        );
+      }
+    }
 
-  if (isUsableHour(input.hour) && input.hourCount !== undefined) {
-    statements.push(db.prepare(HOUR_UPSERT).bind(chatId, day, input.hour, input.hourCount));
-    if (
-      typeof input.bucket === 'string' &&
-      input.bucket.length > 0 &&
-      input.bucketCount !== undefined
-    ) {
-      statements.push(
-        db.prepare(BUCKET_USER_UPSERT).bind(chatId, day, input.bucket, userId, input.bucketCount),
+    list.push(
+      coverageStatement(db, chatId, day, COVERAGE_STATUS_LIVE, COVERAGE_STATUS_NONE, COVERAGE_STATUS_NONE, unixSeconds()),
+    );
+    // Legacy activity total rides the same transaction so a normal base message
+    // performs exactly one D1 batch invocation in total.
+    list.push(db.prepare(ACTIVITY_LEGACY_UPSERT).bind(chatId, day, input.activityCount));
+
+    // Pipeline progress in the same batch: base accepted+completed and both async
+    // categories accepted+pending. Only when the serialized allocator supplied a
+    // sequence (retries without a sequence never double-accept).
+    if (input.sequence !== undefined) {
+      const seq = input.sequence;
+      const throughTs = input.completedThroughTs ?? lastMessageTs;
+      const nowSec = unixSeconds();
+      list.push(progressAcceptBaseStatement(db, chatId, day, seq, seq, throughTs, nowSec));
+      list.push(progressAcceptPendingStatement(db, chatId, day, 'profanity', seq, nowSec));
+      list.push(progressAcceptPendingStatement(db, chatId, day, 'criminal', seq, nowSec));
+    }
+
+    if (includeMediaKindTable && mediaKind !== undefined && input.mediaKindCount !== undefined) {
+      list.push(
+        db.prepare(MEDIA_KIND_UPSERT).bind(chatId, day, userId, mediaKind, input.mediaKindCount),
       );
     }
-  }
+    return list;
+  };
 
-  statements.push(
-    coverageStatement(db, chatId, day, COVERAGE_STATUS_LIVE, COVERAGE_STATUS_NONE, COVERAGE_STATUS_NONE, unixSeconds()),
-  );
-  // Legacy activity total rides the same transaction so a normal base message
-  // performs exactly one D1 batch invocation in total.
-  statements.push(db.prepare(ACTIVITY_LEGACY_UPSERT).bind(chatId, day, input.activityCount));
-
-  // Pipeline progress in the same batch: base accepted+completed and both async
-  // categories accepted+pending. Only when the serialized allocator supplied a
-  // sequence (retries without a sequence never double-accept).
-  if (input.sequence !== undefined) {
-    const seq = input.sequence;
-    const throughTs = input.completedThroughTs ?? lastMessageTs;
-    const nowSec = unixSeconds();
-    statements.push(progressAcceptBaseStatement(db, chatId, day, seq, seq, throughTs, nowSec));
-    statements.push(progressAcceptPendingStatement(db, chatId, day, 'profanity', seq, nowSec));
-    statements.push(progressAcceptPendingStatement(db, chatId, day, 'criminal', seq, nowSec));
-  }
-
+  let statements = buildStatements(true, true);
   let results: D1Result<unknown>[];
   try {
     results = await db.batch(statements);
   } catch (error) {
-    // The Worker can be published before migration 0036 when a self-hosted
-    // deploy runs before its migrations. Retry the atomic batch without
-    // media_count so counters keep updating; the first write after the
-    // migration restores the exact media snapshot from CountersDO's cache.
-    // Re-check the schema first: if the migration landed between the failed
-    // batch and this retry, a legacy write would otherwise leave media_count
-    // at its default while progress gets confirmed.
-    if (!isMissingMediaCountColumnError(error)) throw error;
-    if (await hasMediaCountColumn(db)) {
-      results = await db.batch(statements);
-    } else {
-      statements[0] = userDailyStatement(false);
-      results = await db.batch(statements);
-    }
+    // A Worker can be published before its migrations when a self-hosted
+    // deploy runs first. Retry the atomic batch without the schema that is not
+    // there yet so counters keep updating; the first write after the migrations
+    // restores the exact snapshots from CountersDO's cache. Re-check the schema
+    // first so a migration that landed during the failure is not missed.
+    const missingCount = isMissingMediaCountColumnError(error);
+    const missingKind = isMissingMediaKindTableError(error);
+    if (!missingCount && !missingKind) throw error;
+    const [hasCountColumn, hasKindTable] = await Promise.all([
+      hasMediaCountColumn(db),
+      hasMediaKindTable(db),
+    ]);
+    statements = buildStatements(hasCountColumn, hasKindTable);
+    results = await db.batch(statements);
   }
   assertAggregateBatchSuccess(statements, results);
   return results;

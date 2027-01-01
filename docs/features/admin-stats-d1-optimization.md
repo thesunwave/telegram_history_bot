@@ -424,13 +424,15 @@ table and the nullable `reason_code` column on `stats_daily_coverage`. Names
 differ from the original plan below; these tables are authoritative. The
 reader consumes these tables for admin stats. Migration
 `0036_stats_daily_media_count.sql` later adds the `media_count` column to
-`stats_daily_user`.
+`stats_daily_user`, and migration `0037_stats_daily_media_kind.sql` adds the
+per-user/day media breakdown table.
 
 | Table | Columns | PK |
 |---|---|---|
 | `stats_daily_user` | `chat_id`, `day`, `user_id`, `message_count`, `word_count`, `media_count` (migration 0036), `voice_count`, `voice_duration_seconds`, `video_note_count`, `video_note_duration_seconds`, `profanity_count`, `criminal_count`, `criminal_severity`, nullable `last_message_ts` | `(chat_id, day, user_id)` |
 | `stats_daily_hour` | `chat_id`, `day`, `hour` (0–23 CHECK), `message_count` | `(chat_id, day, hour)` |
 | `stats_daily_bucket_user` | `chat_id`, `day`, `bucket`, `user_id`, `message_count` | `(chat_id, day, bucket, user_id)` |
+| `stats_daily_media_kind` | `chat_id`, `day`, `user_id`, `kind`, `count` (migration 0037; covers media counted from its rollout onward, earlier `media_count` has no kind rows) | `(chat_id, day, user_id, kind)` |
 | `stats_daily_profanity_word` | `chat_id`, `day`, `word`, `count` | `(chat_id, day, word)` |
 | `stats_daily_profanity_word_user` | `chat_id`, `day`, `word`, `user_id`, `count` | `(chat_id, day, word, user_id)` |
 | `stats_user_profile` | `user_id`, `username`, `last_seen_ts` | `user_id` |
