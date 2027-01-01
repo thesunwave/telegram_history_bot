@@ -19,7 +19,8 @@ Media and kind data start at different times, so a single total is not enough:
 - The collector records activation timestamps in `stats_tracking` once after
   a successful deployment and a schema-readiness check. Rows are keyed by
   feature (`media_count`, `media_kind`) and written with `INSERT OR IGNORE`,
-  so the first activation wins.
+  so the first activation wins; invalid stored timestamps are repaired without
+  replacing valid dates.
 - `mediaTrackedFrom` is the first full UTC day after the `media_count`
   activation timestamp. Activation exactly at UTC midnight starts that day;
   any later time starts the next day. Production uses the confirmed rollout
@@ -78,7 +79,7 @@ collector activation. Migration 0038 creates only the table. The collector
 calls `ensureStatsTrackingActivation` for eligible inbound message updates:
 storage must be configured, activity tracking enabled and the command not
 invisible. It checks the tracking table and media schema readiness, writes `media_count` and
-`media_kind` with `INSERT OR IGNORE`, and caches readiness per effective D1
+`media_kind` with `INSERT OR IGNORE` (repairing unparsable rows), and caches readiness per effective D1
 binding, not per isolate alone: Cloudflare can reuse a warm isolate after a
 binding-only update. A cache miss re-reads existing markers before writing, so
 a new binding receives its own activation while a new wrapper for the same

@@ -145,27 +145,50 @@ async function activate(db: D1Database, state: ActivationState): Promise<void> {
       hasMediaKindTable(db),
       readStatsTrackingActivations(db),
     ]);
-    const mediaCountKnown = parseTrackingInstant(activations.get(MEDIA_COUNT_FEATURE)) !== null;
-    const mediaKindKnown = parseTrackingInstant(activations.get(MEDIA_KIND_FEATURE)) !== null;
-    const entries: Array<[string, string]> = [];
+    const missingFeatures: string[] = [];
+    const invalidMarkers: Array<{ feature: string; previous: string }> = [];
+    for (const [feature, available] of [
+      [MEDIA_COUNT_FEATURE, hasMediaCount],
+      [MEDIA_KIND_FEATURE, hasMediaKind],
+    ] as const) {
+      if (!available) continue;
+      const raw = activations.get(feature);
+      if (raw === undefined) {
+        missingFeatures.push(feature);
+      } else if (parseTrackingInstant(raw) === null) {
+        invalidMarkers.push({ feature, previous: raw });
+      }
+    }
     const activatedAt = new Date().toISOString();
-    if (hasMediaCount && !mediaCountKnown) {
-      entries.push([MEDIA_COUNT_FEATURE, activatedAt]);
-    }
-    if (hasMediaKind && !mediaKindKnown) {
-      entries.push([MEDIA_KIND_FEATURE, activatedAt]);
-    }
-    let countTracked = mediaCountKnown;
-    let kindTracked = mediaKindKnown;
-    if (entries.length > 0) {
-      const placeholders = entries.map(() => '(?, ?)').join(', ');
+    if (missingFeatures.length > 0) {
+      const placeholders = missingFeatures.map(() => '(?, ?)').join(', ');
       const result = await db
         .prepare(`INSERT OR IGNORE INTO stats_tracking (feature, activated_at) VALUES ${placeholders}`)
-        .bind(...entries.flatMap(([feature, timestamp]) => [feature, timestamp]))
+        .bind(...missingFeatures.flatMap((feature) => [feature, activatedAt]))
         .run();
       if (!isSuccessfulResult(result)) return;
-      countTracked = countTracked || hasMediaCount;
-      kindTracked = kindTracked || hasMediaKind;
+    }
+    for (const marker of invalidMarkers) {
+      const result = await db
+        .prepare(
+          `UPDATE stats_tracking SET activated_at = ?
+           WHERE feature = ? AND activated_at = ?`,
+        )
+        .bind(activatedAt, marker.feature, marker.previous)
+        .run();
+      if (!isSuccessfulResult(result)) return;
+    }
+    let countTracked = hasMediaCount &&
+      parseTrackingInstant(activations.get(MEDIA_COUNT_FEATURE)) !== null;
+    let kindTracked = hasMediaKind &&
+      parseTrackingInstant(activations.get(MEDIA_KIND_FEATURE)) !== null;
+    if (missingFeatures.length > 0 || invalidMarkers.length > 0) {
+      // Verify the stored rows instead of assuming a write won a possible race.
+      const refreshed = await readStatsTrackingActivations(db);
+      countTracked = hasMediaCount &&
+        parseTrackingInstant(refreshed.get(MEDIA_COUNT_FEATURE)) !== null;
+      kindTracked = hasMediaKind &&
+        parseTrackingInstant(refreshed.get(MEDIA_KIND_FEATURE)) !== null;
     }
     if (hasMediaCount && hasMediaKind && countTracked && kindTracked) state.ready = true;
   } catch {

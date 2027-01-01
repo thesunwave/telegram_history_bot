@@ -19,7 +19,7 @@ function countingDb(db: D1Database): {
     all: () => statement.all(),
     first: (column?: string) => statement.first(column),
     run: () => {
-      if (/\bINSERT\b/i.test(sql)) writeCalls += 1;
+      if (/\b(?:INSERT|UPDATE)\b/i.test(sql)) writeCalls += 1;
       return statement.run();
     },
   });
@@ -168,6 +168,28 @@ describe('stats tracking activation', () => {
         { feature: 'media_count', activated_at: '2027-01-02T12:01:00.000Z' },
         { feature: 'media_kind', activated_at: '2027-01-02T12:01:00.000Z' },
       ]);
+  });
+
+  it('repairs invalid activation markers without overwriting valid dates', async () => {
+    const real = createRealD1();
+    real.sqlite.exec(
+      `INSERT INTO stats_tracking (feature, activated_at) VALUES
+         ('media_count', '2027-02-30T10:00:00Z'),
+         ('media_kind', '2027-01-01T10:16:00Z')`,
+    );
+    vi.setSystemTime(new Date('2027-01-03T08:00:00.000Z'));
+
+    await ensureStatsTrackingActivation(real.db);
+
+    expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
+      .toEqual([
+        { feature: 'media_count', activated_at: '2027-01-03T08:00:00.000Z' },
+        { feature: 'media_kind', activated_at: '2027-01-01T10:16:00Z' },
+      ]);
+    await expect(readMediaTrackingMetadata(real.db)).resolves.toEqual({
+      mediaTrackedFrom: '2027-01-04',
+      breakdownFrom: '2027-01-01',
+    });
   });
 });
 
