@@ -496,30 +496,26 @@ Source KV key patterns (consumed by the backfill; not read by admin stats):
   D1 read.
 - `mediaKinds` reports media coverage for the same chat and range.
   `totalMedia` sums `media_count` only on days from the first full UTC day
-  after migration 0036 was applied. `classifiedMedia` sums valid
-  `stats_daily_media_kind` rows on those same tracked days; delayed updates
-  dated before `breakdownFrom` are kept, while a fresh install's partial
-  install day is excluded. `kinds` is sorted by count descending.
-  `unclassifiedMedia` is the remainder. Per-kind list percentages use
-  `classifiedMedia`; overall `coveragePercent` is
-  `classifiedMedia / totalMedia`. Days before media tracking produce
-  `totalMedia: null` plus `untrackedDays`, never fake zeros. Baseline dates
-  come from `d1_migrations` in a bounded query before the aggregate batch;
-  migration timestamps are immutable, so this does not affect snapshot
-  consistency. A missing registry makes both dates null and coverage unknown.
-  Missing or unparsable rows are handled independently: a missing 0036 row
-  makes totals and coverage unknown; a missing 0037 row leaves totals known
-  but makes the breakdown unavailable; an unparsable 0037 row nulls only
-  `breakdownFrom` while available kind rows are still counted.
-- Pending-migration compatibility: the public-install `npm run deploy` can
-  publish the Worker before migrations apply (self-hosted upgrades use
-  `npm run deploy:upgrade`, which migrates first), so the query plan uses
-  migration rows as schema gates. Without a recorded 0036 the daily query
-  selects `0 AS media_count`;
-  without a recorded 0037 the kind statement is omitted. The rest of the
-  dashboard stays readable, and media coverage is unavailable or shows a known
-  total with zero classified. Unknown media is never folded into `other`. No
-  schema changes.
+  after the `media_count` activation marker in `stats_tracking`.
+  `classifiedMedia` sums valid `stats_daily_media_kind` rows on those same
+  tracked days; delayed updates dated before `breakdownFrom` are kept, while a
+  fresh activation's partial day is excluded. `kinds` is sorted by count
+  descending. `unclassifiedMedia` is the remainder. Per-kind list percentages
+  use `classifiedMedia`; overall `coveragePercent` is
+  `classifiedMedia / totalMedia`. Missing tracking metadata produces
+  `totalMedia: null` and unknown coverage plus `untrackedDays`, never fake
+  zeros. Activation rows are written once by the collector with
+  `INSERT OR IGNORE` and read before the aggregate batch; they are immutable
+  after insert. Missing or unparsable markers are handled independently.
+- Schema capabilities and tracking metadata are separate. The reader probes
+  `stats_daily_user.media_count` and `stats_daily_media_kind` directly; a
+  missing column makes the daily statement select `0 AS media_count`, and a
+  missing table omits the kind statement. No migration names or filenames are
+  read by the API. The collector records activation only after deployment and
+  a schema-readiness check, caches readiness per isolate, and performs no D1
+  write per message after activation. The rest of the dashboard stays readable
+  while schema is pending; coverage is unavailable until activation. Unknown
+  media is never folded into `other`.
 
 ## Failure Semantics
 

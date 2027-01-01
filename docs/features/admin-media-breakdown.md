@@ -8,34 +8,40 @@ The admin dashboard's **Media** tab answers two questions in order:
 
 The second part keeps the existing voice/video-note counters and charts. Only
 the first part is new in this feature; it reads the `media_count` column and
-`stats_daily_media_kind` table added by migrations 0036 and 0037. Neither the
-schema nor the event write path changes here.
+`stats_daily_media_kind` table added by migrations 0036 and 0037. A separate
+small change adds collector activation metadata in `stats_tracking` (migration
+0038), so data availability is no longer inferred from migration timing.
 
 ## Coverage semantics
 
 Media and kind data start at different times, so a single total is not enough:
 
-- `media_count` only counts media events received after migration 0036 was
-  applied. Because a mid-day apply leaves that UTC day partial, coverage totals
-  only start on the **first full UTC day after** the application timestamp
-  (`mediaTrackedFrom`). For production that is 2026-12-31.
-- The kind table receives a row for every media event from the moment migration
-  0037 is applied, so its first UTC day is `breakdownFrom` (2027-01-01 for
-  production). That day is still partial: events earlier that day have no kind
-  row. Coverage exposes that gap instead of hiding it.
-- `totalMedia` is the sum over tracked days in the range, or `null` when the
-  range has no tracked day, or when migration 0036 metadata is unavailable.
+- The collector records activation timestamps in `stats_tracking` once after
+  a successful deployment and a schema-readiness check. Rows are keyed by
+  feature (`media_count`, `media_kind`) and written with `INSERT OR IGNORE`,
+  so the first activation wins.
+- `mediaTrackedFrom` is the first full UTC day after the `media_count`
+  activation timestamp. Activation exactly at UTC midnight starts that day;
+  any later time starts the next day. Production uses the confirmed rollout
+  timestamp `2026-12-30T22:59:16Z`, giving 2026-12-31.
+- `breakdownFrom` is the UTC day of the `media_kind` activation timestamp.
+  That day may be partial, and coverage exposes the missing kinds. Production
+  uses `2027-01-01T11:14:50Z`, giving 2027-01-01.
+- `totalMedia` is the sum over tracked days in the range. It is `null` when
+  the range has no tracked day, when the `media_count` activation marker is
+  missing or unparsable, or when the `media_count` column is unavailable.
+  Coverage is then unknown, never reported as 0%.
 - `classifiedMedia` is the sum of valid kind rows in the queried range,
   restricted to days `>= mediaTrackedFrom` when that date is known. This keeps
   classified media inside the total and excludes the partial install day on a
   fresh install. Kind rows dated before `breakdownFrom` are kept on tracked
   days because delayed updates are stored under the message's original day;
   `breakdownFrom` describes when the table started receiving rows, not a
-  lower bound for queries. Unknown kind names are ignored. If migration 0037
-  is not recorded, kinds are unavailable and `classifiedMedia` is `0`. If only
-  `mediaTrackedFrom` is unknown, the kind query falls back to the requested
-  range; if only the breakdown date is unreadable, available kind rows are
-  still counted.
+  lower bound for queries. Unknown kind names are ignored. If the
+  `media_kind` table is unavailable, kinds are omitted and `classifiedMedia`
+  is `0`. If only `mediaTrackedFrom` is unknown, the kind query falls back to
+  the requested range; if only the breakdown date is unreadable, available
+  kind rows are still counted.
   `unclassifiedMedia = totalMedia - classifiedMedia` (never negative).
 - `coveragePercent` is `Math.round(classifiedMedia / totalMedia * 100)`, capped
   at 100, and `null` when total media is unknown or zero.
@@ -44,46 +50,39 @@ Media and kind data start at different times, so a single total is not enough:
 - `untrackedDays` counts range days before `mediaTrackedFrom`. No historical
   backfill is attempted, and no absent data is rendered as zero activity.
 
-Baseline dates come from `d1_migrations` (`name`, `applied_at`). `applied_at`
-is parsed as UTC for SQLite's `YYYY-MM-DD HH:MM:SS` format and for ISO
-timestamps with a zone. If the registry is absent, both dates are `null` and
-both migrations are treated as pending. Migration rows are handled
-independently: a missing 0036 row makes totals and coverage unknown; a missing
-0037 row leaves the media total known but makes the breakdown unavailable; an
-unparsable timestamp nulls only its own date while a recorded migration's
-schema input is still queried. The registry query runs before the aggregate
-batch and supplies the lower day bound for the kind query; migration
-timestamps are immutable, so this ordering does not affect snapshot
-consistency.
+Timestamps accept SQLite's `YYYY-MM-DD HH:MM:SS` UTC shape and ISO instants
+with a zone. Missing or unparsable markers make only their own window unknown.
+The tracking query runs before the aggregate batch and supplies the lower day
+bound for the kind query; activation rows are immutable after first insert, so
+this ordering does not affect snapshot consistency.
 
-## Pending migrations
+## Schema capabilities
 
-The public-install `npm run deploy` publishes the Worker before applying
-migrations; self-hosted upgrades should use `npm run deploy:upgrade`, which
-applies migrations first. When the plain deploy path is used, the Worker can
-briefly run new code on an older schema. The reader uses recorded migration
-rows as schema gates instead of issuing unconditional queries:
+The reader probes the actual schema instead of reading migration names:
+`hasMediaCountColumn` and `hasMediaKindTable`, shared with the aggregate
+writer. A missing column makes the daily query select `0 AS media_count`; a
+missing table omits the kind statement. Every other dashboard statistic stays
+available, and no migration filename reaches the API.
 
-- without a recorded 0036 row the daily statement selects `0 AS media_count`;
-- without a recorded 0037 row the kind statement is omitted and classified
-  media is zero.
+Schema readiness is independent from activation: an empty `stats_tracking`
+table reports unknown coverage even when both schema objects already exist.
 
-Every other dashboard statistic stays available. Coverage is reported as
-unknown, or as a known total with zero classified media while the breakdown
-migration is pending. No extra schema probes are needed.
+## Tracking metadata
 
-## Known limitation: writer activation
+`stats_tracking(feature TEXT PRIMARY KEY, activated_at TEXT NOT NULL)` stores
+collector activation. Migration 0038 creates only the table. The collector
+calls `ensureStatsTrackingActivation` from the webhook and scheduled paths. It
+checks the tracking table and media schema readiness, writes `media_count` and
+`media_kind` with `INSERT OR IGNORE`, and caches readiness per isolate. A
+one-minute retry cooldown limits probes while a schema migration is pending;
+after activation no D1 write happens for this metadata, including per-message
+processing.
 
-`mediaTrackedFrom` is derived from the migration application timestamp, not
-from collector activation. `npm run deploy:upgrade` and the production release
-workflow apply migrations before deploying the Worker. If a migration succeeds
-but the Worker deployment fails or is delayed across UTC days, the previous
-Worker can still be serving events on days that the baseline already treats as
-tracked. Media for those days is then underreported (shown as zero instead of
-unknown). Message totals and legacy voice/video-note counters are unaffected.
-A complete fix requires persisting a tracking-ready marker at collector
-activation and using the later of that time and the migration; that remains a
-separate follow-up.
+Existing installations without markers report media coverage as unknown until
+the new collector activates; they do not invent a baseline from migration
+timestamps. Operators can seed confirmed launch dates manually. Production
+markers are filled from the confirmed rollout timestamps listed above
+using `scripts/fixes/seed-production-stats-tracking.sql`.
 
 ## API
 
@@ -102,9 +101,11 @@ mediaKinds: {
 };
 ```
 
-When the migrations are recorded, the query plan adds one aggregate statement
+When the schema probes succeed, the query plan adds one aggregate statement
 against `stats_daily_media_kind` and `SUM(media_count)` in the existing daily
-statement. No per-day or per-user queries are added on the read path.
+statement. Schema probes and activation metadata are read before the batch;
+migration timestamps are not read at all. No per-day or per-user queries are
+added on the read path.
 
 ## Dashboard
 
@@ -141,10 +142,13 @@ coverage summary becomes two rows so labels stay readable.
 ## Tests
 
 - `tests/admin-stats-d1.test.ts`: coverage across 31.12/01.01, partial first
-  day, untracked range, chat isolation, ignored unknown kinds, missing migration
-  registry, unreadable breakdown date, delayed updates, pending 0036/0037
-  schemas, same-day fresh install, midnight apply, and the provisional live
-  path.
+  day, untracked range, chat isolation, ignored unknown kinds, missing tracking
+  metadata, missing `media_count` marker, unreadable breakdown date, delayed
+  updates, missing media schema, same-day fresh activation, midnight
+  activation, and the provisional live path.
+- `tests/stats-tracking.test.ts`: one-time idempotent activation, caching with
+  no repeated D1 I/O, per-feature schema gating and retry, missing tracking
+  table, first-full-day and breakdown-day mapping, invalid markers.
 - `tests/admin-html.test.ts`: view order, labels, colors, dates-only copy, and
   client script syntax.
 - `tests/admin-html-media-kinds.test.ts`: executes the real renderer against a

@@ -66,6 +66,17 @@ export async function hasMediaKindTable(db: D1Database): Promise<boolean> {
   }
 }
 
+/** True when migration 0036 (stats_daily_user.media_count) is present. */
+export async function hasMediaCountColumn(db: D1Database): Promise<boolean> {
+  try {
+    await db.prepare('SELECT media_count FROM stats_daily_user LIMIT 0').all();
+    return true;
+  } catch (error) {
+    if (isMissingMediaCountColumnError(error)) return false;
+    throw error;
+  }
+}
+
 /** Exact per-user/day kind totals from D1; a pre-0037 schema reads as empty. */
 export async function readMediaKindTotals(
   db: D1Database,

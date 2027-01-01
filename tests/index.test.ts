@@ -5,6 +5,7 @@ import worker from "../src/index";
 import { createTelegramSessionCookie } from "../src/api/admin-auth";
 import * as adminChatsModule from "../src/api/admin-chats";
 import * as adminStatsModule from "../src/api/admin-stats";
+import { resetStatsTrackingActivationState } from "../src/features/stats/stats-tracking";
 import { disableConsoleLogging } from "./test-utils";
 import { createRealD1, seedUserDay, seedUsername, type RealD1 } from "./helpers/real-d1";
 
@@ -21,14 +22,17 @@ const { env } = await getPlatformProxy<any>();
  * D1 that always succeeds with empty results: the aggregate read returns zero
  * stats, which are served directly from D1 (no legacy KV fallback).
  */
+const makeEmptyStatement = () => {
+  const statement = {
+    all: vi.fn(async () => ({ results: [] })),
+    first: vi.fn(async () => null),
+    run: vi.fn(async () => ({ success: true })),
+  };
+  return Object.assign(statement, { bind: vi.fn(() => statement) });
+};
+
 const makeEmptyD1 = () => ({
-  prepare: vi.fn(() => ({
-    bind: vi.fn(() => ({
-      all: vi.fn(async () => ({ results: [] })),
-      first: vi.fn(async () => null),
-      run: vi.fn(async () => ({ success: true })),
-    })),
-  })),
+  prepare: vi.fn(() => makeEmptyStatement()),
   batch: vi.fn(async (stmts: unknown[]) =>
     Array.from({ length: stmts.length }, () => ({ results: [] })),
   ),
@@ -214,6 +218,21 @@ describe("webhook", () => {
     expect(response.status).toBe(503);
     expect(await storage.list({ prefix: 'msg:' })).toMatchObject({ keys: [] });
     expect(await storage.list({ prefix: 'msg_day:' })).toMatchObject({ keys: [] });
+  });
+
+  it('records collector activation for media tracking when processing an update', async () => {
+    resetStatsTrackingActivationState();
+    const response = await worker.fetch(new Request('https://bot.example/telegram/webhook', {
+      method: 'POST',
+      headers: { 'X-Telegram-Bot-Api-Secret-Token': 's', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { message_id: 1, text: 'hello', chat: { id: 147, type: 'group' },
+        from: { id: 248, username: 'member' }, date: Math.floor(Date.now() / 1000) } }),
+    }), env, ctx);
+    expect(response.status).toBe(200);
+    await waitForAllAsync();
+
+    expect(d1.rows('SELECT feature FROM stats_tracking ORDER BY feature'))
+      .toEqual([{ feature: 'media_count' }, { feature: 'media_kind' }]);
   });
 
   const adminAuth = `Basic ${btoa("admin:password")}`;
@@ -789,19 +808,7 @@ describe("webhook", () => {
 
     // D1 aggregate success with no rows: the range is served directly as
     // zero-filled stats (no not-ready rejection, no legacy KV fallback).
-    const emptyD1 = {
-      prepare: vi.fn(() => ({
-        bind: vi.fn(() => ({
-          all: vi.fn(async () => ({ results: [] })),
-          first: vi.fn(async () => null),
-          run: vi.fn(async () => ({ success: true })),
-        })),
-      })),
-      batch: vi.fn(async (stmts: unknown[]) =>
-        Array.from({ length: stmts.length }, () => ({ results: [] })),
-      ),
-    };
-    env.DB = emptyD1;
+    env.DB = makeEmptyD1();
 
     const response = await worker.fetch(
       new Request(

@@ -88,7 +88,8 @@ New installations **require an explicit storage decision** before Telegram is co
   admin dashboard's **Media** tab shows the selected period's total media,
   classification coverage and kind breakdown, with days before tracking shown
   as unknown rather than zero; kind-list percentages use classified media only,
-  while the stacked bar shows shares of all media.
+  while the stacked bar shows shares of all media. Coverage starts from
+  collector activation recorded in `stats_tracking`, not from migration timing.
 - **Message history + statistics:** save raw messages temporarily in your Cloudflare
   Durable Objects/KV (seven-day date-based retention by default) to allow
   AI summaries, context analysis and replay.

@@ -41,6 +41,7 @@ import { ACHIEVEMENT_CRON, runAchievementJobs } from "./features/achievements/jo
 import { handleAdminRequest } from "./api/admin";
 import { recordBotMembership } from "./api/admin-installations";
 import { recordKnownChatUsers } from "./features/stats/known-chat-users";
+import { ensureStatsTrackingActivation } from "./features/stats/stats-tracking";
 import { telegramLoginConfig, telegramLoginSession } from "./api/telegram-oidc";
 import { CountersDO } from "./durable-objects/counters-do";
 import { DayBlockManager } from "./durable-objects/day-block-manager";
@@ -136,6 +137,11 @@ async function timeCommand<T>(
 async function acceptTelegramUpdate(
   update: unknown, env: Env, ctx: ExecutionContext, origin: string, started: number,
 ) {
+  // The collector records feature activation only after its schema is ready;
+  // a ready isolate turns this into an in-memory check with no D1 writes.
+  if (env.DB) {
+    ctx.waitUntil(ensureStatsTrackingActivation(env.DB).catch(() => {}));
+  }
   const message = getTextMessage(update);
   const incoming = (update as { message?: unknown } | null)?.message;
   const activity = classifyMessageActivity(incoming);
@@ -960,6 +966,9 @@ export default {
     _ctx: ExecutionContext,
   ): Promise<void> {
     env = await withRuntimeSettings(env);
+    if (env.DB) {
+      await ensureStatsTrackingActivation(env.DB);
+    }
     // Phase 3a: the distinct temporary backfill cron (`* * * * *`) runs ONLY
     // the D1 aggregate backfill and returns before provider initialization,
     // summary, and cleanup. The exact daily cron (`59 23 * * *`) keeps its
