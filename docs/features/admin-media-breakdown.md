@@ -72,6 +72,19 @@ Every other dashboard statistic stays available. Coverage is reported as
 unknown, or as a known total with zero classified media while the breakdown
 migration is pending. No extra schema probes are needed.
 
+## Known limitation: writer activation
+
+`mediaTrackedFrom` is derived from the migration application timestamp, not
+from collector activation. `npm run deploy:upgrade` and the production release
+workflow apply migrations before deploying the Worker. If a migration succeeds
+but the Worker deployment fails or is delayed across UTC days, the previous
+Worker can still be serving events on days that the baseline already treats as
+tracked. Media for those days is then underreported (shown as zero instead of
+unknown). Message totals and legacy voice/video-note counters are unaffected.
+A complete fix requires persisting a tracking-ready marker at collector
+activation and using the later of that time and the migration; that remains a
+separate follow-up.
+
 ## API
 
 `GET /admin/api/chat` now includes:
