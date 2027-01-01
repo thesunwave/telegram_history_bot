@@ -512,8 +512,9 @@ Source KV key patterns (consumed by the backfill; not read by admin stats):
   missing column makes the daily statement select `0 AS media_count`, and a
   missing table omits the kind statement. No migration names or filenames are
   read by the API. The collector records activation only after deployment and
-  a schema-readiness check, caches readiness per isolate, and performs no D1
-  write per message after activation. The rest of the dashboard stays readable
+  a schema-readiness check, caches readiness per effective D1 binding
+  (re-reading existing markers on a cache miss so binding changes are honored),
+  and performs no D1 write per message after activation. The rest of the dashboard stays readable
   while schema is pending; coverage is unavailable until activation. Unknown
   media is never folded into `other`.
 

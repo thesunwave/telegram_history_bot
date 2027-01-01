@@ -13,13 +13,21 @@ export const MEDIA_KIND_FEATURE = 'media_kind';
 const TRACKING_UPSERT =
   'INSERT OR IGNORE INTO stats_tracking (feature, activated_at) VALUES (?, ?)';
 // While a schema migration is pending, retry probes at most once a minute per
-// isolate. Once both media features are tracked this isolate never touches D1
-// for activation again.
+// binding. Once both media features are tracked for a binding, calls with that
+// binding never touch D1 for activation again.
 const ACTIVATION_RETRY_INTERVAL_MS = 60_000;
 
-let activationReady = false;
-let activationAttemptedAt = 0;
-let activationInFlight: Promise<void> | null = null;
+interface ActivationState {
+  ready: boolean;
+  attemptedAt: number;
+  inFlight: Promise<void> | null;
+}
+
+// State is keyed by the effective D1 binding, never by the isolate alone:
+// Cloudflare can reuse a warm isolate after a binding-only update. A cache
+// miss re-reads existing markers before writing, so even a new binding wrapper
+// for the same database does not rewrite activation dates.
+let activationStates = new WeakMap<D1Database, ActivationState>();
 
 interface StatsTrackingRow {
   feature: string;
@@ -131,31 +139,38 @@ function isSuccessfulBatchResult(result: D1Result<unknown>): boolean {
     (result as unknown as { success?: boolean }).success !== false;
 }
 
-async function activate(db: D1Database): Promise<void> {
+async function activate(db: D1Database, state: ActivationState): Promise<void> {
   try {
     if (!(await hasStatsTrackingTable(db))) return;
-    const [hasMediaCount, hasMediaKind] = await Promise.all([
+    const [hasMediaCount, hasMediaKind, activations] = await Promise.all([
       hasMediaCountColumn(db),
       hasMediaKindTable(db),
+      readStatsTrackingActivations(db),
     ]);
+    const mediaCountKnown = parseTrackingInstant(activations.get(MEDIA_COUNT_FEATURE)) !== null;
+    const mediaKindKnown = parseTrackingInstant(activations.get(MEDIA_KIND_FEATURE)) !== null;
     const statements: D1PreparedStatement[] = [];
-    if (hasMediaCount || hasMediaKind) {
-      const activatedAt = new Date().toISOString();
-      if (hasMediaCount) {
-        statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_COUNT_FEATURE, activatedAt));
-      }
-      if (hasMediaKind) {
-        statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_KIND_FEATURE, activatedAt));
-      }
+    const activatedAt = new Date().toISOString();
+    if (hasMediaCount && !mediaCountKnown) {
+      statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_COUNT_FEATURE, activatedAt));
+    }
+    if (hasMediaKind && !mediaKindKnown) {
+      statements.push(db.prepare(TRACKING_UPSERT).bind(MEDIA_KIND_FEATURE, activatedAt));
+    }
+    let countTracked = mediaCountKnown;
+    let kindTracked = mediaKindKnown;
+    if (statements.length > 0) {
       const results = await db.batch(statements);
       const succeeded = results.length === statements.length &&
         results.every(isSuccessfulBatchResult);
       if (!succeeded) return;
+      countTracked = countTracked || hasMediaCount;
+      kindTracked = kindTracked || hasMediaKind;
     }
-    if (hasMediaCount && hasMediaKind) activationReady = true;
+    if (hasMediaCount && hasMediaKind && countTracked && kindTracked) state.ready = true;
   } catch {
     // Activation metadata must never block update ingestion. Retry after the
-    // cooldown while the isolate stays alive.
+    // cooldown while the binding remains active.
   }
 }
 
@@ -166,30 +181,34 @@ async function activate(db: D1Database): Promise<void> {
  * feature is being activated (at most once per retry interval).
  */
 export async function ensureStatsTrackingActivation(db: D1Database): Promise<void> {
-  if (activationReady) return;
-  if (activationInFlight) {
-    await activationInFlight;
+  let state = activationStates.get(db);
+  if (state?.ready) return;
+  if (state?.inFlight) {
+    await state.inFlight;
     return;
   }
   const now = Date.now();
   if (
-    activationAttemptedAt !== 0 &&
-    now - activationAttemptedAt < ACTIVATION_RETRY_INTERVAL_MS
+    state &&
+    state.attemptedAt !== 0 &&
+    now - state.attemptedAt < ACTIVATION_RETRY_INTERVAL_MS
   ) {
     return;
   }
-  activationAttemptedAt = now;
-  activationInFlight = activate(db);
+  if (!state) {
+    state = { ready: false, attemptedAt: 0, inFlight: null };
+    activationStates.set(db, state);
+  }
+  state.attemptedAt = now;
+  state.inFlight = activate(db, state);
   try {
-    await activationInFlight;
+    await state.inFlight;
   } finally {
-    activationInFlight = null;
+    state.inFlight = null;
   }
 }
 
-/** Clears the per-isolate activation cache; intended for isolated tests. */
+/** Clears per-binding activation caches; intended for isolated tests. */
 export function resetStatsTrackingActivationState(): void {
-  activationReady = false;
-  activationAttemptedAt = 0;
-  activationInFlight = null;
+  activationStates = new WeakMap<D1Database, ActivationState>();
 }

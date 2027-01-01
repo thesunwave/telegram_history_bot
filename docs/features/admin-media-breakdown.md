@@ -78,10 +78,15 @@ collector activation. Migration 0038 creates only the table. The collector
 calls `ensureStatsTrackingActivation` for eligible inbound message updates:
 storage must be configured, activity tracking enabled and the command not
 invisible. It checks the tracking table and media schema readiness, writes `media_count` and
-`media_kind` with `INSERT OR IGNORE`, and caches readiness per isolate. A
-one-minute retry cooldown limits probes and idempotent writes while either
-schema is pending. After both features activate in an isolate, no D1 write
-happens for this metadata during per-message processing.
+`media_kind` with `INSERT OR IGNORE`, and caches readiness per effective D1
+binding, not per isolate alone: Cloudflare can reuse a warm isolate after a
+binding-only update. A cache miss re-reads existing markers before writing, so
+a new binding receives its own activation while a new wrapper for the same
+database does not rewrite dates. Readiness, in-flight work and the one-minute
+retry cooldown are all binding-scoped. While either schema is pending, probes
+and idempotent writes retry at most once per minute per binding. After both
+features activate for a binding, repeated calls with that binding perform no
+D1 I/O for this metadata.
 
 Existing installations without markers report media coverage as unknown until
 the new collector activates; they do not invent a baseline from migration
@@ -152,8 +157,10 @@ coverage summary becomes two rows so labels stay readable.
   updates, missing media schema, same-day fresh activation, midnight
   activation, and the provisional live path.
 - `tests/stats-tracking.test.ts`: one-time idempotent activation, caching with
-  no repeated D1 I/O, per-feature schema gating and retry, missing tracking
-  table, first-full-day and breakdown-day mapping, invalid markers.
+  no repeated D1 I/O, activation of a second D1 binding in the same warm
+  module, no rewrite through a new wrapper for the same database, per-feature
+  schema gating and retry, missing tracking table, first-full-day and
+  breakdown-day mapping, invalid markers.
 - `tests/admin-html.test.ts`: view order, labels, colors, dates-only copy, and
   client script syntax.
 - `tests/admin-html-media-kinds.test.ts`: executes the real renderer against a

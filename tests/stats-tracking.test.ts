@@ -40,7 +40,7 @@ describe('stats tracking activation', () => {
     resetStatsTrackingActivationState();
   });
 
-  it('records both media features once and performs no D1 I/O on a ready isolate', async () => {
+  it('records both media features once and performs no D1 I/O for a ready binding', async () => {
     const real = createRealD1();
     const counted = countingDb(real.db);
     vi.setSystemTime(new Date('2027-01-02T10:15:00.000Z'));
@@ -66,21 +66,60 @@ describe('stats tracking activation', () => {
       ]);
   });
 
+  it('activates a different D1 binding in the same warm module without resetting', async () => {
+    const first = createRealD1();
+    const second = createRealD1();
+    vi.setSystemTime(new Date('2027-01-02T10:00:00.000Z'));
+    await ensureStatsTrackingActivation(first.db);
+
+    vi.setSystemTime(new Date('2027-01-02T11:00:00.000Z'));
+    await ensureStatsTrackingActivation(second.db);
+
+    expect(first.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
+      .toEqual([
+        { feature: 'media_count', activated_at: '2027-01-02T10:00:00.000Z' },
+        { feature: 'media_kind', activated_at: '2027-01-02T10:00:00.000Z' },
+      ]);
+    expect(second.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
+      .toEqual([
+        { feature: 'media_count', activated_at: '2027-01-02T11:00:00.000Z' },
+        { feature: 'media_kind', activated_at: '2027-01-02T11:00:00.000Z' },
+      ]);
+  });
+
+  it('does not rewrite markers when a new wrapper points at the same database', async () => {
+    const real = createRealD1();
+    vi.setSystemTime(new Date('2027-01-02T10:00:00.000Z'));
+    await ensureStatsTrackingActivation(real.db);
+
+    const counted = countingDb(real.db);
+    vi.setSystemTime(new Date('2027-01-02T11:00:00.000Z'));
+    await ensureStatsTrackingActivation(counted.db);
+
+    expect(counted.calls().batchCalls).toBe(0);
+    expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
+      .toEqual([
+        { feature: 'media_count', activated_at: '2027-01-02T10:00:00.000Z' },
+        { feature: 'media_kind', activated_at: '2027-01-02T10:00:00.000Z' },
+      ]);
+  });
+
   it('tracks only ready features and retries after the cooldown when schema lands', async () => {
     const real = createRealD1();
+    const counted = countingDb(real.db);
     real.sqlite.exec('ALTER TABLE stats_daily_user DROP COLUMN media_count');
     vi.setSystemTime(new Date('2027-01-02T09:00:00.000Z'));
 
-    await ensureStatsTrackingActivation(real.db);
+    await ensureStatsTrackingActivation(counted.db);
 
     expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
       .toEqual([{ feature: 'media_kind', activated_at: '2027-01-02T09:00:00.000Z' }]);
 
     // Inside the retry cooldown no probes or writes happen.
-    const counted = countingDb(real.db);
+    const beforeCooldownCall = counted.calls();
     vi.setSystemTime(new Date('2027-01-02T09:00:30.000Z'));
     await ensureStatsTrackingActivation(counted.db);
-    expect(counted.calls()).toEqual({ prepareCalls: 0, batchCalls: 0 });
+    expect(counted.calls()).toEqual(beforeCooldownCall);
 
     // Migration 0036 lands later; the next retry activates media_count, while
     // the existing media_kind timestamp is preserved.
@@ -88,7 +127,7 @@ describe('stats tracking activation', () => {
       'ALTER TABLE stats_daily_user ADD COLUMN media_count INTEGER NOT NULL DEFAULT 0',
     );
     vi.setSystemTime(new Date('2027-01-02T09:02:00.000Z'));
-    await ensureStatsTrackingActivation(real.db);
+    await ensureStatsTrackingActivation(counted.db);
 
     expect(real.rows('SELECT feature, activated_at FROM stats_tracking ORDER BY feature'))
       .toEqual([
