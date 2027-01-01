@@ -278,7 +278,9 @@
     /* ---------- Existing sections below, for context ---------- */
     .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
     .legend span { display: inline-flex; align-items: center; gap: 6px; }
-    .mockChart { display: flex; align-items: flex-end; gap: 14px; height: 190px; padding: 10px 6px 0; }
+    .mockChart { display: flex; align-items: flex-end; gap: 14px; height: 190px; padding: 10px 6px 0; overflow-x: auto; }
+    .mockChart.many { gap: 8px; padding-bottom: 4px; }
+    .mockChart.many .barGroup { flex: 1 0 34px; min-width: 34px; }
     .barGroup { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; height: 100%; justify-content: flex-end; }
     .bars { display: flex; align-items: flex-end; justify-content: center; gap: 5px; height: 152px; width: 100%;
       background: linear-gradient(to top, var(--line-soft) 1px, transparent 1px) 0 0 / 100% 33.333%; }
@@ -624,7 +626,9 @@
 
       function renderChart(chart) {
         const max = Math.max(1, ...chart.voice, ...chart.notes);
-        $('mediaChart').innerHTML = chart.labels.map((label, i) => `
+        const chartEl = $('mediaChart');
+        chartEl.classList.toggle('many', chart.labels.length > 12);
+        chartEl.innerHTML = chart.labels.map((label, i) => `
           <div class="barGroup">
             <div class="bars">
               <span class="voice" style="height:${(chart.voice[i] / max * 100).toFixed(1)}%"></span>

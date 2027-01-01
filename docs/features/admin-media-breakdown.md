@@ -58,10 +58,11 @@ consistency.
 
 ## Pending migrations
 
-The default `npm run deploy` publishes the Worker before applying migrations,
-so a self-hosted upgrade can briefly run new code on an older schema. The
-reader uses recorded migration rows as schema gates instead of issuing
-unconditional queries:
+The public-install `npm run deploy` publishes the Worker before applying
+migrations; self-hosted upgrades should use `npm run deploy:upgrade`, which
+applies migrations first. When the plain deploy path is used, the Worker can
+briefly run new code on an older schema. The reader uses recorded migration
+rows as schema gates instead of issuing unconditional queries:
 
 - without a recorded 0036 row the daily statement selects `0 AS media_count`;
 - without a recorded 0037 row the kind statement is omitted and classified

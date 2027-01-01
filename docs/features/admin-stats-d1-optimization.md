@@ -511,9 +511,11 @@ Source KV key patterns (consumed by the backfill; not read by admin stats):
   makes totals and coverage unknown; a missing 0037 row leaves totals known
   but makes the breakdown unavailable; an unparsable 0037 row nulls only
   `breakdownFrom` while available kind rows are still counted.
-- Pending-migration compatibility: because `npm run deploy` can publish the
-  Worker before migrations apply, the query plan uses migration rows as schema
-  gates. Without a recorded 0036 the daily query selects `0 AS media_count`;
+- Pending-migration compatibility: the public-install `npm run deploy` can
+  publish the Worker before migrations apply (self-hosted upgrades use
+  `npm run deploy:upgrade`, which migrates first), so the query plan uses
+  migration rows as schema gates. Without a recorded 0036 the daily query
+  selects `0 AS media_count`;
   without a recorded 0037 the kind statement is omitted. The rest of the
   dashboard stays readable, and media coverage is unavailable or shows a known
   total with zero classified. Unknown media is never folded into `other`. No
