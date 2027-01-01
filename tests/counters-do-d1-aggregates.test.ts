@@ -7,6 +7,10 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { CountersDO } from '../src/durable-objects/counters-do';
 import { isIntegrityClean } from '../src/features/stats/pipeline-progress';
 import { writeActivityAggregates } from '../src/features/stats/d1-aggregate-writer';
+import {
+  isMissingMediaCountColumnError,
+  isMissingMediaKindTableError,
+} from '../src/features/stats/d1-counter-reader';
 import { createRealD1 as createSqliteD1 } from './helpers/real-d1';
 
 /**
@@ -98,7 +102,10 @@ class FakeD1Database {
   }
 }
 
-async function createRealD1(includeMediaCountMigration = true): Promise<{ db: D1Database; harness: FakeD1Database }> {
+async function createRealD1(
+  includeMediaCountMigration = true,
+  includeMediaKindMigration = true,
+): Promise<{ db: D1Database; harness: FakeD1Database }> {
   const sqlite = new Database(':memory:');
   const migrationsDir = fileURLToPath(new URL('../migrations/', import.meta.url).href);
   const files = [
@@ -121,6 +128,7 @@ async function createRealD1(includeMediaCountMigration = true): Promise<{ db: D1
     '0034_criminal_violations_chat_message_index.sql',
   ];
   if (includeMediaCountMigration) files.push('0036_stats_daily_media_count.sql');
+  if (includeMediaKindMigration) files.push('0037_stats_daily_media_kind.sql');
   for (const file of files) {
     sqlite.exec(readFileSync(join(migrationsDir, file), 'utf8'));
   }
@@ -1952,7 +1960,7 @@ describe('CountersDO D1 aggregate writes', () => {
 
   it('counts a replayed media message only once', async () => {
     const media = {
-      messageId: 77, mediaCount: 1, wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      messageId: 77, mediaCount: 1, mediaKind: 'photo', wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
     };
     await post(counters, '/inc', basePayload(media));
     await post(counters, '/inc', basePayload(media));
@@ -1961,6 +1969,11 @@ describe('CountersDO D1 aggregate writes', () => {
       'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
       ['2026-05-07'],
     )[0]).toEqual({ message_count: 1, media_count: 1 });
+    expect(rows(
+      harness.sqlite,
+      'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )).toEqual([{ kind: 'photo', count: 1 }]);
   });
 
   it('keeps counting before migration 0036 and restores media_count after it lands', async () => {
@@ -2040,6 +2053,269 @@ describe('CountersDO D1 aggregate writes', () => {
         'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
         ['2026-05-07'],
       )[0]).toEqual({ message_count: 6, media_count: 1 });
+    } finally {
+      legacy.harness.sqlite.close();
+    }
+  });
+
+  it('stores the media breakdown by kind for every media message it counts', async () => {
+    const zero = { wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0 };
+    for (const event of [
+      { ...zero, mediaCount: 1, mediaKind: 'photo', messageId: 501, ts: 1000 },
+      { ...zero, mediaCount: 1, mediaKind: 'photo', messageId: 502, ts: 1001 },
+      { ...zero, mediaCount: 1, mediaKind: 'sticker', messageId: 503, ts: 1002 },
+      { ...zero, mediaCount: 1, mediaKind: 'voice', voiceCount: 1, voiceDurationSeconds: 7, messageId: 504, ts: 1003 },
+      {
+        ...zero, mediaCount: 1, mediaKind: 'video_note',
+        videoNoteCount: 1, videoNoteDurationSeconds: 9, messageId: 505, ts: 1004,
+      },
+      { ...zero, wordCount: 2, messageId: 506, ts: 1005 },
+    ]) {
+      expect((await post(counters, '/inc', basePayload(event))).status).toBe(200);
+    }
+    expect(rows(
+      harness.sqlite,
+      'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 ORDER BY kind',
+      ['2026-05-07'],
+    )).toEqual([
+      { kind: 'photo', count: 2 },
+      { kind: 'sticker', count: 1 },
+      { kind: 'video_note', count: 1 },
+      { kind: 'voice', count: 1 },
+    ]);
+    const user = rows(
+      harness.sqlite,
+      'SELECT message_count, media_count, voice_count, video_note_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0];
+    expect(user).toEqual({
+      message_count: 6, media_count: 5, voice_count: 1, video_note_count: 1,
+    });
+    const kindSum = rows(
+      harness.sqlite,
+      'SELECT SUM(count) AS total FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0].total;
+    expect(kindSum).toBe(user.media_count);
+  });
+
+  it('keeps media_count recorded before the breakdown rollout without inventing kinds', async () => {
+    harness.sqlite.prepare(
+      `INSERT INTO stats_daily_user
+        (chat_id, day, user_id, message_count, word_count, media_count, voice_count, voice_duration_seconds,
+         video_note_count, video_note_duration_seconds)
+       VALUES (123, ?, 456, 10, 20, 5, 2, 30, 1, 7)`,
+    ).run('2026-05-07');
+    const result = await post(counters, '/inc', basePayload({
+      mediaCount: 1, mediaKind: 'photo', wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+    }));
+    expect(result.status).toBe(200);
+    expect(rows(
+      harness.sqlite,
+      'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )[0]).toEqual({ message_count: 11, media_count: 6 });
+    // The five media messages recorded before the rollout have no kind rows.
+    expect(rows(
+      harness.sqlite,
+      'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456',
+      ['2026-05-07'],
+    )).toEqual([{ kind: 'photo', count: 1 }]);
+  });
+
+  it('seeds a missing kind total from D1 and clears the breakdown on full reset', async () => {
+    const zero = { wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, mediaCount: 1 };
+    const stateMap = new Map<string, unknown>();
+    const first = new CountersDO(makeState(stateMap), doEnv);
+    await post(first, '/inc', basePayload({ ...zero, mediaKind: 'photo', ts: 1000 }));
+    stateMap.delete('tot:mk:2026-05-07:456');
+
+    const next = new CountersDO(makeState(stateMap), doEnv);
+    await post(next, '/inc', basePayload({ ...zero, mediaKind: 'photo', ts: 1100 }));
+    await post(next, '/inc', basePayload({ ...zero, mediaKind: 'sticker', ts: 1200 }));
+    expect(rows(
+      harness.sqlite,
+      'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 ORDER BY kind',
+      ['2026-05-07'],
+    )).toEqual([
+      { kind: 'photo', count: 2 },
+      { kind: 'sticker', count: 1 },
+    ]);
+
+    expect((await next.fetch(new Request('https://do.test/reset', {
+      method: 'POST', body: JSON.stringify({ chatId: 123, scope: 'all' }),
+    }))).status).toBe(200);
+    expect(rows(
+      harness.sqlite,
+      'SELECT COUNT(*) AS n FROM stats_daily_media_kind WHERE chat_id = 123',
+    )[0].n).toBe(0);
+    expect(rows(
+      harness.sqlite,
+      'SELECT username, last_message_ts FROM stats_chat_user_profile WHERE chat_id = 123 AND user_id = 456',
+    )).toEqual([{ username: 'alice', last_message_ts: null }]);
+  });
+
+  it('rejects invalid mediaKind payloads', async () => {
+    expect((await post(counters, '/inc', basePayload({ mediaCount: 1, mediaKind: 'nope' }))).status).toBe(400);
+    expect((await post(counters, '/inc', basePayload({ mediaKind: 'photo' }))).status).toBe(400);
+    expect((await post(counters, '/inc', basePayload({ mediaCount: 0, mediaKind: 'photo' }))).status).toBe(400);
+  });
+
+  it('recognizes qualified missing-schema diagnostics', () => {
+    expect(isMissingMediaKindTableError(
+      new Error('D1_ERROR: no such table: main.stats_daily_media_kind: SQLITE_ERROR'),
+    )).toBe(true);
+    expect(isMissingMediaKindTableError(new Error('no such table: stats_daily_media_kind'))).toBe(true);
+    expect(isMissingMediaKindTableError(new Error('no such table: other_table'))).toBe(false);
+    expect(isMissingMediaCountColumnError(
+      new Error('D1_ERROR: no such column: main.stats_daily_user.media_count: SQLITE_ERROR'),
+    )).toBe(true);
+    expect(isMissingMediaCountColumnError(
+      new Error('table stats_daily_user has no column named media_count'),
+    )).toBe(true);
+  });
+
+  it('keeps counting before migration 0037 and heals the breakdown after it lands', async () => {
+    const legacy = await createRealD1(true, false);
+    try {
+      const legacyEnv = makeEnv(legacy.db).env;
+      const legacyDo = new CountersDO(makeState(), legacyEnv);
+      const media = {
+        wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, mediaCount: 1, mediaKind: 'photo',
+      };
+      const first = await post(legacyDo, '/inc', basePayload({ ...media, ts: 1000 }));
+      expect(first.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT message_count, media_count FROM stats_daily_user WHERE chat_id = 123 AND day = ? AND user_id = 456',
+        ['2026-05-07'],
+      )[0]).toEqual({ message_count: 1, media_count: 1 });
+
+      legacy.harness.sqlite.exec(readFileSync(
+        fileURLToPath(new URL('../migrations/0037_stats_daily_media_kind.sql', import.meta.url).href),
+        'utf8',
+      ));
+      const second = await post(legacyDo, '/inc', basePayload({ ...media, ts: 1100 }));
+      expect(second.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 AND kind = ?',
+        ['2026-05-07', 'photo'],
+      )[0].count).toBe(2);
+    } finally {
+      legacy.harness.sqlite.close();
+    }
+  });
+
+  it('flushes every pending kind total on the next media event after migration 0037 lands', async () => {
+    const legacy = await createRealD1(true, false);
+    try {
+      const legacyDo = new CountersDO(makeState(), makeEnv(legacy.db).env);
+      const zero = { wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0 };
+      expect((await post(legacyDo, '/inc', basePayload({
+        ...zero, mediaCount: 1, mediaKind: 'photo', ts: 1000,
+      }))).status).toBe(200);
+
+      legacy.harness.sqlite.exec(readFileSync(
+        fileURLToPath(new URL('../migrations/0037_stats_daily_media_kind.sql', import.meta.url).href),
+        'utf8',
+      ));
+      expect((await post(legacyDo, '/inc', basePayload({
+        ...zero, wordCount: 1, ts: 1100,
+      }))).status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 ORDER BY kind',
+        ['2026-05-07'],
+      )).toEqual([]);
+
+      // A different media kind flushes both the sticker and the cached photo.
+      expect((await post(legacyDo, '/inc', basePayload({
+        ...zero, mediaCount: 1, mediaKind: 'sticker', ts: 1200,
+      }))).status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT kind, count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 ORDER BY kind',
+        ['2026-05-07'],
+      )).toEqual([
+        { kind: 'photo', count: 1 },
+        { kind: 'sticker', count: 1 },
+      ]);
+    } finally {
+      legacy.harness.sqlite.close();
+    }
+  });
+
+  it('retries with the kind snapshot when migration 0037 lands during the fallback', async () => {
+    const legacy = await createRealD1(true, false);
+    try {
+      const base = legacy.db;
+      let probeServedMissing = false;
+      let migrationApplied = false;
+      const racingDb = {
+        prepare: (sql: string) => {
+          if (sql.includes('SELECT 1 FROM stats_daily_media_kind') && !probeServedMissing) {
+            probeServedMissing = true;
+            return {
+              all: async () => {
+                throw new Error('D1_ERROR: no such table: main.stats_daily_media_kind: SQLITE_ERROR');
+              },
+            };
+          }
+          return base.prepare(sql);
+        },
+        batch: async (statements: unknown[]) => {
+          if (probeServedMissing && !migrationApplied) {
+            migrationApplied = true;
+            legacy.harness.sqlite.exec(readFileSync(
+              fileURLToPath(new URL('../migrations/0037_stats_daily_media_kind.sql', import.meta.url).href),
+              'utf8',
+            ));
+          }
+          return base.batch(statements as never);
+        },
+      } as unknown as D1Database;
+      const racedDo = new CountersDO(makeState(), makeEnv(racingDb).env);
+      const result = await post(racedDo, '/inc', basePayload({
+        mediaCount: 1, mediaKind: 'photo', wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      }));
+      expect(result.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT count FROM stats_daily_media_kind WHERE chat_id = 123 AND day = ? AND user_id = 456 AND kind = ?',
+        ['2026-05-07', 'photo'],
+      )[0]?.count).toBe(1);
+      // The fallback batch acceptance is written once; the kind repair must not
+      // replay progress statements and inflate pending_count.
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT category, accepted_seq, completed_seq, pending_count, failed_count FROM stats_daily_pipeline_progress WHERE chat_id = 123 AND day = ? ORDER BY category',
+        ['2026-05-07'],
+      )).toEqual([
+        { category: 'base', accepted_seq: 1, completed_seq: 1, pending_count: 0, failed_count: 0 },
+        { category: 'criminal', accepted_seq: 1, completed_seq: 0, pending_count: 1, failed_count: 0 },
+        { category: 'profanity', accepted_seq: 1, completed_seq: 0, pending_count: 1, failed_count: 0 },
+      ]);
+    } finally {
+      legacy.harness.sqlite.close();
+    }
+  });
+
+  it('resets totals before migration 0037 without the breakdown table', async () => {
+    const legacy = await createRealD1(true, false);
+    try {
+      const legacyDo = new CountersDO(makeState(), makeEnv(legacy.db).env);
+      expect((await post(legacyDo, '/inc', basePayload({
+        mediaCount: 1, mediaKind: 'photo', wordCount: 0, voiceCount: 0, voiceDurationSeconds: 0, ts: 1000,
+      }))).status).toBe(200);
+      const reset = await legacyDo.fetch(new Request('https://do.test/reset', {
+        method: 'POST', body: JSON.stringify({ chatId: 123, scope: 'all' }),
+      }));
+      expect(reset.status).toBe(200);
+      expect(rows(
+        legacy.harness.sqlite,
+        'SELECT COUNT(*) AS n FROM stats_daily_user WHERE chat_id = 123',
+      )[0].n).toBe(0);
     } finally {
       legacy.harness.sqlite.close();
     }

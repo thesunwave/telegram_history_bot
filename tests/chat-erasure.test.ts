@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { D1Database } from '@cloudflare/workers-types';
 import { createKVBindings } from './helpers/miniflare-kv';
 import { createRealD1, type RealD1 } from './helpers/real-d1';
 import { withRealCountersDO } from './helpers/real-counters-do';
@@ -7,6 +10,7 @@ import {
   KV_OPS_PER_RUN,
   continueChatErasures,
   eraseChat,
+  eraseChatD1Rows,
 } from '../src/features/privacy/chat-erasure';
 
 vi.mock('../src/core/telegram', () => ({ sendMessage: vi.fn().mockResolvedValue('1') }));
@@ -138,6 +142,56 @@ async function seedEverything() {
 describe('eraseChat', () => {
   it('covers every D1 table that has a chat_id column', () => {
     expect([...CHAT_SCOPED_TABLES].sort()).toEqual(tablesWithChatId(d1));
+  });
+
+  it('erases a chat whose schema predates the media breakdown table', async () => {
+    await seedEverything();
+    d1.sqlite.exec('DROP TABLE stats_daily_media_kind');
+
+    const report = await eraseChat(env, CHAT, NOW);
+
+    expect(report.complete).toBe(true);
+    for (const table of CHAT_SCOPED_TABLES.filter((t) => t !== 'stats_daily_media_kind')) {
+      expect({ table, rows: count(d1, table, CHAT) }).toEqual({ table, rows: 0 });
+    }
+    expect(await bindings.history.get(`msg:${CHAT}:1700000000:1`)).toBeNull();
+  });
+
+  it('erases breakdown rows that appear when migration 0037 lands during the fallback', async () => {
+    await seedEverything();
+    d1.sqlite.exec('DROP TABLE stats_daily_media_kind');
+    const base = d1.db;
+    let intercepted = false;
+    const racing = {
+      prepare: (sql: string) => base.prepare(sql),
+      batch: async (statements: any[]) => {
+        if (!intercepted) {
+          intercepted = true;
+          // Simulate the migration landing with a row right before the first batch fails.
+          d1.sqlite.exec(readFileSync(
+            fileURLToPath(new URL('../migrations/0037_stats_daily_media_kind.sql', import.meta.url).href),
+            'utf8',
+          ));
+          seedTable(d1, 'stats_daily_media_kind', CHAT, SHARED_USER);
+          seedTable(d1, 'stats_daily_media_kind', OTHER, SHARED_USER);
+          throw new Error('D1_ERROR: no such table: main.stats_daily_media_kind: SQLITE_ERROR');
+        }
+        return base.batch(statements);
+      },
+    } as unknown as D1Database;
+
+    const expectedRows = CHAT_SCOPED_TABLES
+      .filter((table) => table !== 'stats_daily_media_kind')
+      .reduce((sum, table) => sum + count(d1, table, CHAT), 0)
+      + 1 // stats_daily_media_kind row seeded for CHAT in the racing batch
+      + 1 // solo stats_user_profile row
+      + 1; // start_source app_settings row
+    const erased = await eraseChatD1Rows(racing, CHAT);
+
+    expect(erased).toBe(expectedRows);
+    expect(count(d1, 'stats_daily_media_kind', CHAT)).toBe(0);
+    expect(count(d1, 'stats_daily_media_kind', OTHER)).toBe(1);
+    expect(count(d1, 'stats_daily_user', CHAT)).toBe(0);
   });
 
   it('removes every D1 table, KV key and durable state for one chat only', async () => {

@@ -13,11 +13,13 @@ import {
 import {
   readBaseCounterTotals,
   readCriminalCounterTotals,
+  readMediaKindTotals,
   readProfanityCounterTotals,
   type BaseCounterTotals,
   type CriminalCounterTotals,
   type ProfanityCounterTotals,
 } from '../features/stats/d1-counter-reader';
+import { isMediaKind, type MediaKind } from '../features/stats/media-kind';
 import { deleteChatStats, type StatsResetScope } from '../features/stats/stats-d1-queries';
 import { eraseChatD1Rows } from '../features/privacy/chat-erasure';
 import {
@@ -98,6 +100,17 @@ const ZERO_BASE_TOTALS: BaseCounterTotals = {
   bucketCount: 0,
 };
 
+function normalizeMediaKindTotals(value: unknown): Partial<Record<MediaKind, number>> {
+  if (!value || typeof value !== 'object') return {};
+  const totals: Partial<Record<MediaKind, number>> = {};
+  for (const [kind, count] of Object.entries(value as Record<string, unknown>)) {
+    if (isMediaKind(kind) && typeof count === 'number' && Number.isInteger(count) && count >= 0) {
+      totals[kind] = count;
+    }
+  }
+  return totals;
+}
+
 const RESET_SCOPES: readonly StatsResetScope[] = ['all', 'profanity', 'criminal'];
 
 export interface IncrementPayload {
@@ -111,6 +124,8 @@ export interface IncrementPayload {
   wordCount?: number;
   /** 1 for a counted media message (non-text content); omitted/0 for text. */
   mediaCount?: number;
+  /** Breakdown kind for a counted media message; requires mediaCount = 1. */
+  mediaKind?: MediaKind;
   voiceCount?: number;
   voiceDurationSeconds?: number;
   videoNoteCount?: number;
@@ -281,6 +296,10 @@ export class CountersDO {
     return `tot:b:${day}:${bucket}:${userId}`;
   }
 
+  private totMediaKindsKey(day: string, userId: number): string {
+    return `tot:mk:${day}:${userId}`;
+  }
+
   private totProfanityUserKey(day: string, userId: number): string {
     return `tot:p:${day}:${userId}`;
   }
@@ -360,7 +379,7 @@ export class CountersDO {
     ];
     const exact = await Promise.all(keys.map(key => this.storage().get(key)));
     if (exact.some(value => value !== undefined)) return false;
-    const prefixes = ['msgseq', 'tot:u', 'tot:h', 'tot:b', 'tot:p', 'tot:pw', 'tot:pwu', 'tot:c',
+    const prefixes = ['msgseq', 'tot:u', 'tot:h', 'tot:b', 'tot:mk', 'tot:p', 'tot:pw', 'tot:pwu', 'tot:c',
       'profDone', 'crimDone'].map(namespace => `${namespace}:${day}:`);
     if (this.memoryStorage) {
       for (const key of this.memoryStorage.keys()) {
@@ -673,6 +692,8 @@ export class CountersDO {
       if (value !== undefined && (!Number.isInteger(value) || value < 0))
         throw new Error('invalid media metric');
     }
+    if (p.mediaKind !== undefined && (!isMediaKind(p.mediaKind) || p.mediaCount !== 1))
+      throw new Error('invalid media kind');
   }
 
   /** Called under the same lock as the mutation, including after chat erasure. */
@@ -837,6 +858,7 @@ export class CountersDO {
     hour,
     wordCount = 0,
     mediaCount = 0,
+    mediaKind,
     voiceCount = 0,
     voiceDurationSeconds = 0,
     videoNoteCount = 0,
@@ -890,6 +912,13 @@ export class CountersDO {
       bucket: validHour !== undefined ? getTimeBucket(validHour) : undefined,
       d1Timing,
     });
+    let mediaKindTotals: Partial<Record<MediaKind, number>> | undefined;
+    if (mediaKind) {
+      const kindStarted = Date.now();
+      mediaKindTotals = { ...(await this.loadMediaKindTotals(chatId, userId, day)) };
+      mediaKindTotals[mediaKind] = (mediaKindTotals[mediaKind] ?? 0) + 1;
+      d1Timing.ms += Date.now() - kindStarted;
+    }
 
     const currentSeq = await this.storageGetNumber(this.seqKey(day));
     sequence = currentSeq + 1;
@@ -954,6 +983,9 @@ export class CountersDO {
         bucketCount: bucketCount ?? 0,
       },
     );
+    if (mediaKind && mediaKindTotals) {
+      await this.storage().put(this.totMediaKindsKey(day, userId), mediaKindTotals);
+    }
 
     if (this.env.DB) {
       try {
@@ -976,6 +1008,14 @@ export class CountersDO {
             bucketCount,
             wordCount: userDayWordCount,
             mediaCount: userDayMediaCount,
+            ...(mediaKindTotals && Object.keys(mediaKindTotals).length > 0
+              ? {
+                  mediaKindCounts: Object.entries(mediaKindTotals).map(([kind, count]) => ({
+                    kind: kind as MediaKind,
+                    count: count as number,
+                  })),
+                }
+              : {}),
             ...(voiceTotals
               ? {
                   voiceCount: voiceTotals.count,
@@ -1025,6 +1065,24 @@ export class CountersDO {
   ): { count: number; duration: number } | null {
     if (countDelta <= 0 && durationDelta <= 0) return null;
     return { count: currentCount + countDelta, duration: currentDuration + durationDelta };
+  }
+
+  /**
+   * Cached per-kind totals first; a missing map is seeded from D1. Kind totals
+   * cover media counted by the breakdown-aware Worker: media_count from older
+   * releases (or earlier on the rollout day) has no kind rows and is never
+   * backfilled. While migration 0037 is pending the incremented map is kept
+   * and flushed in full by the next media event for this user/day (any kind).
+   */
+  private async loadMediaKindTotals(
+    chatId: number,
+    userId: number,
+    day: string,
+  ): Promise<Partial<Record<MediaKind, number>>> {
+    const cached = await this.storage().get<Record<string, unknown>>(this.totMediaKindsKey(day, userId));
+    if (cached !== undefined) return normalizeMediaKindTotals(cached);
+    if (!this.env.DB) return {};
+    return await readMediaKindTotals(this.env.DB, { chatId, userId, day });
   }
 
   // Cached totals first; any row missing from DO storage is read from D1.

@@ -37,6 +37,7 @@ import { botUsername } from '../features/achievements/settings';
 import { insertForward, type ForwardMessage } from '../features/stats/forward-stats';
 import { handleForgetChatCommand } from '../features/privacy/forget-chat-command';
 import { recordKnownChatUsers } from '../features/stats/known-chat-users';
+import { mediaKindOf, type MediaKind } from '../features/stats/media-kind';
 
 function isTestEnvironment(env: Env): boolean {
   // Check if we're in a test environment by looking for test-specific values
@@ -116,13 +117,6 @@ export function getTextMessage(update: any) {
   return msg;
 }
 
-/** Telegram message content fields that count as non-text activity. */
-const MESSAGE_MEDIA_FIELDS = [
-  'photo', 'video', 'animation', 'sticker', 'voice', 'video_note',
-  'document', 'audio', 'poll', 'location', 'venue', 'contact', 'dice', 'game',
-  'story', 'invoice', 'paid_media',
-] as const;
-
 /** Media that never contributes words, even when Telegram attaches a caption. */
 const ZERO_WORD_MEDIA_FIELDS = [
   'sticker', 'voice', 'video_note', 'poll', 'location', 'venue', 'contact', 'dice',
@@ -133,6 +127,8 @@ export interface MessageActivity {
   text?: string;
   /** True when the message carries non-text content (photo, sticker, voice, …). */
   media: boolean;
+  /** Breakdown kind for `stats_daily_media_kind`; null for plain text messages. */
+  mediaKind: MediaKind | null;
   words: number;
 }
 
@@ -146,13 +142,16 @@ export function classifyMessageActivity(msg: any): MessageActivity | null {
   if (!msg || msg.from?.is_bot || isForwardedMessage(msg)) return null;
   const text = typeof msg.text === 'string' && msg.text.length > 0 ? msg.text : undefined;
   const caption = typeof msg.caption === 'string' && msg.caption.length > 0 ? msg.caption : undefined;
-  const hasMedia = MESSAGE_MEDIA_FIELDS.some((field) => msg[field] !== undefined && msg[field] !== null);
-  if (!text && !caption && !hasMedia) return null;
+  // Telegram only attaches captions to media; a caption without a known media
+  // field still counts as media so it always gets a breakdown kind.
+  const mediaKind = mediaKindOf(msg) ?? (caption !== undefined ? 'other' : null);
+  if (!text && !caption && !mediaKind) return null;
   const content = text ?? caption;
   const wordless = ZERO_WORD_MEDIA_FIELDS.some((field) => msg[field] !== undefined && msg[field] !== null);
   return {
     ...(content !== undefined ? { text: content } : {}),
-    media: hasMedia || (text === undefined && caption !== undefined),
+    media: mediaKind !== null,
+    mediaKind,
     words: wordless ? 0 : countWords(content),
   };
 }
@@ -364,6 +363,7 @@ export async function recordMessage(msg: any, env: Env, ctx?: ExecutionContext) 
           hour: new Date(ts * 1000).getUTCHours(),
           wordCount,
           mediaCount,
+          ...(activity.mediaKind ? { mediaKind: activity.mediaKind } : {}),
           voiceCount,
           voiceDurationSeconds,
           videoNoteCount,

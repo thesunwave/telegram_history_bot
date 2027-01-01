@@ -38,36 +38,51 @@ function historyMessagePut(historyPut: ReturnType<typeof vi.fn>) {
 describe('classifyMessageActivity', () => {
   it('classifies text by its words and as non-media', () => {
     expect(classifyMessageActivity({ ...base, text: 'Привет, большой мир' }))
-      .toEqual({ text: 'Привет, большой мир', media: false, words: 3 });
+      .toEqual({ text: 'Привет, большой мир', media: false, mediaKind: null, words: 3 });
   });
 
   it('classifies photo/video/GIF/document/audio by caption words', () => {
-    for (const field of ['photo', 'video', 'animation', 'document', 'audio']) {
+    const kinds: Record<string, string> = {
+      photo: 'photo', video: 'video', animation: 'animation', document: 'document', audio: 'audio',
+    };
+    for (const field of Object.keys(kinds)) {
       expect(classifyMessageActivity({ ...base, [field]: [{ file_id: 'x' }], caption: 'Два слова' }))
-        .toEqual({ text: 'Два слова', media: true, words: 2 });
+        .toEqual({ text: 'Два слова', media: true, mediaKind: kinds[field], words: 2 });
     }
   });
 
   it('counts stickers, voice/video notes, polls, locations, contacts and dice without words', () => {
-    const content = [
-      { sticker: { file_id: 's' } },
-      { voice: { file_id: 'v', duration: 4 } },
-      { video_note: { file_id: 'n', duration: 5 } },
-      { poll: { id: 'p', question: 'Question?' } },
-      { location: { latitude: 1, longitude: 2 } },
-      { contact: { phone_number: '1', first_name: 'A' } },
-      { dice: { emoji: '🎲', value: 4 } },
+    const content: Array<[Record<string, unknown>, string]> = [
+      [{ sticker: { file_id: 's' } }, 'sticker'],
+      [{ voice: { file_id: 'v', duration: 4 } }, 'voice'],
+      [{ video_note: { file_id: 'n', duration: 5 } }, 'video_note'],
+      [{ poll: { id: 'p', question: 'Question?' } }, 'poll'],
+      [{ location: { latitude: 1, longitude: 2 } }, 'location'],
+      [{ venue: { location: { latitude: 1, longitude: 2 }, title: 'A' } }, 'location'],
+      [{ contact: { phone_number: '1', first_name: 'A' } }, 'contact'],
+      [{ dice: { emoji: '🎲', value: 4 } }, 'other'],
+      [{ game: { title: 'g' } }, 'other'],
+      [{ story: { chat: { id: -1 } } }, 'other'],
+      [{ invoice: { title: 'i' } }, 'other'],
+      [{ paid_media: { paid_media: [] } }, 'other'],
     ];
-    for (const extra of content) {
-      expect(classifyMessageActivity({ ...base, ...extra })).toMatchObject({ media: true, words: 0 });
+    for (const [extra, kind] of content) {
+      expect(classifyMessageActivity({ ...base, ...extra }))
+        .toMatchObject({ media: true, mediaKind: kind, words: 0 });
     }
+    // A caption without a known media field is still media so the sum of kind
+    // counts matches media_count.
+    expect(classifyMessageActivity({ ...base, caption: 'Подпись' }))
+      .toEqual({ text: 'Подпись', media: true, mediaKind: 'other', words: 1 });
+    expect(classifyMessageActivity({ ...base, text: 'Текст', caption: 'Подпись' }))
+      .toEqual({ text: 'Текст', media: true, mediaKind: 'other', words: 1 });
   });
 
   it('keeps a voice caption out of the word count', () => {
     expect(classifyMessageActivity({ ...base, voice: { file_id: 'v', duration: 4 }, caption: 'Слушай это' }))
-      .toEqual({ text: 'Слушай это', media: true, words: 0 });
+      .toEqual({ text: 'Слушай это', media: true, mediaKind: 'voice', words: 0 });
     expect(classifyMessageActivity({ ...base, video_note: { file_id: 'n', duration: 5 }, caption: 'Кружок' }))
-      .toEqual({ text: 'Кружок', media: true, words: 0 });
+      .toEqual({ text: 'Кружок', media: true, mediaKind: 'video_note', words: 0 });
   });
 
   it('excludes bots, reposts and service messages', () => {
@@ -94,14 +109,16 @@ describe('recordMessage media activity', () => {
   it('counts a photo without caption but stores no empty history entry', async () => {
     const { env, historyPut, counterFetch } = mockRecordEnv();
     await recordMessage({ ...base, photo: [{ file_id: 'p' }] }, env);
-    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, wordCount: 0, messageId: 1 });
+    expect(incPayload(counterFetch)).toMatchObject({
+      mediaCount: 1, mediaKind: 'photo', wordCount: 0, messageId: 1,
+    });
     expect(historyMessagePut(historyPut)).toHaveLength(0);
   });
 
   it('counts caption words and stores the caption in history', async () => {
     const { env, historyPut, counterFetch } = mockRecordEnv();
     await recordMessage({ ...base, photo: [{ file_id: 'p' }], caption: 'Два слова' }, env);
-    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, wordCount: 2 });
+    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, mediaKind: 'photo', wordCount: 2 });
     const puts = historyMessagePut(historyPut);
     expect(puts).toHaveLength(1);
     expect(JSON.parse(String(puts[0][1])).text).toBe('Два слова');
@@ -111,6 +128,7 @@ describe('recordMessage media activity', () => {
     const { env, historyPut, counterFetch } = mockRecordEnv();
     await recordMessage({ ...base, text: 'Одно' }, env);
     expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 0, wordCount: 1 });
+    expect(incPayload(counterFetch).mediaKind).toBeUndefined();
     const puts = historyMessagePut(historyPut);
     expect(puts).toHaveLength(1);
     expect(JSON.parse(String(puts[0][1])).text).toBe('Одно');
@@ -119,7 +137,7 @@ describe('recordMessage media activity', () => {
   it('counts a sticker as media with no words and no history entry', async () => {
     const { env, historyPut, counterFetch } = mockRecordEnv();
     await recordMessage({ ...base, sticker: { file_id: 's' } }, env);
-    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, wordCount: 0 });
+    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, mediaKind: 'sticker', wordCount: 0 });
     expect(historyMessagePut(historyPut)).toHaveLength(0);
   });
 
@@ -127,14 +145,14 @@ describe('recordMessage media activity', () => {
     const voice = mockRecordEnv();
     await recordMessage({ ...base, voice: { file_id: 'v', duration: 5 } }, voice.env);
     expect(incPayload(voice.counterFetch)).toMatchObject({
-      mediaCount: 1, wordCount: 0, voiceCount: 1, voiceDurationSeconds: 5,
+      mediaCount: 1, mediaKind: 'voice', wordCount: 0, voiceCount: 1, voiceDurationSeconds: 5,
     });
     expect(historyMessagePut(voice.historyPut)).toHaveLength(0);
 
     const note = mockRecordEnv();
     await recordMessage({ ...base, video_note: { file_id: 'n', duration: 9 } }, note.env);
     expect(incPayload(note.counterFetch)).toMatchObject({
-      mediaCount: 1, wordCount: 0, videoNoteCount: 1, videoNoteDurationSeconds: 9,
+      mediaCount: 1, mediaKind: 'video_note', wordCount: 0, videoNoteCount: 1, videoNoteDurationSeconds: 9,
     });
     expect(historyMessagePut(note.historyPut)).toHaveLength(0);
   });
@@ -145,7 +163,7 @@ describe('recordMessage media activity', () => {
       ...base, voice: { file_id: 'v', duration: 5 }, caption: 'Слушай это',
     }, env);
     expect(incPayload(counterFetch)).toMatchObject({
-      mediaCount: 1, wordCount: 0, voiceCount: 1, voiceDurationSeconds: 5,
+      mediaCount: 1, mediaKind: 'voice', wordCount: 0, voiceCount: 1, voiceDurationSeconds: 5,
     });
     const puts = historyMessagePut(historyPut);
     expect(puts).toHaveLength(1);
@@ -201,7 +219,9 @@ describe('webhook media counting', () => {
     expect(response.status).toBe(200);
     await Promise.all(tasks);
 
-    expect(incPayload(counterFetch)).toMatchObject({ mediaCount: 1, wordCount: 0, messageId: 10 });
+    expect(incPayload(counterFetch)).toMatchObject({
+      mediaCount: 1, mediaKind: 'photo', wordCount: 0, messageId: 10,
+    });
     expect(historyPut.mock.calls.every(([key]) => String(key).startsWith('admin_chat:'))).toBe(true);
     d1.sqlite.close();
   });

@@ -78,7 +78,13 @@ New installations **require an explicit storage decision** before Telegram is co
   of the message total (it also includes voice and video notes); rows stored
   before migration 0036 keep `media_count = 0`. Days are keyed by Telegram's
   message date, so delayed updates delivered after the rollout are counted on
-  their original day, just like `message_count`.
+  their original day, just like `message_count`. The per-user/day breakdown by
+  kind lives in `stats_daily_media_kind` (`photo`, `video`, `animation`,
+  `sticker`, `voice`, `video_note`, `document`, `audio`, `poll`, `location`,
+  `contact`, `other`); it starts with migration 0037 and covers media counted
+  from that release onward. Earlier media (`media_count` recorded before the
+  breakdown rollout, including earlier events on the rollout day) has no kind
+  rows, so kind sums can be lower than `media_count` for those days.
 - **Message history + statistics:** save raw messages temporarily in your Cloudflare
   Durable Objects/KV (seven-day date-based retention by default) to allow
   AI summaries, context analysis and replay.
