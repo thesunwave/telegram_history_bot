@@ -24,12 +24,18 @@ Media and kind data start at different times, so a single total is not enough:
   production). That day is still partial: events earlier that day have no kind
   row. Coverage exposes that gap instead of hiding it.
 - `totalMedia` is the sum over tracked days in the range, or `null` when the
-  range has no tracked day, or when migration dates cannot be read.
-- `classifiedMedia` is the sum of valid kind rows on days that are both
-  tracked (`day >= mediaTrackedFrom`) and at or after `breakdownFrom`; unknown
-  kind names are ignored. This keeps classified media inside the total even
-  when a fresh installation applies both migrations mid-day and kind rows
-  exist on the partial install day that the total excludes.
+  range has no tracked day, or when migration 0036 metadata is unavailable.
+- `classifiedMedia` is the sum of valid kind rows in the queried range,
+  restricted to days `>= mediaTrackedFrom` when that date is known. This keeps
+  classified media inside the total and excludes the partial install day on a
+  fresh install. Kind rows dated before `breakdownFrom` are kept on tracked
+  days because delayed updates are stored under the message's original day;
+  `breakdownFrom` describes when the table started receiving rows, not a
+  lower bound for queries. Unknown kind names are ignored. If migration 0037
+  is not recorded, kinds are unavailable and `classifiedMedia` is `0`. If only
+  `mediaTrackedFrom` is unknown, the kind query falls back to the requested
+  range; if only the breakdown date is unreadable, available kind rows are
+  still counted.
   `unclassifiedMedia = totalMedia - classifiedMedia` (never negative).
 - `coveragePercent` is `Math.round(classifiedMedia / totalMedia * 100)`, capped
   at 100, and `null` when total media is unknown or zero.
@@ -40,12 +46,30 @@ Media and kind data start at different times, so a single total is not enough:
 
 Baseline dates come from `d1_migrations` (`name`, `applied_at`). `applied_at`
 is parsed as UTC for SQLite's `YYYY-MM-DD HH:MM:SS` format and for ISO
-timestamps with a zone. If the registry is absent, or a row is missing or
-unparsable, the corresponding date is `null`; coverage is then treated as
-unknown instead of guessing. The registry query runs before the aggregate
+timestamps with a zone. If the registry is absent, both dates are `null` and
+both migrations are treated as pending. Migration rows are handled
+independently: a missing 0036 row makes totals and coverage unknown; a missing
+0037 row leaves the media total known but makes the breakdown unavailable; an
+unparsable timestamp nulls only its own date while a recorded migration's
+schema input is still queried. The registry query runs before the aggregate
 batch and supplies the lower day bound for the kind query; migration
 timestamps are immutable, so this ordering does not affect snapshot
 consistency.
+
+## Pending migrations
+
+The default `npm run deploy` publishes the Worker before applying migrations,
+so a self-hosted upgrade can briefly run new code on an older schema. The
+reader uses recorded migration rows as schema gates instead of issuing
+unconditional queries:
+
+- without a recorded 0036 row the daily statement selects `0 AS media_count`;
+- without a recorded 0037 row the kind statement is omitted and classified
+  media is zero.
+
+Every other dashboard statistic stays available. Coverage is reported as
+unknown, or as a known total with zero classified media while the breakdown
+migration is pending. No extra schema probes are needed.
 
 ## API
 
@@ -64,9 +88,9 @@ mediaKinds: {
 };
 ```
 
-The query plan adds one aggregate statement against `stats_daily_media_kind`
-and one `SUM(media_count)` in the existing daily statement. No per-day or
-per-user queries are added on the read path.
+When the migrations are recorded, the query plan adds one aggregate statement
+against `stats_daily_media_kind` and `SUM(media_count)` in the existing daily
+statement. No per-day or per-user queries are added on the read path.
 
 ## Dashboard
 
@@ -100,7 +124,9 @@ coverage summary becomes two rows so labels stay readable.
 
 - `tests/admin-stats-d1.test.ts`: coverage across 31.12/01.01, partial first
   day, untracked range, chat isolation, ignored unknown kinds, missing migration
-  registry, midnight apply, and the provisional live path.
+  registry, unreadable breakdown date, delayed updates, pending 0036/0037
+  schemas, same-day fresh install, midnight apply, and the provisional live
+  path.
 - `tests/admin-html.test.ts`: view order, labels, colors, dates-only copy, and
   client script syntax.
 - `tests/admin-html-media-kinds.test.ts`: executes the real renderer against a

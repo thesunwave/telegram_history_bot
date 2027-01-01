@@ -497,6 +497,27 @@
         { key: 'animation', count: 6 },
         { key: 'audio', count: 2 },
       ];
+      const MONTH_LABELS = Array.from({ length: 30 }, (_, i) => {
+        const date = new Date(Date.UTC(2026, 11, 3 + i));
+        return String(date.getUTCDate()).padStart(2, '0') + '.' + String(date.getUTCMonth() + 1).padStart(2, '0');
+      });
+      const MONTH_VOICE = [
+        5.2, 6.1, 4.7, 6.8, 5.5, 6.4, 5.0, 7.1, 5.6, 6.2, 4.9, 6.6, 5.4, 7.0, 5.8,
+        6.3, 5.1, 6.7, 5.9, 6.0, 5.3, 6.5, 5.7,
+        5.8, 6.2, 6.9, 4.7, 7.4, 6.5, 5.0,
+      ];
+      const MONTH_NOTES = [
+        2.1, 2.5, 1.8, 2.9, 2.2, 2.6, 1.9, 3.0, 2.3, 2.7, 2.0, 2.8, 2.2, 3.1, 2.4,
+        2.6, 2.1, 2.9, 2.5, 2.7, 2.0, 2.8, 2.3,
+        2.8, 3.1, 2.4, 1.5, 3.3, 2.9, 2.3,
+      ];
+      const round1 = (n) => Math.round(n * 10) / 10;
+      const MONTH_VOICE_MIN = round1(MONTH_VOICE.reduce((sum, n) => sum + n, 0));
+      const MONTH_NOTES_MIN = round1(MONTH_NOTES.reduce((sum, n) => sum + n, 0));
+      const formatAvg = (minutes, count) => {
+        const total = Math.round(minutes * 60 / count);
+        return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+      };
       const STATES = {
         today: {
           status: 'Обновлено только что · 01.01.2027',
@@ -575,6 +596,23 @@
             emptyTitle: 'Данных о медиа за этот период нет',
             emptyText: 'До 1 января 2027 разбивки нет: классификация медиа по видам ведётся с 1 января 2027, а общее количество медиа начало учитываться только с 31 декабря 2026. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.',
           },
+        },
+      };
+      STATES.month = {
+        status: 'Обновлено только что · 03.12.2026 – 01.01.2027',
+        period: 'month',
+        range: null,
+        chart: { labels: MONTH_LABELS, voice: MONTH_VOICE, notes: MONTH_NOTES },
+        kindsHint: 'распределение медиа-сообщений за период',
+        kpis: [
+          { label: 'Голосовые', swatch: 'var(--accent)', value: '720', hint: MONTH_VOICE_MIN.toLocaleString('ru-RU') + ' мин за период' },
+          { label: 'Средняя длина голосового', swatch: 'var(--accent)', value: formatAvg(MONTH_VOICE_MIN, 720), hint: 'самое длинное 2:14, Максим' },
+          { label: 'Кружочки', swatch: 'var(--orange)', value: '200', hint: MONTH_NOTES_MIN.toLocaleString('ru-RU') + ' мин за период' },
+          { label: 'Средняя длина кружочка', swatch: 'var(--orange)', value: formatAvg(MONTH_NOTES_MIN, 200), hint: 'самый длинный 0:58, Оля' },
+        ],
+        breakdown: {
+          total: 633, classified: 256, kinds: KINDS_TODAY,
+          note: 'Разбивка по видам ведётся с 1 января 2027. За 03–30 декабря данные о медиа не велись; за 31 декабря 296 медиа без разбивки, за 1 января — 81. Проценты по видам считаются от 256 классифицированных.',
         },
       };
 
@@ -721,9 +759,17 @@
       document.querySelectorAll('#periodSeg button').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (btn.dataset.period === 'today') setState('today');
-          else if (btn.dataset.period === 'week' || btn.dataset.period === 'month') setState('week');
+          else if (btn.dataset.period === 'week') setState('week');
+          else if (btn.dataset.period === 'month') setState('month');
           else if (btn.dataset.period === 'custom') setState('older');
         });
+      });
+      $('showBtn').addEventListener('click', () => {
+        const from = $('dateFrom').value;
+        const to = $('dateTo').value;
+        if (from === '2026-12-31' && to === '2026-12-31') setState('dec31');
+        else if (from === '2027-01-01' && to === '2027-01-01') setState('today');
+        else setState('older');
       });
     })();
   </script>
