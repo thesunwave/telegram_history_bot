@@ -93,8 +93,12 @@ function loadMediaKindsRenderer() {
   return { renderMediaKinds, elements };
 }
 
-function stats(period: string, mediaKinds: Record<string, unknown>) {
-  return { period, mediaKinds };
+function stats(
+  period: string,
+  mediaKinds: Record<string, unknown>,
+  range?: { from: string; to: string; days: number },
+) {
+  return { period, mediaKinds, ...(range ? { range } : {}) };
 }
 
 describe('renderMediaKinds', () => {
@@ -206,21 +210,27 @@ describe('renderMediaKinds', () => {
     const note = descendants(body, 'mediaCoverageNote')[0].textContent;
     expect(note).toContain('377 медиа без разбивки');
     expect(note).toContain('от 256 классифицированных');
-    expect(note).toContain('За дни до 31.12.2026 данные о медиа не велись — в количестве медиа они не учтены.');
+    expect(note).toContain(
+      'До 31.12.2026 полный учёт медиа не гарантирован, поэтому эти дни не включены.',
+    );
   });
 
   it('shows a known media total without classifying old days as zero activity', () => {
     const { renderMediaKinds, elements } = loadMediaKindsRenderer();
-    renderMediaKinds(stats('custom', {
-      totalMedia: 296,
-      classifiedMedia: 0,
-      unclassifiedMedia: 296,
-      coveragePercent: 0,
-      mediaTrackedFrom: '2026-12-31',
-      breakdownFrom: '2027-01-01',
-      untrackedDays: 0,
-      kinds: [],
-    }));
+    renderMediaKinds(stats(
+      'custom',
+      {
+        totalMedia: 296,
+        classifiedMedia: 0,
+        unclassifiedMedia: 296,
+        coveragePercent: 0,
+        mediaTrackedFrom: '2026-12-31',
+        breakdownFrom: '2027-01-01',
+        untrackedDays: 0,
+        kinds: [],
+      },
+      { from: '2026-12-31', to: '2026-12-31', days: 1 },
+    ));
 
     const body = elements.get('mediaKindsBody')!;
     const blocks = descendants(body, 'mediaCovBlock');
@@ -238,7 +248,32 @@ describe('renderMediaKinds', () => {
     expect(descendants(body, 'mediaKindRow')).toEqual([]);
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('За выбранный период разбивки ещё нет');
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('известно 296 медиа');
+    expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain(
+      'но классификация по видам ведётся с 01.01.2027',
+    );
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('это не нулевая активность');
+  });
+
+  it('does not blame the rollout date for missing kinds in a post-rollout range', () => {
+    const { renderMediaKinds, elements } = loadMediaKindsRenderer();
+    renderMediaKinds(stats(
+      'custom',
+      {
+        totalMedia: 20,
+        classifiedMedia: 0,
+        unclassifiedMedia: 20,
+        coveragePercent: 0,
+        mediaTrackedFrom: '2026-12-31',
+        breakdownFrom: '2027-01-01',
+        untrackedDays: 0,
+        kinds: [],
+      },
+      { from: '2027-01-02', to: '2027-01-02', days: 1 },
+    ));
+
+    const empty = descendants(elements.get('mediaKindsBody')!, 'mediaKindsEmpty')[0].textContent;
+    expect(empty).toContain('За этот период известно 20 медиа, но разбивка по видам недоступна.');
+    expect(empty).not.toContain('ведётся с');
   });
 
   it('shows untracked days and the 0% badge when a known total has no classifications', () => {
@@ -259,7 +294,7 @@ describe('renderMediaKinds', () => {
     expect(descendants(body, 'mediaKindsEmpty')[0].textContent).toContain('известно 296 медиа');
     const note = descendants(body, 'mediaCoverageNote')[0];
     expect(note?.textContent).toContain(
-      'За дни до 31.12.2026 данные о медиа не велись — в количестве медиа они не учтены.',
+      'До 31.12.2026 полный учёт медиа не гарантирован, поэтому эти дни не включены.',
     );
   });
 

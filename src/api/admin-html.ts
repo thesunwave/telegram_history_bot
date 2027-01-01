@@ -2427,7 +2427,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function mediaUntrackedNote(data) {
       if (!(data.untrackedDays > 0) || !data.mediaTrackedFrom) return '';
       return fmt(
-        ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
+        ${js('До {date} полный учёт медиа не гарантирован, поэтому эти дни не включены.')},
         { date: formatMediaDay(data.mediaTrackedFrom) },
       );
     }
@@ -2525,11 +2525,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const tracked = data.mediaTrackedFrom ? formatMediaDay(data.mediaTrackedFrom) : '';
         let text = unavailableText;
         if (breakdownFrom && tracked) {
-          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}, а общее количество медиа начало учитываться только с {tracked}. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom, tracked });
+          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}, а полный учёт количества медиа гарантирован только с {tracked}. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom, tracked });
         } else if (breakdownFrom) {
           text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}. Количество медиа за этот период неизвестно. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom });
         } else if (tracked) {
-          text = fmt(${js('До {tracked} данные о медиа не велись, поэтому за этот период их нет. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { tracked });
+          text = fmt(${js('До {tracked} полный учёт медиа не гарантирован, поэтому за этот период данных нет. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { tracked });
         }
         body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, text));
         return;
@@ -2555,10 +2555,19 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           stack.append(unknown);
           body.append(stack);
           let text;
-          if (breakdownFrom) {
+          const rangeEnd = stats.range && typeof stats.range.to === 'string' ? stats.range.to : '';
+          const beforeBreakdown = Boolean(
+            data.breakdownFrom && rangeEnd && rangeEnd < data.breakdownFrom,
+          );
+          if (beforeBreakdown && breakdownFrom) {
             text = fmt(
               ${js('За этот период известно {total} медиа, но классификация по видам ведётся с {date}. Поэтому разбивки нет — это не нулевая активность.')},
               { total: formatNumber(total), date: breakdownFrom },
+            );
+          } else if (data.breakdownFrom) {
+            text = fmt(
+              ${js('За этот период известно {total} медиа, но разбивка по видам недоступна. Это не нулевая активность.')},
+              { total: formatNumber(total) },
             );
           } else {
             text = ${js('Классификация медиа по видам пока недоступна. Это не нулевая активность.')};
@@ -2571,12 +2580,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const title = data.untrackedDays > 0
           ? ${js('В учтённые дни медиа не найдено')}
           : ${js('Медиа за период не найдено')};
-        const text = data.untrackedDays > 0 && data.mediaTrackedFrom
-          ? fmt(
-              ${js('За дни до {date} данные о медиа не велись — в количестве медиа они не учтены.')},
-              { date: formatMediaDay(data.mediaTrackedFrom) },
-            )
-          : ${js('За выбранный период сообщений с медиа нет.')};
+        const text = mediaUntrackedNote(data) ||
+          ${js('За выбранный период сообщений с медиа нет.')};
         body.append(mediaKindsEmpty(title, text, true));
         return;
       }
