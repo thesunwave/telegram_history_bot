@@ -58,6 +58,8 @@ function seedTable(d1: RealD1, table: string, chatId: number, userId: number) {
     if (column.name === 'chat_id') return chatId;
     if (column.name.endsWith('user_id') || column.name === 'user_id') return userId;
     if (column.name === 'id') return null;
+    if (table === 'dashboard_usage_daily' && column.name === 'section') return 'overview';
+    if (table === 'dashboard_usage_daily' && column.name === 'role') return 'member';
     if (column.name === 'severity') return 5;
     if (column.name === 'confidence') return 0.5;
     if (column.name === 'source_type') return 'other';
@@ -155,6 +157,16 @@ describe('eraseChat', () => {
       expect({ table, rows: count(d1, table, CHAT) }).toEqual({ table, rows: 0 });
     }
     expect(await bindings.history.get(`msg:${CHAT}:1700000000:1`)).toBeNull();
+  });
+
+  it('erases a chat while the dashboard usage migration is still pending', async () => {
+    await seedEverything();
+    d1.sqlite.exec('DROP TABLE dashboard_usage_daily');
+    const report = await eraseChat(env, CHAT, NOW);
+    expect(report.complete).toBe(true);
+    for (const table of CHAT_SCOPED_TABLES.filter(t => t !== 'dashboard_usage_daily')) {
+      expect(count(d1, table, CHAT)).toBe(0);
+    }
   });
 
   it('erases breakdown rows that appear when migration 0037 lands during the fallback', async () => {

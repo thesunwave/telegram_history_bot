@@ -17,6 +17,10 @@ export interface Env {
   ENVIRONMENT?: string;
   // Opt out of the daily anonymous install ping (see README).
   TELEMETRY_DISABLED?: string | boolean;
+  // Disable local dashboard usage collection and the optional usage ping fields.
+  DASHBOARD_USAGE_DISABLED?: string | boolean;
+  // Explicit opt-in for sending coarse dashboard usage buckets to the receiver.
+  DASHBOARD_USAGE_TELEMETRY_ENABLED?: string | boolean;
   // Set only on the hosted instance that receives install pings.
   TELEMETRY_RECEIVER?: string | boolean;
   TOKEN: string;

@@ -30,6 +30,7 @@ export const CHAT_SCOPED_TABLES = [
   'stats_daily_hour',
   'stats_daily_bucket_user',
   'stats_daily_media_kind',
+  'dashboard_usage_daily',
   'stats_daily_profanity_word',
   'stats_daily_profanity_word_user',
   'stats_forwards',
@@ -83,6 +84,10 @@ export interface ChatErasureReport {
  * Global usernames are removed only for members seen in no other chat.
  */
 export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<number> {
+  const hasUsageTable = async () => Boolean(await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dashboard_usage_daily'",
+  ).first());
+  const includeUsage = await hasUsageTable();
   const statementsFor = (includeMediaKind: boolean) => [
     db.prepare(
       `DELETE FROM stats_user_profile
@@ -91,6 +96,7 @@ export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<n
     ).bind(chatId, chatId),
     ...CHAT_SCOPED_TABLES
       .filter((table) => includeMediaKind || table !== 'stats_daily_media_kind')
+      .filter((table) => includeUsage || table !== 'dashboard_usage_daily')
       .map((table) => db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).bind(chatId)),
     db.prepare('DELETE FROM app_settings WHERE scope = ?').bind(START_SOURCE_PREFIX + chatId),
   ];
@@ -109,6 +115,9 @@ export async function eraseChatD1Rows(db: D1Database, chatId: number): Promise<n
         ...(await db.batch([db.prepare('DELETE FROM stats_daily_media_kind WHERE chat_id = ?').bind(chatId)])),
       ];
     }
+  }
+  if (!includeUsage && await hasUsageTable()) {
+    results = [...results, ...(await db.batch([db.prepare('DELETE FROM dashboard_usage_daily WHERE chat_id = ?').bind(chatId)]))];
   }
   return results.reduce((sum, result) => sum + Number(result?.meta?.changes ?? 0), 0);
 }

@@ -59,6 +59,40 @@ and does not show activity for private dialogs or channels. Detailed chat statis
 require a successful Telegram membership check, even for the owner. See
 [Bot Installations](bot-installations.md) for the exact access and data rules.
 
+## Product usage analytics (owner only)
+
+The **Usage analytics** link opens `/admin/usage`, not the chat message
+statistics. It is accessible only through a Telegram session belonging to
+the instance owner. The page shows:
+
+- DAU (today), WAU (7 days) and MAU (30 days), unique across groups and
+  sections rather than sums of daily counts;
+- distinct groups whose dashboards were viewed in the past 30 days;
+- returning visitors: active in the past 30 days with recorded visits on
+  at least two distinct UTC dates in the past 90 days;
+- 30-day breakdown by section and Telegram membership role at the time
+  of the event (a visitor can have both roles in different groups).
+
+A view is a foreground section open after a successful dashboard load,
+or a rendered Wrapped story; reloads and deliberate navigation can add
+opens, while background fetches and period changes do not. This is measured
+browser activity, not a census: blocked/lost requests are not recovered,
+historical visits are not backfilled, and the oldest days shown are observed
+days. Owner visits, logins, and private dialogs are excluded. Both the
+viewer and the chat must pass server-side authentication/access checks;
+the group ID is kept locally only to support chat erasure. Viewer keys are
+domain-separated HMACs of Telegram IDs using the installation secret;
+rotating that secret divides the identity history. Records expire after
+90 UTC days. The aggregate UI never exposes identifiers.
+Set `DASHBOARD_USAGE_DISABLED=true` to stop collection.
+
+On the hosted receiver, a separate self-hosted panel counts installations
+with recent aggregate usage reports. These fields are opt-in using
+`DASHBOARD_USAGE_TELEMETRY_ENABLED=true` and respect the existing
+`TELEMETRY_DISABLED` opt-out. Older/opted-out deployments are unknown,
+not zero visitors. Bucket counts cannot be combined into a global unique
+user count.
+
 ## Interface localization
 
 Admin dashboard, setup, and Wrapped navigation (Previous/Next labels) use stable,

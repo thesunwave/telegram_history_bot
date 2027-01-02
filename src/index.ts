@@ -61,6 +61,7 @@ import {
   runDailyAggregateBackfill,
 } from "./features/stats/daily-backfill";
 import { handleLegalRagIngestBatch, handleLegalRagSearch } from "./features/legal-rag/ingest";
+import { pruneDashboardUsage } from "./api/dashboard-usage";
 import { TELEMETRY_PATH, handleTelemetryPing, sendTelemetryPing } from "./features/telemetry/telemetry";
 import type {
   ExecutionContext,
@@ -1021,6 +1022,10 @@ export default {
     // Expire previously collected evidence even after the installation turns observation off.
     if (env.DB) _ctx?.waitUntil(pruneConversationEvidence(env.DB).catch(() => {
       Logger.warn('Conversation evidence expiry failed', { op: 'expireReplies' });
+    }));
+
+    if (env.DB) _ctx?.waitUntil(pruneDashboardUsage(env).catch(() => {
+      Logger.warn('Dashboard usage expiry failed', { op: 'dashboard_usage' });
     }));
 
     // Initialize provider for scheduled events if not already initialized

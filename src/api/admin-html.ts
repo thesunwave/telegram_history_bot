@@ -1,3 +1,4 @@
+import { DASHBOARD_SECTIONS } from './dashboard-usage';
 import { AdminLanguage, adminClientI18n, createAdminTranslator } from './admin-i18n';
 
 interface AdminHtmlOptions {
@@ -48,8 +49,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     : '';
   const wrappedYear = options.wrapped?.year ?? new Date().getUTCFullYear();
   const wrappedSeason = Boolean(options.wrapped?.season);
-  const installationsLink = isTelegram && options.canAccessInstallations
-    ? `<a class="navLink" href="/admin/installations">${navIcon('chats')}<span>${h('nav.botInstallations')}</span></a>`
+  const ownerLinks = isTelegram && options.canAccessInstallations
+    ? `<a class="navLink" href="/admin/installations">${navIcon('chats')}<span>${h('nav.botInstallations')}</span></a>
+       <a class="navLink" href="/admin/usage">${navIcon('overview')}<span>${h('usage.title')}</span></a>`
     : '';
   return `<!doctype html>
 <html lang="${language}">
@@ -865,7 +867,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         <a class="navLink" href="#modules" data-view-link="modules">${navIcon('modules')}<span>${h('nav.modules')}</span></a>
         <a class="navLink" href="#lab" data-view-link="lab">${navIcon('lab')}<span>${h('nav.models')}</span></a>
         ${setupLink}
-        ${installationsLink}
+        ${ownerLinks}
       </nav>
       <div class="sidebarFooter">
         <div class="muted" id="sessionLabel"></div>
@@ -1312,6 +1314,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       chatId: '',
       view: 'overview',
       stats: null,
+      usageReadyChat: null,
+      lastUsageView: null,
       notificationTypes: [],
       notificationsDirty: false,
       chats: [],
@@ -1712,6 +1716,26 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       return Object.prototype.hasOwnProperty.call(VIEWS, name) ? name : 'overview';
     }
 
+    // Record a visible section only after its group's dashboard has loaded.
+    // Period changes and background refreshes are not new section opens.
+    function trackDashboardView() {
+      if (${Boolean(options.canAccessInstallations)} || document.hidden || state.loading) return;
+      const section = state.view;
+      const chatId = state.usageReadyChat;
+      if (!chatId || chatId !== state.chatId || Number(chatId) >= 0 ||
+          !${JSON.stringify(DASHBOARD_SECTIONS.filter(section => section !== 'wrapped'))}.includes(section)) {
+        state.lastUsageView = null;
+        return;
+      }
+      const key = new Date().toISOString().slice(0, 10) + ':' + chatId + ':' + section;
+      if (state.lastUsageView === key) return;
+      state.lastUsageView = key;
+      const query = new URLSearchParams({ chatId, section });
+      fetch('/admin/api/usage/view?' + query, {
+        method: 'POST', credentials: 'same-origin', keepalive: true
+      }).catch(() => { /* Usage is best effort and must never disrupt the dashboard. */ });
+    }
+
     function showView(name) {
       state.view = name;
       ++state.achievementRequestId;
@@ -1737,12 +1761,14 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (name === 'achievements' && state.chatId) void loadAchievements();
       // Charts drawn while hidden have zero size; redraw them once visible.
       if (state.stats) renderAllCharts(state.stats);
+      trackDashboardView();
     }
 
     // ---------- loading ----------
 
     function renderDashboardSkeleton() {
       state.loading = true;
+      state.usageReadyChat = null;
       state.forwardRequestId += 1;
       state.peopleRequestId += 1;
       state.peoplePage = 1;
@@ -4434,6 +4460,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           document.getElementById('chatSettingsMeta').textContent = ${js('chats.settingsUnavailable')};
         }
         renderChatCards();
+        if (state.chatId === chatId) {
+          state.usageReadyChat = chatId;
+          trackDashboardView();
+        }
         if (state.view === 'lab') void loadShadowComparisons();
         const servedRange = stats.range && stats.range.from && stats.range.to
           ? stats.range.from + ' – ' + stats.range.to
@@ -4509,6 +4539,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     document.getElementById('peopleRetry').addEventListener('click', () => void loadPeoplePage(state.peoplePage));
     document.getElementById('achievementRetry').addEventListener('click', () => void loadAchievements());
     document.addEventListener('visibilitychange', refreshVisibleAchievements);
+    document.addEventListener('visibilitychange', trackDashboardView);
     window.setInterval(refreshVisibleAchievements, 60_000);
     for (const tab of document.querySelectorAll('#leaderTabs .tab')) {
       tab.addEventListener('click', () => {

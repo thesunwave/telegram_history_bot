@@ -1,4 +1,6 @@
 import type { Env } from '../../core/env';
+import { Logger } from '../../core/logger';
+import { dashboardUsage7d, isDashboardUsageDisabled } from '../../api/dashboard-usage';
 
 // Anonymous install counting for self-hosted bots. Once a day each install
 // sends a random install id and coarse usage buckets to the hosted instance.
@@ -19,6 +21,7 @@ export interface TelemetryPayload {
   installId: string;
   activeChats7d: ChatBucket;
   activeGroups7d: ChatBucket;
+  dashboardUsage7d?: { viewers: ChatBucket; groups: ChatBucket };
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -66,12 +69,25 @@ export async function buildTelemetryPayload(env: Env): Promise<TelemetryPayload>
        FROM stats_daily_user
       WHERE day >= date('now', '-6 day')`,
   ).first<{ chats: number; groups: number }>();
-  return {
+  const payload: TelemetryPayload = {
     schema: TELEMETRY_SCHEMA,
     installId,
     activeChats7d: bucketChats(Number(counts?.chats) || 0),
     activeGroups7d: bucketChats(Number(counts?.groups) || 0),
   };
+  if (isTrue(env.DASHBOARD_USAGE_TELEMETRY_ENABLED) && !isDashboardUsageDisabled(env)) {
+    try {
+      const usage = await dashboardUsage7d(env);
+      payload.dashboardUsage7d = { viewers: bucketChats(usage.viewers), groups: bucketChats(usage.groups) };
+    } catch (error) {
+      // A receiver/sender can be upgraded independently. Missing optional
+      // storage must not stop the original anonymous install heartbeat.
+      Logger.warn('Dashboard usage ping unavailable', {
+        op: 'dashboard_usage', errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  }
+  return payload;
 }
 
 // Best effort: telemetry must never break the daily cron.
@@ -106,11 +122,18 @@ export function parseTelemetryPayload(raw: unknown): TelemetryPayload | null {
   const isBucket = (bucket: unknown): bucket is ChatBucket =>
     typeof bucket === 'string' && (CHAT_BUCKETS as readonly string[]).includes(bucket);
   if (!isBucket(value.activeChats7d) || !isBucket(value.activeGroups7d)) return null;
+  let dashboardUsage7d: TelemetryPayload['dashboardUsage7d'];
+  if (value.dashboardUsage7d !== undefined) {
+    const usage = value.dashboardUsage7d as Record<string, unknown> | null;
+    if (!usage || !isBucket(usage.viewers) || !isBucket(usage.groups)) return null;
+    dashboardUsage7d = { viewers: usage.viewers, groups: usage.groups };
+  }
   return {
     schema: TELEMETRY_SCHEMA,
     installId: value.installId,
     activeChats7d: value.activeChats7d,
     activeGroups7d: value.activeGroups7d,
+    ...(dashboardUsage7d ? { dashboardUsage7d } : {}),
   };
 }
 
@@ -141,5 +164,41 @@ export async function handleTelemetryPing(req: Request, env: Env): Promise<Respo
        active_chats_7d = excluded.active_chats_7d,
        active_groups_7d = excluded.active_groups_7d`,
   ).bind(payload.installId, day, day, payload.activeChats7d, payload.activeGroups7d).run();
+  if (payload.dashboardUsage7d) {
+    try {
+      const result = await env.DB.prepare(
+        `INSERT INTO telemetry_dashboard_usage(install_id, observed_day, viewers_7d, groups_7d)
+         VALUES (?, ?, ?, ?) ON CONFLICT(install_id) DO UPDATE SET
+         observed_day = excluded.observed_day, viewers_7d = excluded.viewers_7d, groups_7d = excluded.groups_7d`,
+      ).bind(payload.installId, day, payload.dashboardUsage7d.viewers, payload.dashboardUsage7d.groups).run();
+      if (!result.success) throw new Error('D1 write failed');
+    } catch (error) {
+      Logger.warn('Dashboard usage ping storage unavailable', {
+        op: 'dashboard_usage', errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  }
   return new Response(null, { status: 204 });
+}
+
+/** Recent, opted-in installation counts, not a cross-installation user count. */
+export async function readSelfHostedDashboardUsage(env: Env, now = new Date()) {
+  if (!isTrue(env.TELEMETRY_RECEIVER)) return null;
+  const today = now.toISOString().slice(0, 10);
+  const from = new Date(now.getTime() - 6 * 86_400_000).toISOString().slice(0, 10);
+  const rows = await env.DB.prepare(
+    `SELECT viewers_7d AS viewers, groups_7d AS groups, COUNT(*) AS installs
+     FROM telemetry_dashboard_usage WHERE observed_day BETWEEN ? AND ?
+     GROUP BY viewers_7d, groups_7d`,
+  ).bind(from, today).all<{ viewers: ChatBucket; groups: ChatBucket; installs: number }>();
+  const buckets = CHAT_BUCKETS.map(bucket => ({
+    bucket,
+    installs: rows.results.filter(row => row.viewers === bucket).reduce((sum, row) => sum + row.installs, 0),
+    groupInstalls: rows.results.filter(row => row.groups === bucket).reduce((sum, row) => sum + row.installs, 0),
+  }));
+  return {
+    reporting: buckets.reduce((sum, row) => sum + row.installs, 0),
+    active: buckets.filter(row => row.bucket !== '0').reduce((sum, row) => sum + row.installs, 0),
+    buckets,
+  };
 }
