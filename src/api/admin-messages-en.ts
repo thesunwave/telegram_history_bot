@@ -89,7 +89,9 @@ export const ADMIN_EN = {
 
   // chats
   'chats.loadFailed': 'Could not load the chat list. Try reloading the page.',
-  'chats.emptyDiscoveryHint': 'Chats will appear after new messages arrive or older counters are discovered.',
+  'chats.emptyDiscoveryHint': 'No accessible chats. Check that the bot has been added and made a group administrator, then refresh the page.',
+  'chats.missingHelpTitle': 'Missing a chat?',
+  'chats.missingHelpDescription': 'Chat visibility depends on Telegram confirming your membership, not how many messages you sent. Make the bot a group administrator so Telegram can reliably verify members. Without this role the bot can collect statistics, but some members may not see the chat. Also check the group\'s dashboard access settings and refresh the page.',
   'chats.settingsUnavailable': 'Chat settings are temporarily unavailable.',
   'chats.overviewDescription': 'Chats you are a member of. Numbers cover the last 7 days including today.',
   'chats.empty': 'No chats found yet',

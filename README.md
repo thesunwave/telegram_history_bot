@@ -17,7 +17,7 @@ Telegram API time. `/help` and `/dashboard` omit storage fields.
 
 [Wrapped](docs/features/wrapped.md) shows yearly group and personal stories. A daily seasonal job rebuilds unpublished recaps subject to per-run limits and pending-data checks; delivery freezes the group and personal stories.
 
-Once added, use `/help` to see commands and `/top` or `/activity_week` for group statistics. Statistics build up from messages the bot is allowed to receive; it cannot reconstruct messages sent before it joined. Bot privacy settings may affect which group messages Telegram delivers.
+Once added, use `/help` to see commands and `/top` or `/activity_week` for group statistics. Statistics build up from messages the bot is allowed to receive; it cannot reconstruct messages sent before it joined. Bot privacy settings may affect which group messages Telegram delivers. For reliable dashboard access by all group members, make the bot a group administrator with minimal permissions; see [dashboard access troubleshooting](docs/guides/admin-guide.md#missing-a-group-from-the-dashboard).
 
 **Prefer full control?** [Deploy your own instance to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/thesunwave/telegram_history_bot). Self-hosting requires your own Telegram bot token and Cloudflare account; the steps are below. History Bot is primarily a *statistics* tool, not a substitute for moderation or anti-spam bots.
 
@@ -197,10 +197,26 @@ configure (Workers AI, OpenAI, OpenRouter, etc.). Telegram and Cloudflare also
 see the data as platforms, and their backups and logs are outside the bot's control.
 
 **Dashboard access.** Chat names, settings and activity counters are listed only
-when Telegram confirms your membership. If that check fails, the chat is hidden
-until a later successful check. Chats configured for administrators-only dashboard
-access are listed and accessible only to confirmed chat administrators. A private
-conversation with the bot is accessible only to the Telegram user who owns it.
+when Telegram confirms your current membership. If neither allowed lookup
+confirms membership, the chat is hidden until a later successful check. Chats
+configured for administrators-only dashboard access are listed and accessible only
+to confirmed chat administrators. A private conversation with the bot is accessible
+only to the Telegram user who owns it.
+
+A group can be collecting statistics while some members cannot see it in the
+dashboard. Telegram only guarantees that [getChatMember](https://core.telegram.org/bots/api#getchatmember)
+can verify other users when the bot is a group administrator. We recommend
+promoting the bot with the minimum permissions allowed by Telegram; no deletion,
+ban, invitation or other moderation rights are required for dashboard access.
+The viewer does not have to post a message for the group to appear. A bot without
+administrator status can still serve viewers whom Telegram positively verifies.
+If the membership lookup returns HTTP 400, the fallback first uses
+[getChat](https://core.telegram.org/bots/api#getchat) to confirm the chat is a group
+or supergroup (not a channel). A current administrator or creator can then be
+verified by the live [getChatAdministrators](https://core.telegram.org/bots/api#getchatadministrators)
+response. That fallback cannot prove ordinary membership. If neither allowed lookup
+confirms current membership, the chat remains hidden and inaccessible. A chat
+administrator can also restrict the dashboard to administrators in the group settings.
 
 The separate **bot-owner installation directory** lists metadata for all known
 chats, including private dialogs: names/usernames, chat IDs, chat type, bot membership
