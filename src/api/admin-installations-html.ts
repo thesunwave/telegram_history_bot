@@ -133,7 +133,7 @@ export function renderInstallationsHtml(): string {
       <details class="about">
         <summary>Что здесь видно владельцу</summary>
         <p>Это служебный обзор экземпляра: названия чатов, статус бота, даты и <strong>общие</strong> счётчики активности групп. Текстов сообщений и данных по отдельным участникам здесь нет.</p>
-        <p>Подробная статистика чата по-прежнему доступна только после проверки вашего членства в нём через Telegram. Активность личных диалогов в этот обзор не попадает.</p>
+        <p>Подробная статистика чата по-прежнему доступна только после проверки вашего членства в нём через Telegram. Telegram гарантирует проверку других участников только для ботов-администраторов; обычный бот может собирать сообщения, но не всегда может подтвердить членство зрителя. Активность личных диалогов в этот обзор не попадает.</p>
       </details>
     </div>
     <p class="hint">Активность считается по учтённым сообщениям в D1. «Нет данных» значит, что статистика не собиралась или сообщений не было, а не что группа точно молчит.</p>
@@ -408,6 +408,10 @@ export function renderInstallationsHtml(): string {
       const label = (statusLabels[membership.status] || membership.status) +
         (membership.active ? ' · активен' : ' · неактивен');
       td.append(el('span', 'badge ' + (membership.active ? 'ok' : 'bad'), label));
+      if (chatKind(row) === 'group' && membership.active &&
+          !['administrator', 'creator'].includes(membership.status)) {
+        td.append(el('div', 'cellSub', 'Бот не администратор: проверка членства и доступность дашборда могут быть ограничены.'));
+      }
       if (membership.source === 'live') {
         td.append(el('div', 'cellSub', 'Проверено: ' + formatDateTime(membership.checkedAt)));
         td.append(el('div', 'cellSub', 'Добавлен: неизвестно'));

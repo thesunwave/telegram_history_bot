@@ -300,6 +300,23 @@ describe('listAdminChatsForTelegramUser — require confirmed membership', () =>
     expect(await listAdminChatsForTelegramUser(env, 42)).toEqual([]);
   });
 
+  it('includes an administrator verified by the live roster even without any messages from that user', async () => {
+    await saveChat(-1001, 'Visible for admin', 10);
+    await saveChat(-1002, 'Unverified group', 20);
+    vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (String(input).endsWith('/getChatMember')) return errorResponse(400, 'Bad Request: user not found');
+      if (String(input).endsWith('/getChatAdministrators')) {
+        return Response.json({ ok: true, result: [{
+          status: 'administrator', user: { id: body.chat_id === -1001 ? 42 : 77 },
+        }] });
+      }
+      throw new Error('unexpected Telegram method');
+    });
+
+    expect((await listAdminChatsForTelegramUser(env, 42)).map(chat => chat.title)).toEqual(['Visible for admin']);
+  });
+
   it('omits the chat whose membership check returns 429', async () => {
     await saveChat(-1001, 'Group One', 10);
     await saveChat(-1002, 'Group Two', 20);

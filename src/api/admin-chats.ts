@@ -155,6 +155,33 @@ export async function listAdminChats(env: Env): Promise<AdminChatMeta[]> {
 
 export type TelegramChatRole = 'admin' | 'member' | 'none';
 
+/** An independent live proof for administrators when getChatMember cannot
+ * resolve another user in a group where the bot lacks administrator rights.
+ * Absence from the administrator list is NOT proof of ordinary membership. */
+async function confirmChatAdministrator(env: Env, chatId: number, userId: number): Promise<boolean> {
+  try {
+    const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/getChatAdministrators`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId }),
+    });
+    if (!response.ok) return false;
+    const payload = await response.json() as { ok?: boolean; result?: unknown };
+    if (payload?.ok !== true || !Array.isArray(payload.result)) return false;
+    return payload.result.some((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const member = entry as { status?: unknown; user?: { id?: unknown } };
+      return (member.status === 'creator' || member.status === 'administrator') &&
+        member.user?.id === userId;
+    });
+  } catch (error) {
+    Logger.warn('Administrator membership fallback unavailable', {
+      op: 'admin_chat_membership', errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return false;
+  }
+}
+
 /**
  * Resolves a user's standing in a chat via `getChatMember`. Telegram errors and
  * unknown statuses throw so callers never mistake an outage for "not a member".
@@ -181,6 +208,14 @@ export async function getTelegramChatRole(
     body: JSON.stringify({ chat_id: chatId, user_id: userId }),
   });
   if (!response.ok) {
+    // Telegram only guarantees getChatMember for other users when the bot
+    // is an admin. On a group-level Bad Request, an administrator roster
+    // may independently verify this viewer. Do not retry on rate limits or
+    // outages, and never apply the fallback to private dialogs.
+    if (chatId < 0 && response.status === 400 &&
+        await confirmChatAdministrator(env, chatId, userId)) {
+      return 'admin';
+    }
     throw new Error(`getChatMember HTTP ${response.status}`);
   }
 

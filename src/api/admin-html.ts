@@ -227,6 +227,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line);
       border-radius: 12px; background: var(--surface); font-weight: 600;
     }
+    .chatAccessHelp { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .chatAccessHelp summary { cursor: pointer; color: var(--accent); }
+    .chatAccessHelp p { margin: 6px 0 0; }
     .navGroup { display: flex; flex-direction: column; gap: 2px; }
     .navLabel {
       font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
@@ -848,6 +851,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           <option value="">${h('shell.loadingChats')}</option>
         </select>
       </label>
+      <details class="chatAccessHelp">
+        <summary>${h('chats.missingHelpTitle')}</summary>
+        <p>${h('chats.missingHelpDescription')}</p>
+      </details>
       <a class="wrappedLink hidden" id="wrappedLink" href="/admin/wrapped">${navIcon('wrapped')}<span>Wrapped ${wrappedYear}</span><b class="newPill">NEW</b></a>
       <nav class="navGroup" aria-label="${h('shell.sections')}">
         <a class="navLink" href="#overview" data-view-link="overview">${navIcon('overview')}<span>${h('nav.overview')}</span></a>

@@ -46,10 +46,29 @@ Set `ADMIN_BASIC_USER` as a Worker variable. The password should stay in secrets
    **"Нет активности"**, **"Активен"**, and **"Активно общается"**; it never shows message
    text or raw message, word, or activity counts.
 
-Only chats known to the bot are listed. The Worker filters the list with Telegram `getChatMember`,
-so the logged-in Telegram user sees chats where Telegram confirms them as a participant. Stored chats
-with transiently unverifiable membership stay listed, while counter-only fallbacks require positive
-verification. Chat-scoped endpoints re-check access before serving data.
+Only chats known to the bot are listed. The Worker filters the list with Telegram
+`getChatMember`, so the logged-in Telegram user sees chats where Telegram confirms
+them as a participant. A confirmed administrator may also be verified via the live
+administrator list if a group membership lookup returns HTTP 400. If neither
+check confirms current membership, the chat is hidden and the chat endpoints deny
+access. Past messages or a previously observed membership are not authorization.
+Chat-scoped endpoints re-check access before serving data.
+
+### Missing a group from the dashboard?
+
+1. Check that the bot is installed. Adding the bot via a `my_chat_member` update
+   should register the group before its first message; you do not need to post.
+2. Make the bot a group administrator with the minimum permissions Telegram
+   allows. The [Bot API](https://core.telegram.org/bots/api#getchatmember) only
+   guarantees verification of other members when the bot is an administrator.
+   The bot does not need specific moderation permissions for the dashboard.
+3. Check that dashboard access is not limited to chat administrators, then
+   refresh the page. A regular bot can collect statistics and show dashboards
+   to members whom Telegram verifies, but cannot reliably confirm every silent
+   member. The live administrator-list fallback confirms only administrators.
+4. The bot owner can compare the current membership status in
+   `/admin/installations`. If the group is absent there, verify that the
+   webhook includes `my_chat_member` (see [Bot Installations](bot-installations.md)).
 
 The instance owner also has `/admin/installations`: search and filters for known chats, bot
 membership dates, and aggregate group activity (message and writer totals for the last 7/30 UTC
