@@ -742,7 +742,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     .mediaKindsTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
     .mediaKindsMeta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; }
     .mediaCoverageChip {
-      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 5px;
       padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
       font-size: 11.5px; font-weight: 600; line-height: 1.4;
     }
@@ -799,6 +799,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px;
       color: var(--text-2); font-size: 12.5px; line-height: 1.5;
     }
+    details.mediaCoverageNote { display: block; padding: 0 12px; }
+    .mediaCoverageNote summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+    .mediaCoverageNote p { margin: 0 0 12px; }
+    #mediaKpis .kpi { grid-column: span 6; overflow-wrap: anywhere; }
+    .mediaAverage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px;
+      border-top: 1px solid var(--line-soft); padding-top: 9px; font-size: 13px; }
     .mediaCoverageNote svg { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
     .mediaKindsEmpty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 30px 16px 22px; }
     .mediaEmptyIcon {
@@ -1056,6 +1062,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
                 <span class="cardHint">${h('длительность, минуты по дням и топы участников')}</span>
               </div>
               <div class="grid" id="mediaKpis"></div>
+              <div id="mediaPeriodNote" class="cardHint" hidden></div>
               <section class="card">
                 <div class="cardHead">
                   <h2>${h('Минуты по дням')}</h2>
@@ -1932,6 +1939,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (item.spark) foot.append(sparkNode(item.spark));
         card.append(label, value, foot);
         if (item.hint) card.append(el('div', 'kpiHint', item.hint));
+        if (item.average) {
+          const average = el('div', 'mediaAverage');
+          average.append(el('span', '', ${js('В среднем')}), el('strong', '', item.average));
+          card.append(average, el('div', 'kpiHint', item.longest));
+        }
         box.append(card);
       }
     }
@@ -2488,13 +2500,38 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       meta.replaceChildren();
       body.replaceChildren();
       const breakdownFrom = data && data.breakdownFrom ? formatMediaDay(data.breakdownFrom) : '';
-      if (breakdownFrom) {
+      const days = stats.range?.days;
+      const partial = data && data.totalMedia != null && data.untrackedDays > 0 && data.mediaTrackedFrom;
+      const periodNote = document.getElementById('mediaPeriodNote');
+      if (periodNote) {
+        periodNote.hidden = true;
+        periodNote.replaceChildren();
+      }
+      if (partial && days > data.untrackedDays) {
+        const date = formatMediaDay(data.mediaTrackedFrom);
         const chip = el('span', 'mediaCoverageChip');
         const icon = el('span', 'mediaChipIcon');
         icon.setAttribute('aria-hidden', 'true');
         icon.innerHTML = MEDIA_CALENDAR_SVG;
-        chip.append(icon, el('span', '', fmt(${js('с {date}')}, { date: breakdownFrom })));
+        chip.append(icon, el('span', '', fmt(${js('Данные с {date} · учтено дней: {covered} из {days}')},
+          { date, covered: days - data.untrackedDays, days })));
         meta.append(chip);
+        if (periodNote) {
+          const parts = [];
+          for (const [kind, total] of [['voice', stats.activity?.totalVoiceCount],
+                                      ['video_note', stats.activity?.totalVideoNoteCount]]) {
+            const count = data.kinds?.find(item => item.kind === kind)?.count || 0;
+            if (total > count) {
+              parts.push(fmt(${js('{label} — {count} из {total}')}, {
+                label: mediaKindLabel(kind), count: formatNumber(count), total: formatNumber(total),
+              }));
+            }
+          }
+          if (parts.length) {
+            periodNote.textContent = ${js('В разбивке выше')} + ' · ' + parts.join(' · ');
+            periodNote.hidden = false;
+          }
+        }
       }
       const unavailableText = ${js('Данные о медиа за этот период недоступны. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')};
       if (!data) {
@@ -2623,28 +2660,17 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
       body.append(stack);
       appendMediaKindsList(body, kinds, classified);
-      const noteParts = [];
-      if (breakdownFrom) {
-        noteParts.push(fmt(${js('Разбивка по видам ведётся с {date}.')}, { date: breakdownFrom }));
-      }
       if (unclassified > 0) {
-        noteParts.push(
-          fmt(
-            ${js('{unclassified} медиа без разбивки — проценты по видам считаются от {classified} классифицированных.')},
-            { unclassified: formatNumber(unclassified), classified: formatNumber(classified) },
-          ),
-        );
-      } else {
-        noteParts.push(
-          fmt(
-            ${js('Проценты по видам считаются от {classified} классифицированных.')},
-            { classified: formatNumber(classified) },
-          ),
-        );
+        const details = el('details', 'mediaCoverageNote');
+        const summary = fmt(${js('Почему часть медиа без разбивки ({count})?')}, {
+          count: formatNumber(unclassified),
+        });
+        const explanation = breakdownFrom && stats.range?.from <= data.breakdownFrom
+          ? fmt(${js('Разбивка по всем видам появилась {date}. До этого отдельно считались только голосовые и кружочки.')}, { date: breakdownFrom })
+          : ${js('Для части сообщений сохранено только общее количество медиа. В проценты по видам они не входят.')};
+        details.append(el('summary', '', summary), el('p', '', explanation));
+        body.append(details);
       }
-      const untrackedNote = mediaUntrackedNote(data);
-      if (untrackedNote) noteParts.push(untrackedNote);
-      body.append(mediaCoverageNote(noteParts.join(' ')));
     }
 
     function renderMedia(stats) {
@@ -2653,7 +2679,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const previous = stats.previous || null;
       const longestVoice = activity.longestVoice;
       const longestVideoNote = activity.longestVideoNote;
-      const avg = (minutes, count) => count > 0 ? formatDuration((Number(minutes) || 0) * 60 / count) : '—';
+      const voiceSeconds = activity.totalVoiceSeconds ?? activity.totalVoiceMinutes * 60;
+      const noteSeconds = activity.totalVideoNoteSeconds ?? activity.totalVideoNoteMinutes * 60;
+      const avg = (seconds, count) => count > 0 ? formatDuration(seconds / count) : '—';
       const colors = getThemeColors();
       renderKpis('mediaKpis', [
         {
@@ -2661,13 +2689,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           swatch: colors.accent,
           value: formatNumber(activity.totalVoiceCount),
           delta: deltaInfo(activity.totalVoiceCount, previous?.totalVoiceCount),
-          hint: formatDecimal(activity.totalVoiceMinutes) + ${js(' мин за период')}
-        },
-        {
-          label: ${js('Средняя длина голосового')},
-          swatch: colors.accent,
-          value: avg(activity.totalVoiceMinutes, Number(activity.totalVoiceCount) || 0),
-          hint: longestVoice
+          hint: ${js('Всего')} + ' ' + formatDuration(voiceSeconds),
+          average: avg(voiceSeconds, activity.totalVoiceCount),
+          longest: longestVoice
             ? ${js('самое длинное ')} + formatDuration(longestVoice.seconds) + ', ' + longestVoice.username
             : ${js('самое длинное пока не известно')}
         },
@@ -2676,13 +2700,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           swatch: colors.orange,
           value: formatNumber(activity.totalVideoNoteCount),
           delta: deltaInfo(activity.totalVideoNoteCount, previous?.totalVideoNoteCount),
-          hint: formatDecimal(activity.totalVideoNoteMinutes) + ${js(' мин за период')}
-        },
-        {
-          label: ${js('Средняя длина кружочка')},
-          swatch: colors.orange,
-          value: avg(activity.totalVideoNoteMinutes, Number(activity.totalVideoNoteCount) || 0),
-          hint: longestVideoNote
+          hint: ${js('Всего')} + ' ' + formatDuration(noteSeconds),
+          average: avg(noteSeconds, activity.totalVideoNoteCount),
+          longest: longestVideoNote
             ? ${js('самый длинный ')} + formatDuration(longestVideoNote.seconds) + ', ' + longestVideoNote.username
             : ${js('самый длинный пока не известен')}
         }

@@ -84,6 +84,8 @@ export interface AdminChatStats {
   } | null;
   mediaKinds: AdminMediaKinds;
   activity: {
+    totalVoiceSeconds: number;
+    totalVideoNoteSeconds: number;
     total: number;
     totalWords: number;
     wordsPerMessage: number;

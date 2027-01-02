@@ -652,6 +652,47 @@ describe('D1 admin stats reader', () => {
     });
   });
 
+  it('recovers recordings only on tracked days without adding overlapping kinds twice', async () => {
+    const sqlite = harness.sqlite;
+    const days = ['2025-03-01', '2025-03-02', '2025-03-03'];
+    sqlite.exec(`
+      UPDATE stats_tracking SET activated_at = '2025-03-02T00:00:00Z' WHERE feature = 'media_count';
+      UPDATE stats_tracking SET activated_at = '2025-03-03T12:00:00Z' WHERE feature = 'media_kind';
+    `);
+    insertUser(sqlite, {
+      day: days[0], message_count: 2, voice_count: 2, voice_duration_seconds: 40,
+    });
+    insertUser(sqlite, {
+      day: days[1], message_count: 5, media_count: 5,
+      voice_count: 1, video_note_count: 1, voice_duration_seconds: 20,
+    });
+    insertUser(sqlite, {
+      day: days[2], message_count: 7, media_count: 7,
+      voice_count: 3, video_note_count: 1, voice_duration_seconds: 60,
+    });
+    insertMediaKind(sqlite, 1, days[2], 100, 'voice', 1);
+    insertMediaKind(sqlite, 1, days[2], 100, 'video_note', 1);
+    insertMediaKind(sqlite, 1, days[2], 100, 'photo', 3);
+
+    const full = await getAdminChatStatsFromD1(db, 1, range('custom', days));
+    expect(full.mediaKinds).toMatchObject({
+      totalMedia: 12,
+      classifiedMedia: 9,
+      unclassifiedMedia: 3,
+      coveragePercent: 75,
+      untrackedDays: 1,
+      kinds: [
+        { kind: 'voice', count: 4 },
+        { kind: 'photo', count: 3 },
+        { kind: 'video_note', count: 2 },
+      ],
+    });
+    expect(full.activity).toMatchObject({ totalVoiceCount: 6, totalVoiceSeconds: 120 });
+    const short = await getAdminChatStatsFromD1(db, 1, range('custom', days.slice(1)));
+    expect(short.mediaKinds).toEqual({ ...full.mediaKinds, untrackedDays: 0 });
+    expect(short.activity).toMatchObject({ totalVoiceCount: 4, totalVoiceSeconds: 80 });
+  });
+
   it('reports media coverage, sorted kinds and untracked days across the rollout', async () => {
     const sqlite = harness.sqlite;
     const dec31 = '2026-12-31';

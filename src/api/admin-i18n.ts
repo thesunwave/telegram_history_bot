@@ -333,10 +333,16 @@ const ADMIN_EN: Record<string, string> = {
   'До {date} полный учёт медиа не гарантирован, поэтому эти дни не включены.':
     'Until {date}, complete media tracking is not guaranteed, so those days are not included.',
   'Разбивка по видам ведётся с {date}.': 'The breakdown by type has been tracked since {date}.',
-  '{unclassified} медиа без разбивки — проценты по видам считаются от {classified} классифицированных.':
-    '{unclassified} media without a breakdown — type percentages are calculated from {classified} classified media.',
-  'Проценты по видам считаются от {classified} классифицированных.':
-    'Type percentages are calculated from {classified} classified media.',
+  'В среднем': 'Average',
+  'Всего': 'Total',
+  'Данные с {date} · учтено дней: {covered} из {days}': 'Data from {date} · {covered} of {days} days',
+  'В разбивке выше': 'Included in the breakdown above',
+  '{label} — {count} из {total}': '{label} — {count} of {total}',
+  'Почему часть медиа без разбивки ({count})?': 'Why are {count} media messages unclassified?',
+  'Разбивка по всем видам появилась {date}. До этого отдельно считались только голосовые и кружочки.':
+    'Tracking for all types started on {date}. Earlier counts are available only for voice messages and video notes.',
+  'Для части сообщений сохранено только общее количество медиа. В проценты по видам они не входят.':
+    'Some messages were counted without a type. They are excluded from type percentages.',
   'Общее количество медиа за период неизвестно — проценты по видам считаются от {classified} классифицированных.':
     'Total media for this period is unknown — type percentages are calculated from {classified} classified media.',
 

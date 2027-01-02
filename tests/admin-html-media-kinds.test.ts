@@ -9,6 +9,7 @@ class FakeElement {
   children: Array<FakeElement | FakeText> = [];
   style: Record<string, string> = {};
   attrs: Record<string, string> = {};
+  hidden = false;
   title = '';
   innerHTML = '';
 
@@ -67,6 +68,7 @@ function loadMediaKindsRenderer() {
   const code = html.slice(start, end);
 
   const elements = new Map<string, FakeElement>([
+    ['mediaPeriodNote', new FakeElement('div')],
     ['mediaKindsHint', new FakeElement('span')],
     ['mediaKindsMeta', new FakeElement('div')],
     ['mediaKindsBody', new FakeElement('div')],
@@ -126,7 +128,7 @@ describe('renderMediaKinds', () => {
     const meta = elements.get('mediaKindsMeta')!;
     const body = elements.get('mediaKindsBody')!;
     expect(hint.textContent).toBe('распределение медиа-сообщений за сегодня');
-    expect(meta.textContent).toBe('с 01.01.2027');
+    expect(meta.textContent).toBe('');
 
     const blocks = descendants(body, 'mediaCovBlock');
     expect(blocks.map((block) => elementChildren(block).map((child) => child.textContent))).toEqual([
@@ -184,15 +186,15 @@ describe('renderMediaKinds', () => {
     expect(elementChildren(rows[0])[2].children[0]).toBeInstanceOf(FakeElement);
     expect((elementChildren(rows[0])[2].children[0] as FakeElement).style.width).toBe('59.8%');
 
-    const note = descendants(body, 'mediaCoverageNote')[0].textContent;
-    expect(note).toContain('Разбивка по видам ведётся с 01.01.2027.');
-    expect(note).toContain('81 медиа без разбивки');
-    expect(note).toContain('от 256 классифицированных');
+    const note = descendants(body, 'mediaCoverageNote')[0];
+    expect(note.tag).toBe('details');
+    expect(elementChildren(note)[0].tag).toBe('summary');
+    expect(note.textContent).toContain('Почему часть медиа без разбивки (81)?');
   });
 
   it('explains the 7-day period where most days predate media tracking', () => {
     const { renderMediaKinds, elements } = loadMediaKindsRenderer();
-    renderMediaKinds(stats('week', {
+    const data = {
       totalMedia: 633,
       classifiedMedia: 256,
       unclassifiedMedia: 377,
@@ -201,18 +203,35 @@ describe('renderMediaKinds', () => {
       breakdownFrom: '2027-01-01',
       untrackedDays: 5,
       kinds: [{ kind: 'sticker', count: 153 }, { kind: 'photo', count: 60 }, { kind: 'voice', count: 24 }],
-    }));
+    };
+    renderMediaKinds({
+      ...stats('week', data, { from: '2026-12-26', to: '2027-01-01', days: 7 }),
+      activity: { totalVoiceCount: 27, totalVideoNoteCount: 2 },
+    });
 
     const body = elements.get('mediaKindsBody')!;
     expect(descendants(body, 'mediaCovPct')[0].textContent).toBe('40%');
     expect(descendants(body, 'mediaKindsStack')[0].attrs['aria-label'])
       .toBe('Структура медиа: 256 классифицировано, 377 без разбивки');
-    const note = descendants(body, 'mediaCoverageNote')[0].textContent;
-    expect(note).toContain('377 медиа без разбивки');
-    expect(note).toContain('от 256 классифицированных');
-    expect(note).toContain(
-      'До 31.12.2026 полный учёт медиа не гарантирован, поэтому эти дни не включены.',
-    );
+    expect(elements.get('mediaKindsMeta')!.textContent).toContain('31.12.2026 · учтено дней: 2 из 7');
+    expect(body.textContent).toContain('Разбивка по всем видам появилась 01.01.2027');
+    const note = elements.get('mediaPeriodNote')!;
+    expect(note.textContent).toBe('В разбивке выше · Голосовые — 24 из 27 · Кружочки — 0 из 2');
+    renderMediaKinds({
+      ...stats('week', { ...data, breakdownFrom: null }, {
+        from: '2026-12-26', to: '2027-01-01', days: 7,
+      }),
+      activity: { totalVoiceCount: 27 },
+    });
+    expect(note.textContent).toBe('В разбивке выше · Голосовые — 24 из 27');
+    expect(note.hidden).toBe(false);
+    renderMediaKinds(stats('custom', { ...data, untrackedDays: 0 }, {
+      from: '2026-12-31', to: '2027-01-01', days: 2,
+    }));
+    expect(elements.get('mediaKindsMeta')!.textContent).toBe('');
+    expect(note.hidden).toBe(true);
+    expect(note.textContent).toBe('');
+    expect(body.textContent).toContain('без разбивки (377)');
   });
 
   it('shows a known media total without classifying old days as zero activity', () => {
