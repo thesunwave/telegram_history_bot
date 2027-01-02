@@ -95,6 +95,32 @@ describe('dashboard usage analytics', () => {
     expect(database.rows('SELECT chat_id FROM dashboard_usage_daily')).toEqual([{ chat_id: -200 }]);
   });
 
+  it('prunes expired receiver records even after the receiver flag is disabled', async () => {
+    env.TELEMETRY_RECEIVER = true;
+    const insert = database.sqlite.prepare(
+      'INSERT INTO telemetry_dashboard_usage(install_id, observed_day, viewers_7d, groups_7d) VALUES (?, ?, ?, ?)',
+    );
+    insert.run('expired', at(90).toISOString().slice(0, 10), '1', '1');
+    insert.run('retained', at(89).toISOString().slice(0, 10), '1', '1');
+    env.TELEMETRY_RECEIVER = false;
+    env.DASHBOARD_USAGE_DISABLED = true;
+    await pruneDashboardUsage(env, now);
+    expect(database.rows('SELECT install_id FROM telemetry_dashboard_usage')).toEqual([{ install_id: 'retained' }]);
+  });
+
+  it('indexes the receiver date for bounded reads and retention deletes', () => {
+    const read = database.rows<{ detail: string }>(
+      'EXPLAIN QUERY PLAN SELECT viewers_7d, groups_7d FROM telemetry_dashboard_usage WHERE observed_day BETWEEN ? AND ?',
+      ['2026-12-27', '2027-01-02'],
+    );
+    const prune = database.rows<{ detail: string }>(
+      'EXPLAIN QUERY PLAN DELETE FROM telemetry_dashboard_usage WHERE observed_day < ?', ['2026-10-05'],
+    );
+    for (const plan of [read, prune]) {
+      expect(plan.some(row => row.detail.includes('idx_telemetry_dashboard_usage_observed_day'))).toBe(true);
+    }
+  });
+
   it('guards the usage page and JSON API with Telegram bot owner access', async () => {
     expect((await request('/admin/usage')).status).toBe(302);
     expect((await request('/admin/api/usage')).status).toBe(401);

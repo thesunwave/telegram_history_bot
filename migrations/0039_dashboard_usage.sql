@@ -19,3 +19,4 @@ CREATE TABLE IF NOT EXISTS telemetry_dashboard_usage (
   viewers_7d TEXT NOT NULL,
   groups_7d TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_telemetry_dashboard_usage_observed_day ON telemetry_dashboard_usage(observed_day);

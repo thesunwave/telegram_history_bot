@@ -60,9 +60,10 @@ export async function pruneDashboardUsage(env: Env, now = new Date()): Promise<v
   const oldest = dayAt(now, DASHBOARD_USAGE_RETENTION_DAYS - 1);
   const local = await env.DB.prepare('DELETE FROM dashboard_usage_daily WHERE day < ?').bind(oldest).run();
   if (!local.success) throw new Error('Dashboard usage expiry failed');
-  if ([true, 'true', '1'].includes(env.TELEMETRY_RECEIVER ?? false)) {
-    await env.DB.prepare('DELETE FROM telemetry_dashboard_usage WHERE observed_day < ?').bind(oldest).run();
-  }
+  // A former receiver may still hold records; retention is independent of its current role.
+  const remote = await env.DB.prepare('DELETE FROM telemetry_dashboard_usage WHERE observed_day < ?')
+    .bind(oldest).run();
+  if (!remote.success) throw new Error('Dashboard telemetry expiry failed');
 }
 
 export async function dashboardUsage7d(env: Env, now = new Date()) {
