@@ -58,3 +58,19 @@ anonymous posts stay in message totals only. This overview has no message text o
 and does not show activity for private dialogs or channels. Detailed chat statistics still
 require a successful Telegram membership check, even for the owner. See
 [Bot Installations](bot-installations.md) for the exact access and data rules.
+
+## Interface localization
+
+Admin dashboard, setup, and Wrapped navigation (Previous/Next labels) use stable,
+namespaced message identifiers, e.g.
+`nav.overview`, `settings.lightTheme`, and `media.coverage`. Add or update
+translations in `src/api/admin-messages-ru.ts` and `src/api/admin-messages-en.ts`
+without changing identifiers just because the wording changes. Both catalogs must
+contain the same keys and interpolation placeholders. Use the typed
+`createAdminTranslator` helpers (`h` for HTML, `js` for inline JS literals,
+`forms` for plural forms). Keep existing whitespace and placeholders when changing
+copy used in composed messages.
+
+The stats API's existing Russian bucket labels and stored achievement-result
+fragments are compatibility data, not translation identifiers; the adapters in
+`admin-i18n.ts` preserve those formats without requiring database changes.

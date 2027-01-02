@@ -120,7 +120,7 @@ function renderSetupHtml(language: AdminLanguage): string {
   return `<!doctype html>
 <html lang="${language}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${h('Настройка Telegram History Bot')}</title>
+<title>${h('setup.pageTitle')}</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:3rem auto;padding:0 1.2rem;color:#192531;background:#f7f9fb}
 section{padding:1.5rem;margin:1rem 0;background:#fff;border:1px solid #d6dfe8;border-radius:14px}
@@ -130,52 +130,52 @@ label{display:block;margin:.7rem 0}small{color:#637487}#error{color:#ba2929;whit
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}
 </style></head>
 <body>
-<p><a href="/admin">${h('← Админка')}</a></p><h1>${h('Настройка бота')}</h1>
-<section id="login"><h2>${h('Доступ владельца')}</h2>
-<p>${h('Войди в')} <a href="/admin">${h('админку через Telegram')}</a>${h('. Если аккаунт уже привязан к боту, настройки откроются автоматически.')}</p>
+<p><a href="/admin">${h('setup.backToDashboard')}</a></p><h1>${h('setup.title')}</h1>
+<section id="login"><h2>${h('setup.ownerAccess')}</h2>
+<p>${h('setup.signInPrefix')} <a href="/admin">${h('setup.dashboardSignInLink')}</a>${h('setup.linkedAccountHint')}</p>
 <p id="ownerStatus"></p>
 <form id="claimForm" hidden>
-<p>${h('Для первой привязки этого Telegram-аккаунта к боту один раз подтверди владение BotFather-токеном. Повторно вводить его не придётся.')}</p>
+<p>${h('setup.linkOwnershipHint')}</p>
 <label>BotFather TOKEN <input id="claimToken" type="password" autocomplete="off"></label>
-<button>${h('Привязать Telegram-аккаунт')}</button></form>
-<details id="bootstrap"><summary>${h('Первоначальная самостоятельная установка без Telegram Login')}</summary>
-<p>${h('Можно войти по BotFather-токену. Он не хранится в браузере или D1; сессия действует два часа.')}</p>
+<button>${h('setup.linkTelegram')}</button></form>
+<details id="bootstrap"><summary>${h('setup.selfHostedHeading')}</summary>
+<p>${h('setup.tokenSignInHint')}</p>
 <form id="loginForm"><label>BotFather TOKEN <input id="token" type="password" required autocomplete="off"></label>
-<button>${h('Войти')}</button></form></details></section>
+<button>${h('setup.signIn')}</button></form></details></section>
 <div id="settings" hidden>
-<section><h2>${h('1. Как хранить сообщения?')}</h2>
-<p>${h('Выбери, какие данные бот может сохранять. Решение можно изменить позже.')}</p>
-<label><input autocomplete="off" type="radio" name="storageMode" value="stats_only"> <b>${h('Только статистика')}</b> ${h('— исходные сообщения не записываются в KV/DO-хранилище истории. Бот считает сообщения, слова и активность участников.')}</label>
-<label><input autocomplete="off" type="radio" name="storageMode" value="history"> <b>${h('История сообщений + статистика')}</b> ${h('— исходные сообщения временно хранятся в твоих Cloudflare KV/DO; доступны сводки и контекстный анализ.')}</label>
-<small>${h('В обоих вариантах хранятся счётчики, ID пользователей и метаданные чатов. Смена режима не удаляет уже сохранённую историю; она истекает по сроку хранения. Telegram, Cloudflare и возможные логи платформы остаются отдельными от истории бота.')}</small></section>
-<section><h2>${h('2. Включить функции')}</h2>
-<label><input id="activity" type="checkbox" autocomplete="off"> ${h('Статистика активности и топы участников')}</label>
-<label><input id="profanity" type="checkbox" autocomplete="off"> ${h('Анализ мата при получении сообщений')}</label>
-<small>${h('Для анализа мата текст может отправляться AI-провайдеру, даже в режиме без хранения. Провайдер определяется PROFANITY_PROVIDER, а без него — провайдером сводок. Результаты анализа (например, найденные слова) могут храниться отдельно.')}</small>
-<label><input id="criminal" type="checkbox" autocomplete="off"> ${h('Контекстный анализ уголовных нарушений (требует истории)')}</label>
-<label><input id="enabled" type="checkbox" autocomplete="off"> ${h('AI-сводки (требуют истории)')}</label>
-<label>${h('AI-провайдер для сводок')} <select id="provider"><option value="cloudflare">Workers AI</option>
+<section><h2>${h('setup.storageHeading')}</h2>
+<p>${h('setup.storageDescription')}</p>
+<label><input autocomplete="off" type="radio" name="storageMode" value="stats_only"> <b>${h('setup.statsOnly')}</b> ${h('setup.statsOnlyDescription')}</label>
+<label><input autocomplete="off" type="radio" name="storageMode" value="history"> <b>${h('setup.historyAndStats')}</b> ${h('setup.historyDescription')}</label>
+<small>${h('setup.storagePrivacy')}</small></section>
+<section><h2>${h('setup.featuresHeading')}</h2>
+<label><input id="activity" type="checkbox" autocomplete="off"> ${h('setup.activityFeature')}</label>
+<label><input id="profanity" type="checkbox" autocomplete="off"> ${h('setup.profanityFeature')}</label>
+<small>${h('setup.profanityPrivacy')}</small>
+<label><input id="criminal" type="checkbox" autocomplete="off"> ${h('setup.criminalFeature')}</label>
+<label><input id="enabled" type="checkbox" autocomplete="off"> ${h('setup.summariesFeature')}</label>
+<label>${h('setup.summaryProvider')} <select id="provider"><option value="cloudflare">Workers AI</option>
 <option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option></select></label>
-<label>${h('Модель')} <input id="model" type="text" maxlength="150"></label>
-<small>${h('Это настройки провайдера только для AI-сводок. Мат и уголовный анализ могут использовать другие модели.')} ${h('OpenAI/OpenRouter API-ключи добавляй как Cloudflare Secrets, не через эту страницу.')}</small>
-<h3>${h('Текущая конфигурация (только чтение)')}</h3>
+<label>${h('setup.model')} <input id="model" type="text" maxlength="150"></label>
+<small>${h('setup.summaryProviderScope')} ${h('setup.apiKeysHint')}</small>
+<h3>${h('setup.readOnlyConfig')}</h3>
 <p id="configSource"></p>
 <ul><li id="configSummary"></li><li id="configProfanity"></li><li id="configCriminal"></li></ul>
-<small>${h('Это информационный обзор. Настройки провайдеров мата, уголовного анализа и их дополнительных этапов по-прежнему задаются переменными Cloudflare.')}</small>
+<small>${h('setup.readOnlyConfigHint')}</small>
 <p id="storageWarning" role="status"></p><p id="unsavedWarning" role="status"></p>
-<p><button id="save" disabled>${h('Сохранить изменения')}</button></p></section>
+<p><button id="save" disabled>${h('setup.saveChanges')}</button></p></section>
 <section><h2>3. Telegram webhook</h2>
-<p>${h('Подключай бот только после того, как сохранишь выбранный режим хранения.')}</p>
-<button id="connect">${h('Подключить webhook')}</button><span id="webhook"></span>
+<p>${h('setup.connectAfterSave')}</p>
+<button id="connect">${h('setup.connectWebhook')}</button><span id="webhook"></span>
 <p id="callbackStatus" role="status"></p>
 <div id="callbackRepair" hidden>
 <div id="dnsConfirmation" hidden>
-<p>${h('Telegram сообщает текущий IP-адрес, но не указывает, был ли он закреплён вручную. Автоматическое обновление использует DNS и сбросит вручную заданный IP.')}</p>
-<p>${h('Если ты закрепил IP вручную или не помнишь настройку, проверь исходные параметры регистрации и добавь callback_query вручную с теми же параметрами.')}</p>
-<label><input type="checkbox" id="usesDns" autocomplete="off"> ${h('Подтверждаю, что мой webhook использует DNS и я не закреплял IP-адрес вручную.')}</label></div>
-<button id="repairCallbacks">${h('Включить доставку нажатий на кнопки')}</button></div></section>
-<section><h2>${h('Статус')}</h2><pre id="status"></pre>
-<button id="logout">${h('Выйти из настройки')}</button></section>
+<p>${h('webhook.pinnedIpWarning')}</p>
+<p>${h('webhook.manualCallbackSetup')}</p>
+<label><input type="checkbox" id="usesDns" autocomplete="off"> ${h('webhook.dnsConfirmation')}</label></div>
+<button id="repairCallbacks">${h('webhook.enableButtonUpdates')}</button></div></section>
+<section><h2>${h('setup.status')}</h2><pre id="status"></pre>
+<button id="logout">${h('setup.signOut')}</button></section>
 </div><p id="error" role="alert"></p>
 <script>
 const el = id => document.getElementById(id);
@@ -204,27 +204,27 @@ function updatePendingChanges() {
   const changed = loadedSettings && JSON.stringify(current) !== JSON.stringify(loadedSettings);
   el('save').disabled = !changed || !settingsDatabaseReady;
   el('unsavedWarning').textContent = changed
-    ? ${js('Есть несохранённые изменения. Сохранение создаст переопределение в D1, которое будет иметь приоритет над переменными Cloudflare.')}
-    : ${js('Нет несохранённых изменений.')};
+    ? ${js('setup.unsavedOverrideHint')}
+    : ${js('setup.noUnsavedChanges')};
 }
 function showProviderDetails(info) {
   el('configSource').textContent = info.settingsSource === 'd1'
-    ? ${js('Настройки функций переопределены в D1. Изменения Cloudflare могут не влиять на эти переключатели.')}
+    ? ${js('setup.overrideSource')}
     : info.settingsSource === 'env'
-      ? ${js('Настройки функций получены из текущих переменных Cloudflare. В D1 нет глобального переопределения.')}
-      : ${js('Не удалось достоверно определить источник настроек. Не сохраняй изменения, пока D1 недоступна.')};
+      ? ${js('setup.environmentSource')}
+      : ${js('setup.unknownSettingsSource')};
   const cfg = info.providers;
-  const byProvider = ${js('по настройкам провайдера')};
-  const off = ${js('выключен')};
-  el('configSummary').textContent = ${js('AI-сводки: ')} + (info.summary.enabled ? ${js('включены')} : ${js('выключены')}) +
-    ${js('; провайдер: ')} + cfg.summary.provider + ${js('; модель: ')} + cfg.summary.model;
-  el('configProfanity').textContent = ${js('Анализ мата: ')} + (!info.features.profanityEnabled ? off
+  const byProvider = ${js('setup.providerDefault')};
+  const off = ${js('setup.masculineOff')};
+  el('configSummary').textContent = ${js('setup.summariesPrefix')} + (info.summary.enabled ? ${js('setup.pluralOn')} : ${js('setup.pluralOff')}) +
+    ${js('setup.providerSeparator')} + cfg.summary.provider + ${js('setup.modelSeparator')} + cfg.summary.model;
+  el('configProfanity').textContent = ${js('setup.profanityPrefix')} + (!info.features.profanityEnabled ? off
     : cfg.profanity.viaCriminalPrefilter
-      ? ${js('включён, считается внутри уголовного prefilter (локальный словарь и подсказки prefilter), отдельных AI-запросов нет')}
-      : ${js('включён, отдельный AI-запрос на сообщение; провайдер: ')} + cfg.profanity.provider + ${js('; модель: ')} +
+      ? ${js('setup.prefilterProfanity')}
+      : ${js('setup.separateProfanityRequest')} + cfg.profanity.provider + ${js('setup.modelSeparator')} +
         (cfg.profanity.model || byProvider));
-  el('configCriminal').textContent = ${js('Уголовный анализ: ')} + (info.features.criminalEnabled ? ${js('включён')} : off) +
-    ${js('; основной провайдер: ')} + cfg.criminal.provider + '; ' + (cfg.criminal.provider === 'legal-rag' ? ${js('embedding-модель: ')} : ${js('модель: ')}) +
+  el('configCriminal').textContent = ${js('setup.criminalPrefix')} + (info.features.criminalEnabled ? ${js('setup.masculineOn')} : off) +
+    ${js('setup.mainProviderSeparator')} + cfg.criminal.provider + '; ' + (cfg.criminal.provider === 'legal-rag' ? ${js('setup.embeddingModelPrefix')} : ${js('setup.modelPrefix')}) +
     (cfg.criminal.model || byProvider) +
     '; prefilter: ' + (cfg.criminal.prefilterEnabled ? cfg.criminal.prefilterProvider + ' (' + cfg.criminal.prefilterModel + ')' : off) +
     '; final judge: ' + (cfg.criminal.finalJudgeEnabled ? cfg.criminal.finalJudgeProvider + ' (' + cfg.criminal.finalJudgeModel + ')' : off);
@@ -239,8 +239,8 @@ function refreshDependencies() {
     if (!history) el(id).checked = false;
   }
   el('storageWarning').textContent = history
-    ? ${js('Сырой текст будет сохраняться на выбранный срок. Внешние AI-провайдеры получают данные только при включении соответствующих функций.')}
-    : ${js('Без истории AI-сводки, контекстный уголовный анализ и backfill недоступны.')};
+    ? ${js('setup.historyEnabledHint')}
+    : ${js('setup.historyDisabledHint')};
   updatePendingChanges();
 }
 for (const option of document.querySelectorAll('input[name="storageMode"]')) {
@@ -271,18 +271,18 @@ async function refresh() {
     showProviderDetails(info);
     refreshDependencies();
     el('status').textContent=JSON.stringify(info,null,2);
-    el('webhook').textContent=info.webhookConfigured?${js(' Подключён')}:${js(' Не подключён')};
+    el('webhook').textContent=info.webhookConfigured?${js('setup.connected')}:${js('setup.disconnected')};
     el('connect').disabled=info.storageMode==='unconfigured';
     const callbacks = info.webhookDelivery?.callbackQueries;
-    el('callbackStatus').textContent = callbacks === true ? ${js('Webhook подписан на нажатия кнопок.')}
-      : callbacks === false ? ${js('Фильтр Telegram исключает нажатия на кнопки.')} : '';
+    el('callbackStatus').textContent = callbacks === true ? ${js('webhook.buttonUpdatesEnabled')}
+      : callbacks === false ? ${js('webhook.buttonUpdatesExcluded')} : '';
     el('callbackRepair').hidden = callbacks !== false;
     el('dnsConfirmation').hidden = !info.webhookDelivery?.requiresDnsConfirmation;
     el('usesDns').checked=false;
     updateRepairButton();
     el('error').textContent=info.databaseReady
-      ? info.storageMode==='unconfigured' ? ${js('Сначала выбери режим хранения и нажми «Сохранить настройки».')} : ''
-      : ${js('D1 не инициализирована. Проверь, что команда npm run deploy завершила все миграции.')};
+      ? info.storageMode==='unconfigured' ? ${js('setup.selectStorageBeforeConnect')} : ''
+      : ${js('setup.d1NotInitialized')};
   } catch(error) {
     if (error.status===401) {
       el('settings').hidden=true; el('login').hidden=false; el('error').textContent='';
@@ -291,10 +291,10 @@ async function refresh() {
         el('claimForm').hidden=!identity.canClaimOwner;
         el('bootstrap').hidden=identity.telegramLoginConfigured;
         el('ownerStatus').textContent=identity.canClaimOwner
-          ? ${js('Ты вошёл через Telegram. Подтверди владение ботом один раз.')}
+          ? ${js('setup.confirmOwnership')}
           : identity.telegramAuthenticated
-            ? ${js('Этот Telegram-аккаунт не назначен владельцем бота.')}
-            : ${js('Сначала войди в админку через Telegram.')};
+            ? ${js('setup.notOwner')}
+            : ${js('setup.signInRequired')};
       } catch(identityError) {
         el('error').textContent=identityError.message;
       }
@@ -333,10 +333,10 @@ el('repairCallbacks').onclick=async ()=>{
     if (error.status === 412) {
       el('dnsConfirmation').hidden=false;
       el('usesDns').checked=false;
-      el('error').textContent=${js('Перед обновлением подтверди, что твой webhook использует DNS.')};
+      el('error').textContent=${js('webhook.dnsConfirmationRequired')};
     } else el('error').textContent = error.status === 409
-      ? ${js('Автоматически обновить этот webhook не удалось. Проверь исходные параметры его регистрации.')}
-      : ${js('Не удалось проверить или обновить настройки доставки в Telegram.')};
+      ? ${js('webhook.automaticUpdateFailed')}
+      : ${js('webhook.deliverySettingsFailed')};
   } finally { updateRepairButton(); }
 };
 for (const id of ['activity', 'profanity', 'criminal', 'enabled', 'model']) {
@@ -347,10 +347,10 @@ el('provider').onchange=()=>{el('model').value='';updatePendingChanges();};
 el('save').onclick=async ()=>{
   try {
     const settings = currentSettings();
-    if (!settings.storageMode) throw Error(${js('Выбери режим хранения сообщений.')});
+    if (!settings.storageMode) throw Error(${js('setup.storageRequired')});
     if (!loadedSettings || JSON.stringify(settings) === JSON.stringify(loadedSettings)) return;
-    if (!settingsDatabaseReady) throw Error(${js('D1 недоступна. Настройки не сохранены.')});
-    if (!window.confirm(${js('Сохранить изменения глобальных настроек? Это запишет их в D1 и переопределит текущие переменные Cloudflare для функций бота.')})) return;
+    if (!settingsDatabaseReady) throw Error(${js('setup.d1SaveFailed')});
+    if (!window.confirm(${js('setup.confirmGlobalSave')})) return;
     el('save').disabled = true;
     await api('settings','PATCH',settings);
     await refresh();
