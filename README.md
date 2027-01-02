@@ -482,13 +482,34 @@ anonymous request a day (after the daily summary cron) to
 
 - a random install id, created on the first daily ping and stored in your D1 `app_settings`;
 - how many chats and groups were active in the last 7 days, as a range
-  (`0`, `1`, `2-5`, `6-20`, `21-100`, `100+`).
+  (`0`, `1`, `2-5`, `6-20`, `21-100`, `100+`);
+- optional dashboard usage buckets, only with the explicit opt-in below.
 
 It never contains chat or user ids, messages, usernames, your bot token or
 bot name, and the receiver does not store IP addresses. The source is in
 `src/features/telemetry/telemetry.ts`. To opt out, set the Worker variable
 `TELEMETRY_DISABLED=true` (Cloudflare dashboard → your Worker → Settings →
 Variables, or `vars` in `wrangler.jsonc`).
+
+### Dashboard usage analytics
+
+The Telegram bot owner can open **Usage analytics** at `/admin/usage`.
+The report counts visible group dashboard section opens (including Wrapped),
+unique visitors, returning visitors, and group/role/section usage. It excludes
+owner visits, private dialogs, login pages, and background polling. It stores
+a per-installation HMAC viewer pseudonym, UTC date, group ID, section, role,
+and count in D1 for 90 days. The report exposes only aggregates; no IP,
+browser fingerprint, username, message content, or tracking cookie is used.
+`/forget_chat` also removes the group's usage records.
+
+Local collection can be disabled with `DASHBOARD_USAGE_DISABLED=true`.
+The daily anonymous ping above includes dashboard visitor/group count buckets
+for the past seven days **only if** the installation explicitly sets
+`DASHBOARD_USAGE_TELEMETRY_ENABLED=true`. `TELEMETRY_DISABLED=true` overrides
+all outgoing pings. No viewer or group identifiers leave the installation.
+Old versions and installations that have not opted in are not counted as
+zero-use installations. Only reports received in the past seven UTC days
+are shown; aggregate usage reports expire after 90 days.
 
 ## Development
 

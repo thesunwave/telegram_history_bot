@@ -165,6 +165,11 @@ export function wrappedSignature(env: Env, chat: number, year: number, user: num
   return signSessionPayload(env, ['wrapped', chat, year, user, scope].join(':'));
 }
 
+/** Instance-local pseudonym, stable across group dashboards and separated from login signatures. */
+export function dashboardViewerKey(env: Env, user: number) {
+  return signSessionPayload(env, 'dashboard-usage:v1:viewer:' + user);
+}
+
 export async function createTelegramSessionCookie(env: Env, user: TelegramLoginPayload): Promise<string> {
   const payload = {
     id: user.id,

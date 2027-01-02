@@ -50,6 +50,9 @@ import {
   listSelfHostedInstallations,
   updateChatAchievements,
 } from './admin-installations';
+import { isDashboardSection, isDashboardUsageDisabled, readDashboardUsage, recordDashboardView } from './dashboard-usage';
+import { renderDashboardUsageHtml } from './dashboard-usage-html';
+import { readSelfHostedDashboardUsage } from '../features/telemetry/telemetry';
 import { renderInstallationsHtml } from './admin-installations-html';
 import { renderWrappedHtml } from './admin-wrapped-html';
 import { defaultWrappedYear, isWrappedSeason, parseWrappedYear } from '../features/wrapped/wrapped';
@@ -372,6 +375,35 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
     });
   }
 
+  const usagePage = url.pathname === `${ADMIN_PATH}/usage`;
+  const usageApi = url.pathname === `${ADMIN_PATH}/api/usage`;
+  if (usagePage || usageApi) {
+    if (req.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+    const principal = await authenticateTelegramSession(req, env);
+    if (!principal?.telegramId) {
+      return usagePage ? new Response(null, {
+        status: 302, headers: { Location: '/admin', 'Cache-Control': 'no-store' },
+      }) : unauthorizedAdminResponse();
+    }
+    if (!await isTelegramBotOwner(env, principal.telegramId)) return jsonError('Bot owner access required', 403);
+    if (usageApi) {
+      try {
+        return Response.json({
+          ...await readDashboardUsage(env),
+          selfHosted: await readSelfHostedDashboardUsage(env),
+        }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
+      } catch (error) {
+        Logger.warn('Dashboard usage read unavailable', {
+          op: 'dashboard_usage', errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        return jsonError('Dashboard usage temporarily unavailable', 503);
+      }
+    }
+    return new Response(renderDashboardUsageHtml(resolveAdminLanguage(req)), {
+      headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store', Vary: 'Cookie, Accept-Language' },
+    });
+  }
+
   const installationsPage = url.pathname === `${ADMIN_PATH}/installations`;
   const installationsApi = url.pathname === `${ADMIN_PATH}/api/installations`;
   const installationEnable = url.pathname === `${ADMIN_PATH}/api/installations/achievements`;
@@ -487,6 +519,22 @@ export async function handleAdminRequest(req: Request, env: Env): Promise<Respon
   const principal = await authenticateAdminRequest(req, env);
   if (!principal) {
     return unauthorizedAdminResponse();
+  }
+
+  if (url.pathname === `${ADMIN_PATH}/api/usage/view`) {
+    if (req.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    if (req.headers.get('Origin') !== url.origin) return jsonError('Forbidden', 403);
+    if (!principal.telegramId || principal.type !== 'telegram') return unauthorizedAdminResponse();
+    const chatId = parseChatId(url);
+    const section = url.searchParams.get('section') || '';
+    if (chatId === null || chatId >= 0 || !isDashboardSection(section)) {
+      return jsonError('Invalid dashboard view', 400);
+    }
+    if (isDashboardUsageDisabled(env)) return new Response(null, { status: 204 });
+    const access = await telegramChatAccess(env, principal, chatId);
+    if (access.denied) return access.denied;
+    if (access.role !== 'none') await recordDashboardView(env, principal.telegramId, chatId, section, access.role);
+    return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (url.pathname === `${ADMIN_PATH}/api/chats` && req.method === 'GET') {

@@ -655,6 +655,17 @@ export const WRAPPED_SCRIPT = String.raw`
     }).catch(function () { /* Analytics must never interrupt playback. */ });
   }
 
+  var usageRecorded = false;
+  function trackDashboardOpen() {
+    if (usageRecorded || document.hidden || !story.slides.length) return;
+    usageRecorded = true;
+    var query = new URLSearchParams({ chatId: chatId, section: 'wrapped' });
+    fetch('/admin/api/usage/view?' + query, {
+      method: 'POST', credentials: 'same-origin', keepalive: true
+    }).catch(function () { /* Analytics must never interrupt playback. */ });
+  }
+  document.addEventListener('visibilitychange', trackDashboardOpen);
+
   function measureView() {
     clearTimeout(viewTimer);
     var slide = story.slides[story.index];
@@ -799,6 +810,7 @@ export const WRAPPED_SCRIPT = String.raw`
       story.slides = slidesFor(data, story.title);
       go(0);
       track('open');
+      trackDashboardOpen();
     }).catch(function () { message(T.errorTitle, T.errorText, true); });
   }
 
