@@ -336,7 +336,7 @@ const ADMIN_EN: Record<string, string> = {
   'В среднем': 'Average',
   'Всего': 'Total',
   'Данные с {date} · учтено дней: {covered} из {days}': 'Data from {date} · {covered} of {days} days',
-  'В разбивке с {date}': 'Included in the breakdown from {date}',
+  'В разбивке выше': 'Included in the breakdown above',
   '{label} — {count} из {total}': '{label} — {count} of {total}',
   'Почему часть медиа без разбивки ({count})?': 'Why are {count} media messages unclassified?',
   'Разбивка по всем видам появилась {date}. До этого отдельно считались только голосовые и кружочки.':

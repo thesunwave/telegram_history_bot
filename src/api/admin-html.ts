@@ -2528,7 +2528,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             }
           }
           if (parts.length) {
-            periodNote.textContent = fmt(${js('В разбивке с {date}')}, { date }) + ' · ' + parts.join(' · ');
+            periodNote.textContent = ${js('В разбивке выше')} + ' · ' + parts.join(' · ');
             periodNote.hidden = false;
           }
         }

@@ -214,11 +214,17 @@ describe('renderMediaKinds', () => {
     expect(descendants(body, 'mediaKindsStack')[0].attrs['aria-label'])
       .toBe('Структура медиа: 256 классифицировано, 377 без разбивки');
     expect(elements.get('mediaKindsMeta')!.textContent).toContain('31.12.2026 · учтено дней: 2 из 7');
-    const note = elements.get('mediaPeriodNote')!;
-    expect(note.textContent).toContain('Голосовые — 24 из 27');
-    expect(note.textContent).toContain('Кружочки — 0 из 2');
-    expect(note.hidden).toBe(false);
     expect(body.textContent).toContain('Разбивка по всем видам появилась 01.01.2027');
+    const note = elements.get('mediaPeriodNote')!;
+    expect(note.textContent).toBe('В разбивке выше · Голосовые — 24 из 27 · Кружочки — 0 из 2');
+    renderMediaKinds({
+      ...stats('week', { ...data, breakdownFrom: null }, {
+        from: '2026-12-26', to: '2027-01-01', days: 7,
+      }),
+      activity: { totalVoiceCount: 27 },
+    });
+    expect(note.textContent).toBe('В разбивке выше · Голосовые — 24 из 27');
+    expect(note.hidden).toBe(false);
     renderMediaKinds(stats('custom', { ...data, untrackedDays: 0 }, {
       from: '2026-12-31', to: '2027-01-01', days: 2,
     }));
