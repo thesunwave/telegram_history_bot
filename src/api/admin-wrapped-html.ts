@@ -1,8 +1,9 @@
-import type { AdminLanguage } from './admin-i18n';
+import { createAdminTranslator, type AdminLanguage } from './admin-i18n';
 import { WRAPPED_SCRIPT } from './admin-wrapped-script';
 
 /** Full-screen stories page for the yearly Wrapped; data comes from /admin/api/wrapped. */
 export function renderWrappedHtml(language: AdminLanguage): string {
+  const { h } = createAdminTranslator(language);
   return `<!doctype html>
 <html lang="${language}">
 <head>
@@ -125,9 +126,9 @@ export function renderWrappedHtml(language: AdminLanguage): string {
   </style>
 </head>
 <body>
-  <button class="nav" id="prev" disabled aria-label="${language === 'ru' ? 'Назад' : 'Previous'}"></button>
+  <button class="nav" id="prev" disabled aria-label="${h('common.previous')}"></button>
   <main id="stage"></main>
-  <button class="nav" id="next" disabled aria-label="${language === 'ru' ? 'Далее' : 'Next'}"></button>
+  <button class="nav" id="next" disabled aria-label="${h('common.next')}"></button>
   <div id="announce" class="sr" aria-live="polite"></div>
   <script>${WRAPPED_SCRIPT}</script>
 </body>

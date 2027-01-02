@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/core/env';
 import { renderAdminHtml } from '../src/api/admin-html';
-import { createAdminTranslator, resolveAdminLanguage } from '../src/api/admin-i18n';
+import { createAdminTranslator, quoteJs, resolveAdminLanguage, translateAdmin } from '../src/api/admin-i18n';
+import { ADMIN_RU, type AdminMessageKey } from '../src/api/admin-messages-ru';
+import { ADMIN_EN } from '../src/api/admin-messages-en';
 import { handleSetupRequest } from '../src/api/setup';
 
 const principal = { type: 'telegram', username: 'admin', telegramId: 123 };
@@ -69,12 +71,33 @@ describe('admin i18n', () => {
   });
 
   it('builds plural arrays and escapes JS literals', () => {
-    expect(createAdminTranslator('ru').forms('день|дня|дней')).toBe("['день', 'дня', 'дней']");
-    expect(createAdminTranslator('en').forms('день|дня|дней')).toBe("['day', 'days', 'days']");
-    expect(createAdminTranslator('en').js('Анализ текущего дня не завершён')).toBe(
+    expect(createAdminTranslator('ru').forms('relativeTime.days')).toBe("['день', 'дня', 'дней']");
+    expect(createAdminTranslator('en').forms('relativeTime.days')).toBe("['day', 'days', 'days']");
+    expect(createAdminTranslator('en').js('stats.todayAnalysisPending')).toBe(
       "'Today’s analysis is not finished'",
     );
-    expect(createAdminTranslator('en').js("it's")).toBe("'it\\'s'");
+    expect(quoteJs("it's")).toBe("'it\\'s'");
+  });
+
+  it('requires a complete set of stable, namespaced message identifiers in both locales', () => {
+    const keys = Object.keys(ADMIN_RU) as AdminMessageKey[];
+    expect(Object.keys(ADMIN_EN).sort()).toEqual([...keys].sort());
+    for (const key of keys) {
+      expect(key).toMatch(/^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/);
+      expect(translateAdmin('ru', key)).toBe(ADMIN_RU[key]);
+      expect(translateAdmin('en', key)).toBe(ADMIN_EN[key]);
+      expect(ADMIN_RU[key].trim()).not.toBe('');
+      expect(ADMIN_EN[key].trim()).not.toBe('');
+      const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+      expect(placeholders(ADMIN_EN[key]), key).toEqual(placeholders(ADMIN_RU[key]));
+    }
+  });
+
+  it('keeps distinct meanings of identical Russian labels independent', () => {
+    expect(translateAdmin('ru', 'settings.lightTheme')).toBe('День');
+    expect(translateAdmin('ru', 'timeOfDay.afternoon')).toBe('День');
+    expect(translateAdmin('en', 'settings.lightTheme')).toBe('Light');
+    expect(translateAdmin('en', 'timeOfDay.afternoon')).toBe('Afternoon');
   });
 
   it('prefers the saved cookie, then Accept-Language', () => {

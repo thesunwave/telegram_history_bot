@@ -44,19 +44,19 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
   const principal = JSON.stringify(options.principal || null);
   const isTelegram = options.principal?.type === 'telegram';
   const setupLink = isTelegram && options.canAccessSetup
-    ? `<a class="navLink" href="/admin/setup" title="${h('Настройки всего экземпляра бота, доступные владельцу')}">${navIcon('setup')}<span>${h('Настройки бота')}</span></a>`
+    ? `<a class="navLink" href="/admin/setup" title="${h('settings.ownerOnlyDescription')}">${navIcon('setup')}<span>${h('settings.botSettings')}</span></a>`
     : '';
   const wrappedYear = options.wrapped?.year ?? new Date().getUTCFullYear();
   const wrappedSeason = Boolean(options.wrapped?.season);
   const installationsLink = isTelegram && options.canAccessInstallations
-    ? `<a class="navLink" href="/admin/installations">${navIcon('chats')}<span>${h('Установки бота')}</span></a>`
+    ? `<a class="navLink" href="/admin/installations">${navIcon('chats')}<span>${h('nav.botInstallations')}</span></a>`
     : '';
   return `<!doctype html>
 <html lang="${language}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>${h('История чатов · админка')}</title>
+  <title>${h('shell.pageTitle')}</title>
   <script>
     (() => {
       try {
@@ -842,49 +842,49 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 <body>
   <div class="app">
     <aside class="sidebar${isTelegram ? '' : ' hidden'}" id="sidebar">
-      <div class="brand"><span class="brandMark">${h('И')}</span>${h('История чатов')}</div>
-      <label class="chatSwitcher"><span class="navLabel">${h('Чат')}</span>
-        <select id="chatSelect" name="chatId" aria-label="${h('Чат')}">
-          <option value="">${h('Загрузка чатов...')}</option>
+      <div class="brand"><span class="brandMark">${h('shell.brandInitial')}</span>${h('shell.brandName')}</div>
+      <label class="chatSwitcher"><span class="navLabel">${h('shell.chat')}</span>
+        <select id="chatSelect" name="chatId" aria-label="${h('shell.chat')}">
+          <option value="">${h('shell.loadingChats')}</option>
         </select>
       </label>
       <a class="wrappedLink hidden" id="wrappedLink" href="/admin/wrapped">${navIcon('wrapped')}<span>Wrapped ${wrappedYear}</span><b class="newPill">NEW</b></a>
-      <nav class="navGroup" aria-label="${h('Разделы')}">
-        <a class="navLink" href="#overview" data-view-link="overview">${navIcon('overview')}<span>${h('Обзор')}</span></a>
-        <a class="navLink" href="#people" data-view-link="people">${navIcon('people')}<span>${h('Люди')}</span></a>
-        <a class="navLink" href="#media" data-view-link="media">${navIcon('media')}<span>${h('Медиа')}</span></a>
-        <a class="navLink" href="#forwards" data-view-link="forwards">${navIcon('forwards')}<span>${h('Репосты')}</span></a>
-        <a class="navLink" href="#achievements" data-view-link="achievements">${navIcon('achievements')}<span>${h('Достижения')}</span></a>
-        <a class="navLink" href="#profanity" data-view-link="profanity">${navIcon('profanity')}<span>${h('Мат')}</span></a>
-        <a class="navLink" href="#criminal" data-view-link="criminal">${navIcon('criminal')}<span>${h('УК РФ')}</span></a>
+      <nav class="navGroup" aria-label="${h('shell.sections')}">
+        <a class="navLink" href="#overview" data-view-link="overview">${navIcon('overview')}<span>${h('nav.overview')}</span></a>
+        <a class="navLink" href="#people" data-view-link="people">${navIcon('people')}<span>${h('nav.people')}</span></a>
+        <a class="navLink" href="#media" data-view-link="media">${navIcon('media')}<span>${h('nav.media')}</span></a>
+        <a class="navLink" href="#forwards" data-view-link="forwards">${navIcon('forwards')}<span>${h('nav.forwards')}</span></a>
+        <a class="navLink" href="#achievements" data-view-link="achievements">${navIcon('achievements')}<span>${h('nav.achievements')}</span></a>
+        <a class="navLink" href="#profanity" data-view-link="profanity">${navIcon('profanity')}<span>${h('nav.profanity')}</span></a>
+        <a class="navLink" href="#criminal" data-view-link="criminal">${navIcon('criminal')}<span>${h('nav.criminal')}</span></a>
       </nav>
       <div class="navDivider"></div>
-      <div class="navLabel">${h('Настройки чата')}</div>
-      <nav class="navGroup settings" aria-label="${h('Настройки')}">
-        <a class="navLink" href="#chats" data-view-link="chats">${navIcon('chats')}<span>${h('Все чаты')}</span></a>
-        <a class="navLink" href="#modules" data-view-link="modules">${navIcon('modules')}<span>${h('Модули')}</span></a>
-        <a class="navLink" href="#lab" data-view-link="lab">${navIcon('lab')}<span>${h('Модели')}</span></a>
+      <div class="navLabel">${h('nav.chatSettings')}</div>
+      <nav class="navGroup settings" aria-label="${h('nav.settings')}">
+        <a class="navLink" href="#chats" data-view-link="chats">${navIcon('chats')}<span>${h('nav.allChats')}</span></a>
+        <a class="navLink" href="#modules" data-view-link="modules">${navIcon('modules')}<span>${h('nav.modules')}</span></a>
+        <a class="navLink" href="#lab" data-view-link="lab">${navIcon('lab')}<span>${h('nav.models')}</span></a>
         ${setupLink}
         ${installationsLink}
       </nav>
       <div class="sidebarFooter">
         <div class="muted" id="sessionLabel"></div>
         <div class="sidebarFooterRow">
-          <label class="themeControl">${h('Тема')}
-            <select id="themeSelect" aria-label="${h('Тема оформления')}">
-              <option value="system">${h('Система')}</option>
-              <option value="light">${h('День', 'theme')}</option>
-              <option value="dark">${h('Ночь', 'theme')}</option>
+          <label class="themeControl">${h('settings.theme')}
+            <select id="themeSelect" aria-label="${h('settings.colorTheme')}">
+              <option value="system">${h('settings.systemTheme')}</option>
+              <option value="light">${h('settings.lightTheme')}</option>
+              <option value="dark">${h('settings.darkTheme')}</option>
             </select>
           </label>
-          <label class="themeControl">${h('Язык')}
-            <select id="languageSelect" aria-label="${h('Язык интерфейса')}">
+          <label class="themeControl">${h('settings.language')}
+            <select id="languageSelect" aria-label="${h('settings.interfaceLanguage')}">
               <option value="ru"${language === 'ru' ? ' selected' : ''}>Русский</option>
               <option value="en"${language === 'en' ? ' selected' : ''}>English</option>
             </select>
           </label>
           ${isTelegram ? `<form class="logoutForm" action="/admin/logout" method="post">
-          <button type="submit" class="secondary logoutButton">${h('Выйти')}</button>
+          <button type="submit" class="secondary logoutButton">${h('auth.signOut')}</button>
         </form>` : ''}
         </div>
       </div>
@@ -892,33 +892,33 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     <main class="main" id="main">
       <section class="card login hidden" id="loginPanel">
-        <h2>${h('Вход через Telegram')}</h2>
-        <p>${h('После входа будут показаны только чаты, где ваш Telegram-пользователь состоит участником.')}</p>
-        <div id="telegramLogin"><button type="button" class="primary" id="telegramLoginButton" disabled>${h('Войти через Telegram')}</button></div>
+        <h2>${h('auth.telegramSignInTitle')}</h2>
+        <p>${h('auth.accessibleChatsHint')}</p>
+        <div id="telegramLogin"><button type="button" class="primary" id="telegramLoginButton" disabled>${h('auth.telegramSignInButton')}</button></div>
         <p class="muted" id="loginHint"></p>
         <button type="button" class="secondary" data-set-language="${language === 'ru' ? 'en' : 'ru'}">${language === 'ru' ? 'English' : 'Русский'}</button>
       </section>
 
       <div class="pageHeader hidden" id="pageHeader">
         <div class="pageTitle">
-          <h1 id="viewTitle">${h('Обзор')}</h1>
+          <h1 id="viewTitle">${h('nav.overview')}</h1>
           <div id="status" class="status hidden"></div>
         </div>
         <form class="controls" id="controls">
           <input type="hidden" id="period" name="period" value="week">
-          <div class="seg" role="group" aria-label="${h('Период')}" id="periodSeg">
-            <button type="button" data-period="today" title="${h('Сегодня · live')}">${h('Сегодня')}</button>
-            <button type="button" data-period="week" title="${h('Неделя · 7 дней, включая сегодня')}">${h('7 дней')}</button>
-            <button type="button" data-period="month" title="${h('Месяц · 30 дней, включая сегодня')}">${h('30 дней')}</button>
-            <button type="button" data-period="custom">${h('Период…')}</button>
+          <div class="seg" role="group" aria-label="${h('period.label')}" id="periodSeg">
+            <button type="button" data-period="today" title="${h('period.todayLive')}">${h('period.today')}</button>
+            <button type="button" data-period="week" title="${h('period.weekLabel')}">${h('period.sevenDays')}</button>
+            <button type="button" data-period="month" title="${h('period.monthLabel')}">${h('period.thirtyDays')}</button>
+            <button type="button" data-period="custom">${h('period.custom')}</button>
           </div>
-          <label class="customPeriod hidden">${h('С')}
+          <label class="customPeriod hidden">${h('period.from')}
             <input id="dateFrom" name="from" type="date">
           </label>
-          <label class="customPeriod hidden">${h('по')}
+          <label class="customPeriod hidden">${h('period.to')}
             <input id="dateTo" name="to" type="date">
           </label>
-          <button id="refreshButton" class="secondary customPeriod hidden" type="submit">${h('Показать')}</button>
+          <button id="refreshButton" class="secondary customPeriod hidden" type="submit">${h('period.show')}</button>
         </form>
       </div>
 
@@ -926,14 +926,14 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         <h2 id="statsErrorTitle"></h2>
         <p id="statsErrorMessage"></p>
         <div class="statsErrorActions">
-          <button type="button" id="statsErrorWeek" class="secondary hidden">${h('Показать неделю, включая сегодня')}</button>
-          <button type="button" id="statsErrorRetry" class="secondary hidden">${h('Повторить')}</button>
+          <button type="button" id="statsErrorWeek" class="secondary hidden">${h('period.showWeek')}</button>
+          <button type="button" id="statsErrorRetry" class="secondary hidden">${h('common.retry')}</button>
         </div>
       </div>
 
       <section class="view hidden" data-view="achievements" aria-labelledby="viewTitle">
         <p id="achievementStatus" class="muted" role="status"></p>
-        <button type="button" id="achievementRetry" class="secondary hidden">${h('Повторить')}</button>
+        <button type="button" id="achievementRetry" class="secondary hidden">${h('common.retry')}</button>
         <div id="achievementAlbum"></div>
       </section>
 
@@ -942,58 +942,58 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           <div class="stack">
             <a class="wrappedBanner hidden" id="wrappedBanner" href="/admin/wrapped">
               <span class="wbText">
-                <span class="wbKicker">${h('Год закончился. Почти.')}</span>
+                <span class="wbKicker">${h('wrapped.headline')}</span>
                 <span class="wbTitle" id="wrappedBannerTitle">Wrapped ${wrappedYear}</span>
-                <span class="wbSub">${h('Кто флудил, кто матерился, кто пропал без вести. И отдельно про тебя.')}</span>
+                <span class="wbSub">${h('wrapped.teaser')}</span>
               </span>
               <span class="wbBars" aria-hidden="true"><i style="height:80%;background:#FF5A36"></i><i style="height:58%;background:#C6F432"></i><i style="height:100%;background:#FF4FA3"></i><i style="height:44%;background:#2D5BFF"></i></span>
-              <span class="wbCta">${h('Смотреть')} →</span>
+              <span class="wbCta">${h('wrapped.watch')} →</span>
             </a>
             <div class="grid" id="overviewKpis"></div>
             <div class="grid">
               <section class="card span-8">
                 <div class="cardHead">
-                  <h2>${h('Сообщения по дням')}</h2>
+                  <h2>${h('overview.messagesPerDay')}</h2>
                   <span class="cardHint" id="dailyMessagesHint"></span>
                 </div>
-                <div class="chartBox"><canvas id="dailyMessagesChart" aria-label="${h('Сообщения по дням')}" role="img"></canvas></div>
-                <div class="chartEmpty hidden" id="dailyMessagesEmpty">${h('Нет данных')}</div>
+                <div class="chartBox"><canvas id="dailyMessagesChart" aria-label="${h('overview.messagesPerDay')}" role="img"></canvas></div>
+                <div class="chartEmpty hidden" id="dailyMessagesEmpty">${h('common.noData')}</div>
               </section>
               <section class="card span-4">
                 <div class="cardHead">
-                  <h2>${h('Когда пишут')}</h2>
-                  <label class="chartHeadControls">${h('Зона')}
+                  <h2>${h('overview.writingTimes')}</h2>
+                  <label class="chartHeadControls">${h('overview.zone')}
                     <select id="hourlyTimezone"></select>
                   </label>
                 </div>
-                <div class="cardHint" id="hourlyTitle">${h('Средняя активность по часам')}</div>
-                <div class="chartBox short"><canvas id="hourlyChart" aria-label="${h('Средняя активность по часам')}" role="img"></canvas></div>
-                <div class="chartEmpty hidden" id="hourlyEmpty">${h('Нет данных')}</div>
+                <div class="cardHint" id="hourlyTitle">${h('overview.hourlyActivity')}</div>
+                <div class="chartBox short"><canvas id="hourlyChart" aria-label="${h('overview.hourlyActivity')}" role="img"></canvas></div>
+                <div class="chartEmpty hidden" id="hourlyEmpty">${h('common.noData')}</div>
                 <div class="bucketList" id="timeBuckets"></div>
               </section>
             </div>
             <div class="grid">
               <section class="card span-8">
                 <div class="cardHead">
-                  <h2>${h('Лидеры')}</h2>
-                  <div class="tabs" role="tablist" aria-label="${h('Метрика')}" id="leaderTabs">
-                    <button type="button" class="tab" role="tab" data-metric="messages">${h('Сообщения')}</button>
-                    <button type="button" class="tab" role="tab" data-metric="words">${h('Слова')}</button>
-                    <button type="button" class="tab" role="tab" data-metric="voice">${h('Голосовые, мин')}</button>
-                    <button type="button" class="tab" role="tab" data-metric="videoNote">${h('Кружочки, мин')}</button>
-                    <button type="button" class="tab" role="tab" data-metric="profanity">${h('Мат')}</button>
+                  <h2>${h('overview.leaders')}</h2>
+                  <div class="tabs" role="tablist" aria-label="${h('overview.metric')}" id="leaderTabs">
+                    <button type="button" class="tab" role="tab" data-metric="messages">${h('metric.messages')}</button>
+                    <button type="button" class="tab" role="tab" data-metric="words">${h('metric.words')}</button>
+                    <button type="button" class="tab" role="tab" data-metric="voice">${h('metric.voiceMinutes')}</button>
+                    <button type="button" class="tab" role="tab" data-metric="videoNote">${h('metric.videoNoteMinutes')}</button>
+                    <button type="button" class="tab" role="tab" data-metric="profanity">${h('nav.profanity')}</button>
                   </div>
                 </div>
                 <div class="rankList" id="leaderList" role="tabpanel"></div>
-                <a class="seeAll" href="#people" id="leaderSeeAll">${h('Все участники и ритм по дням →')}</a>
+                <a class="seeAll" href="#people" id="leaderSeeAll">${h('overview.allMembersLink')}</a>
               </section>
               <div class="stack span-4">
                 <section class="card">
-                  <div class="cardHead"><h2>${h('УК РФ')}</h2><a class="cardHint" href="#criminal">${h('подробнее')}</a></div>
+                  <div class="cardHead"><h2>${h('nav.criminal')}</h2><a class="cardHint" href="#criminal">${h('overview.details')}</a></div>
                   <div id="overviewCriminal"></div>
                 </section>
                 <section class="card">
-                  <div class="cardHead"><h2>${h('Мат')}</h2><span class="cardHint" id="overviewProfanityShare"></span></div>
+                  <div class="cardHead"><h2>${h('nav.profanity')}</h2><span class="cardHint" id="overviewProfanityShare"></span></div>
                   <div class="chips" id="overviewProfanityWords"></div>
                   <p class="muted" id="overviewProfanityLeader" style="margin:10px 0 0"></p>
                 </section>
@@ -1006,36 +1006,36 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           <div class="stack">
             <section class="card">
               <div class="cardHead">
-                <h2>${h('Все участники')}</h2>
-                <span class="cardHint peopleHint">${h('Нажмите на заголовок столбца, чтобы отсортировать')}</span>
-                <label class="peopleSort">${h('Сортировка')}
-                  <select id="peopleSortSelect" class="selectInput" aria-label="${h('Сортировка участников')}"></select>
+                <h2>${h('people.allMembers')}</h2>
+                <span class="cardHint peopleHint">${h('people.sortHint')}</span>
+                <label class="peopleSort">${h('people.sort')}
+                  <select id="peopleSortSelect" class="selectInput" aria-label="${h('people.sortMembers')}"></select>
                 </label>
               </div>
               <div class="tableScroll">
-                <table class="peopleTable" aria-label="${h('Участники')}">
+                <table class="peopleTable" aria-label="${h('people.members')}">
                   <thead><tr id="peopleHead"></tr></thead>
                   <tbody id="peopleRows"></tbody>
                 </table>
               </div>
               <p class="muted" id="peopleStatus" role="status"></p>
-              <button type="button" id="peopleRetry" class="secondary hidden">${h('Повторить')}</button>
-              <nav id="peoplePager" class="peoplePager hidden" aria-label="${h('Страницы списка участников')}">
-                <button type="button" id="peoplePrev" class="secondary">${h('Назад')}</button>
+              <button type="button" id="peopleRetry" class="secondary hidden">${h('common.retry')}</button>
+              <nav id="peoplePager" class="peoplePager hidden" aria-label="${h('people.paginationLabel')}">
+                <button type="button" id="peoplePrev" class="secondary">${h('common.previous')}</button>
                 <span id="peoplePageLabel" class="num" aria-live="polite"></span>
-                <button type="button" id="peopleNext" class="secondary">${h('Далее')}</button>
+                <button type="button" id="peopleNext" class="secondary">${h('common.next')}</button>
               </nav>
             </section>
             <section class="card">
               <div class="cardHead">
                 <div>
-                  <h2>${h('Ритм участников')}</h2>
-                  <p class="cardHint" style="margin:4px 0 0">${h('В каждом дне четыре клетки: ночь, утро, день, вечер. Время — UTC.')}</p>
+                  <h2>${h('people.rhythm')}</h2>
+                  <p class="cardHint" style="margin:4px 0 0">${h('people.rhythmExplanation')}</p>
                 </div>
-                <div class="heatmapLegend" aria-label="${h('Обозначения активности')}">
-                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-inactive"></span>${h('Нет активности')}</span>
-                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-active"></span>${h('Активен')}</span>
-                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-talkative"></span>${h('Активно общается')}</span>
+                <div class="heatmapLegend" aria-label="${h('people.activityLegend')}">
+                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-inactive"></span>${h('people.inactive')}</span>
+                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-active"></span>${h('people.active')}</span>
+                  <span class="heatmapLegendItem"><span class="heatmapLegendSwatch heatmap-talkative"></span>${h('people.veryTalkative')}</span>
                 </div>
               </div>
               <div class="tableScroll" id="activityHeatmap" aria-live="polite"></div>
@@ -1048,8 +1048,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             <section class="card" aria-labelledby="mediaKindsHeading">
               <div class="cardHead">
                 <div class="mediaKindsTitle">
-                  <h2 id="mediaKindsHeading">${h('Медиа по видам')}</h2>
-                  <span class="cardHint" id="mediaKindsHint">${h('распределение медиа-сообщений за период')}</span>
+                  <h2 id="mediaKindsHeading">${h('media.breakdownTitle')}</h2>
+                  <span class="cardHint" id="mediaKindsHint">${h('media.periodMix')}</span>
                 </div>
                 <div class="mediaKindsMeta" id="mediaKindsMeta"></div>
               </div>
@@ -1058,29 +1058,29 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
             <section class="mediaVoiceSection" aria-labelledby="mediaVoiceHeading">
               <div class="mediaSectionHead">
-                <h2 id="mediaVoiceHeading">${h('Голосовые и кружочки')}</h2>
-                <span class="cardHint">${h('длительность, минуты по дням и топы участников')}</span>
+                <h2 id="mediaVoiceHeading">${h('media.voiceAndVideoTitle')}</h2>
+                <span class="cardHint">${h('media.voiceAndVideoDescription')}</span>
               </div>
               <div class="grid" id="mediaKpis"></div>
               <div id="mediaPeriodNote" class="cardHint" hidden></div>
               <section class="card">
                 <div class="cardHead">
-                  <h2>${h('Минуты по дням')}</h2>
+                  <h2>${h('voice.minutesPerDay')}</h2>
                   <div class="legend">
-                    <span><span class="swatch" style="background:var(--accent)"></span>${h('голосовые')}</span>
-                    <span><span class="swatch" style="background:var(--orange)"></span>${h('кружочки')}</span>
+                    <span><span class="swatch" style="background:var(--accent)"></span>${h('voice.voiceLowercase')}</span>
+                    <span><span class="swatch" style="background:var(--orange)"></span>${h('voice.videoNotesLowercase')}</span>
                   </div>
                 </div>
-                <div class="chartBox"><canvas id="mediaDailyChart" aria-label="${h('Минуты голосовых и кружочков по дням')}" role="img"></canvas></div>
-                <div class="chartEmpty hidden" id="mediaDailyEmpty">${h('Нет данных')}</div>
+                <div class="chartBox"><canvas id="mediaDailyChart" aria-label="${h('voice.dailyMinutes')}" role="img"></canvas></div>
+                <div class="chartEmpty hidden" id="mediaDailyEmpty">${h('common.noData')}</div>
               </section>
               <div class="mediaGrid">
                 <section class="card">
-                  <div class="cardHead"><h2>${h('Голосовые')}</h2><span class="cardHint">${h('кто больше наговорил')}</span></div>
+                  <div class="cardHead"><h2>${h('metric.voiceMessages')}</h2><span class="cardHint">${h('voice.topVoiceSpeaker')}</span></div>
                   <div id="activityVoiceUsers"></div>
                 </section>
                 <section class="card">
-                  <div class="cardHead"><h2>${h('Кружочки')}</h2><span class="cardHint">${h('кто больше снял')}</span></div>
+                  <div class="cardHead"><h2>${h('metric.videoNotes')}</h2><span class="cardHint">${h('voice.topVideoRecorder')}</span></div>
                   <div id="activityVideoNoteUsers"></div>
                 </section>
               </div>
@@ -1092,22 +1092,22 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           <p id="forwardStatus" class="muted" role="status"></p>
           <div id="forwardReport" class="mediaGrid hidden">
             <section class="card">
-              <div class="cardHead"><h2>${h('Кто делает репосты')}</h2></div>
+              <div class="cardHead"><h2>${h('forwards.topForwarders')}</h2></div>
               <div class="tableScroll">
                 <table>
-                  <thead><tr><th scope="col">${h('Участник')}</th><th scope="col">${h('Репосты')}</th></tr></thead>
+                  <thead><tr><th scope="col">${h('people.member')}</th><th scope="col">${h('nav.forwards')}</th></tr></thead>
                   <tbody id="forwardUsers"></tbody>
                 </table>
               </div>
             </section>
             <section class="card">
               <div class="cardHead">
-                <h2>${h('Источники репостов')}</h2>
-                <select id="forwardUserFilter" class="selectInput" aria-label="${h('Участник')}"></select>
+                <h2>${h('forwards.sources')}</h2>
+                <select id="forwardUserFilter" class="selectInput" aria-label="${h('people.member')}"></select>
               </div>
               <div class="tableScroll">
                 <table>
-                  <thead><tr><th scope="col">${h('Источник')}</th><th scope="col">${h('Репосты')}</th></tr></thead>
+                  <thead><tr><th scope="col">${h('forwards.source')}</th><th scope="col">${h('nav.forwards')}</th></tr></thead>
                   <tbody id="forwardSources"></tbody>
                 </table>
               </div>
@@ -1121,22 +1121,22 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             <div class="grid">
               <section class="card span-7">
                 <div class="cardHead">
-                  <h2>${h('Кто ругается')}</h2>
-                  <div class="tabs" role="tablist" aria-label="${h('Сортировка')}">
-                    <button type="button" class="tab warm" role="tab" data-profanity-sort="rate">${h('Доля')}</button>
-                    <button type="button" class="tab warm" role="tab" data-profanity-sort="count">${h('Количество')}</button>
+                  <h2>${h('profanity.topSwearers')}</h2>
+                  <div class="tabs" role="tablist" aria-label="${h('people.sort')}">
+                    <button type="button" class="tab warm" role="tab" data-profanity-sort="rate">${h('profanity.rate')}</button>
+                    <button type="button" class="tab warm" role="tab" data-profanity-sort="count">${h('profanity.count')}</button>
                   </div>
                 </div>
                 <div class="tableScroll">
-                  <table aria-label="${h('Мат по участникам')}">
-                    <thead><tr><th>${h('Участник')}</th><th>${h('Доля мата')}</th><th>${h('Мат')}</th><th>${h('Слова')}</th></tr></thead>
+                  <table aria-label="${h('profanity.byMember')}">
+                    <thead><tr><th>${h('people.member')}</th><th>${h('people.profanityRate')}</th><th>${h('nav.profanity')}</th><th>${h('metric.words')}</th></tr></thead>
                     <tbody id="profanityRateUsers"></tbody>
                   </table>
                 </div>
-                <p class="cardHint" style="margin:10px 0 0">${h('Доля считается для тех, кто написал хотя бы 100 слов за период.')}</p>
+                <p class="cardHint" style="margin:10px 0 0">${h('profanity.rateThreshold')}</p>
               </section>
               <section class="card span-5">
-                <div class="cardHead"><h2>${h('Популярные слова')}</h2></div>
+                <div class="cardHead"><h2>${h('profanity.topWords')}</h2></div>
                 <div id="profanityWords"></div>
               </section>
             </div>
@@ -1146,15 +1146,15 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         <section class="view hidden" data-view="criminal">
           <div class="criminalLayout">
             <section class="card criminalList">
-              <div class="cardHead" style="padding:8px 8px 0"><h2>${h('Рейтинг')}</h2><span class="cardHint" id="criminalSummary"></span></div>
+              <div class="cardHead" style="padding:8px 8px 0"><h2>${h('criminal.ranking')}</h2><span class="cardHint" id="criminalSummary"></span></div>
               <div id="criminalUsers"></div>
             </section>
             <section class="card criminalDetails" id="criminalDetails" aria-live="polite">
               <div class="criminalDetailsHeader">
-                <h3 id="criminalDetailsTitle">${h('Выберите участника')}</h3>
-                <button class="secondary hidden" id="criminalDetailsClose" type="button">${h('Закрыть')}</button>
+                <h3 id="criminalDetailsTitle">${h('criminal.chooseMember')}</h3>
+                <button class="secondary hidden" id="criminalDetailsClose" type="button">${h('common.close')}</button>
               </div>
-              <p class="criminalConfidenceNote">${h('Уверенность модели — это confidence конкретного анализа, а не измеренная точность классификатора.')}</p>
+              <p class="criminalConfidenceNote">${h('criminal.confidenceDisclaimer')}</p>
               <div class="criminalViolationList" id="criminalViolationList"></div>
             </section>
           </div>
@@ -1162,57 +1162,57 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
         <section class="view hidden" data-view="chats">
           <div class="stack">
-            <p class="muted" style="margin:0">${h('Чаты, где вы состоите. Цифры за последние 7 дней, включая сегодня.')}</p>
+            <p class="muted" style="margin:0">${h('chats.overviewDescription')}</p>
             <div class="chatGrid" id="chatCards"></div>
           </div>
         </section>
 
         <section class="view hidden" data-view="modules">
           <div class="stack narrow">
-            <p class="muted" style="margin:0">${h('Что бот делает в этом чате.')} <span id="chatSettingsMeta"></span></p>
+            <p class="muted" style="margin:0">${h('modules.description')} <span id="chatSettingsMeta"></span></p>
             <section class="card">
               <label class="switchRow">
-                <span class="switchText"><strong>${h('Анализ мата')}</strong><span id="chatProfanityHint">${h('Считать мат и любимые слова участников')}</span></span>
+                <span class="switchText"><strong>${h('modules.profanity')}</strong><span id="chatProfanityHint">${h('modules.profanityDescription')}</span></span>
                 <input type="checkbox" class="switch" role="switch" id="chatProfanity" data-chat-setting="profanityEnabled" data-module="profanity">
               </label>
               <label class="switchRow">
-                <span class="switchText"><strong>${h('УК РФ')}</strong><span id="chatCriminalHint">${h('Искать в сообщениях «статьи» и считать сроки')}</span></span>
+                <span class="switchText"><strong>${h('nav.criminal')}</strong><span id="chatCriminalHint">${h('modules.criminalDescription')}</span></span>
                 <input type="checkbox" class="switch" role="switch" id="chatCriminal" data-chat-setting="criminalEnabled" data-module="criminal">
               </label>
               <label class="switchRow">
-                <span class="switchText"><strong>${h('Ночная AI-сводка')}</strong><span id="chatSummaryHint">${h('Каждую ночь бот пишет в чат, что обсуждали за день')}</span></span>
+                <span class="switchText"><strong>${h('modules.nightlySummary')}</strong><span id="chatSummaryHint">${h('modules.nightlySummaryDescription')}</span></span>
                 <input type="checkbox" class="switch" role="switch" id="chatSummary" data-chat-setting="summaryEnabled" data-module="summary">
               </label>
             </section>
             <section class="card">
               <label class="switchRow">
-                <span class="switchText"><strong>${h('Кто видит дашборд')}</strong><span>${h('Участники без доступа не увидят этот чат в списке')}</span></span>
+                <span class="switchText"><strong>${h('modules.dashboardAccess')}</strong><span>${h('modules.dashboardAccessHint')}</span></span>
                 <select id="chatDashboardAccess" class="selectInput">
-                  <option value="members">${h('Все участники')}</option>
-                  <option value="admins">${h('Только админы')}</option>
+                  <option value="members">${h('people.allMembers')}</option>
+                  <option value="admins">${h('modules.adminsOnly')}</option>
                 </select>
               </label>
             </section>
             <div class="formActions">
               <span class="muted" id="chatSettingsDirty"></span>
-              <button class="primary" id="saveChatSettings" type="button">${h('Сохранить')}</button>
+              <button class="primary" id="saveChatSettings" type="button">${h('common.save')}</button>
             </div>
           </div>
         </section>
 
         <section class="view hidden" data-view="notifications">
           <div class="stack narrow">
-            <p class="muted" style="margin:0">${h('Что бот сам присылает в этот чат.')} <span id="notificationMeta">${h('Настройки еще не сохранялись')}</span></p>
+            <p class="muted" style="margin:0">${h('notifications.description')} <span id="notificationMeta">${h('notifications.settingsNeverSaved')}</span></p>
             <section class="card">
               <label class="switchRow">
-                <span class="switchText"><strong>${h('Уведомления в этом чате')}</strong><span id="notificationsEnabledHint">${h('Общий выключатель для всех сводок и отчётов')}</span></span>
+                <span class="switchText"><strong>${h('notifications.chatNotifications')}</strong><span id="notificationsEnabledHint">${h('notifications.masterSwitchHint')}</span></span>
                 <input type="checkbox" class="switch" role="switch" id="notificationsEnabled">
               </label>
             </section>
             <section class="card" id="notificationTypes"></section>
             <div class="formActions">
               <span class="muted" id="notificationsDirty"></span>
-              <button class="primary" id="saveNotifications" type="button">${h('Сохранить')}</button>
+              <button class="primary" id="saveNotifications" type="button">${h('common.save')}</button>
             </div>
           </div>
         </section>
@@ -1220,24 +1220,24 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         <section class="view hidden" data-view="lab">
           <div class="stack">
             <div class="cardHead" style="margin:0">
-              <p class="muted" style="margin:0">${h('OpenAI и Qwen получают один и тот же вход. Совпадение не означает правильность.')}</p>
+              <p class="muted" style="margin:0">${h('modelLab.comparisonDisclaimer')}</p>
               <div class="controls" style="width:auto">
-                <div class="seg" role="group" aria-label="${h('Окно')}" id="shadowDaysSeg">
-                  <button type="button" data-shadow-days="1">${h('24 часа')}</button>
-                  <button type="button" data-shadow-days="3">${h('3 дня')}</button>
-                  <button type="button" data-shadow-days="7">${h('7 дней')}</button>
+                <div class="seg" role="group" aria-label="${h('modelLab.window')}" id="shadowDaysSeg">
+                  <button type="button" data-shadow-days="1">${h('modelLab.dayWindow')}</button>
+                  <button type="button" data-shadow-days="3">${h('modelLab.threeDayWindow')}</button>
+                  <button type="button" data-shadow-days="7">${h('period.sevenDays')}</button>
                 </div>
                 <input type="hidden" id="shadowDays" value="3">
-                <button class="secondary" id="shadowRefresh" type="button">${h('Обновить')}</button>
+                <button class="secondary" id="shadowRefresh" type="button">${h('modelLab.refresh')}</button>
               </div>
             </div>
             <div class="shadowSummary" id="shadowSummary"></div>
             <section class="card">
               <div class="cardHead">
-                <h2>${h('Сравнения')}</h2>
-                <div class="tabs" role="tablist" aria-label="${h('Фильтр')}">
-                  <button type="button" class="tab" role="tab" data-shadow-filter="diff">${h('Только расхождения')}</button>
-                  <button type="button" class="tab" role="tab" data-shadow-filter="all">${h('Все')}</button>
+                <h2>${h('modelLab.comparisons')}</h2>
+                <div class="tabs" role="tablist" aria-label="${h('modelLab.filter')}">
+                  <button type="button" class="tab" role="tab" data-shadow-filter="diff">${h('modelLab.disagreementsOnly')}</button>
+                  <button type="button" class="tab" role="tab" data-shadow-filter="all">${h('modelLab.all')}</button>
                 </div>
               </div>
               <div class="shadowList" id="shadowComparisons" aria-live="polite"></div>
@@ -1254,32 +1254,32 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         <h2 id="memberName"></h2>
         <div class="muted memberMeta" id="memberMeta"></div>
       </div>
-      <button type="button" class="iconButton" id="memberClose" aria-label="${h('Закрыть')}">✕</button>
+      <button type="button" class="iconButton" id="memberClose" aria-label="${h('common.close')}">✕</button>
     </div>
     <div class="memberBody" id="memberBody">
       <div class="grid" id="memberKpis"></div>
       <section class="card">
-        <div class="cardHead"><h2>${h('Сообщения по дням')}</h2><span class="cardHint" id="memberDailyHint"></span></div>
-        <div class="chartBox short"><canvas id="memberDailyChart" aria-label="${h('Сообщения участника по дням')}" role="img"></canvas></div>
-        <div class="chartEmpty hidden" id="memberDailyEmpty">${h('Нет данных')}</div>
+        <div class="cardHead"><h2>${h('overview.messagesPerDay')}</h2><span class="cardHint" id="memberDailyHint"></span></div>
+        <div class="chartBox short"><canvas id="memberDailyChart" aria-label="${h('member.messagesPerDay')}" role="img"></canvas></div>
+        <div class="chartEmpty hidden" id="memberDailyEmpty">${h('common.noData')}</div>
       </section>
       <div class="memberCols">
         <section class="card">
-          <div class="cardHead"><h2>${h('Когда пишет')}</h2><span class="cardHint">${h('доля сообщений, UTC')}</span></div>
+          <div class="cardHead"><h2>${h('member.writingTimes')}</h2><span class="cardHint">${h('member.timeOfDayShare')}</span></div>
           <div class="memberBuckets" id="memberBuckets"></div>
         </section>
         <section class="card">
-          <div class="cardHead"><h2>${h('Любимые слова')}</h2><span class="cardHint" id="memberWordsHint"></span></div>
+          <div class="cardHead"><h2>${h('member.favoriteWords')}</h2><span class="cardHint" id="memberWordsHint"></span></div>
           <div class="chips" id="memberWords"></div>
         </section>
       </div>
       <section class="card hidden" id="memberAchievements" aria-labelledby="memberAchievementsTitle">
-        <div class="cardHead"><h2 id="memberAchievementsTitle">${h('Бейджи')}</h2><span class="cardHint" id="memberAchievementsHint"></span></div>
+        <div class="cardHead"><h2 id="memberAchievementsTitle">${h('achievements.badges')}</h2><span class="cardHint" id="memberAchievementsHint"></span></div>
         <p class="muted hidden" id="memberAchievementsNote"></p>
         <ul class="achievementGrid" id="memberAchievementGrid"></ul>
       </section>
       <div class="formActions">
-        <button type="button" class="secondary hidden" id="memberCriminalButton">${h('Показать нарушения УК')}</button>
+        <button type="button" class="secondary hidden" id="memberCriminalButton">${h('criminal.showViolations')}</button>
       </div>
     </div>
     <p class="muted hidden" id="memberStatus"></p>
@@ -1294,16 +1294,16 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     const THEME_MODES = ['system', 'light', 'dark'];
     const PERIODS = ['today', 'week', 'month', 'custom'];
     const VIEWS = {
-      overview: ${js('Обзор')},
-      people: ${js('Люди')},
-      media: ${js('Медиа')},
-      forwards: ${js('Репосты')},
-      achievements: ${js('Достижения')},
-      profanity: ${js('Мат')},
-      criminal: ${js('УК РФ')},
-      lab: ${js('Лаборатория моделей')},
-      chats: ${js('Все чаты')},
-      modules: ${js('Модули чата')}
+      overview: ${js('nav.overview')},
+      people: ${js('nav.people')},
+      media: ${js('nav.media')},
+      forwards: ${js('nav.forwards')},
+      achievements: ${js('nav.achievements')},
+      profanity: ${js('nav.profanity')},
+      criminal: ${js('nav.criminal')},
+      lab: ${js('modelLab.title')},
+      chats: ${js('nav.allChats')},
+      modules: ${js('modules.chatModules')}
     };
     // Views that do not depend on the stats period.
     const SETTINGS_VIEWS = ['notifications', 'lab', 'chats', 'modules', 'achievements'];
@@ -1341,24 +1341,24 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     };
     const chartInstances = {};
     const labels = {
-      criminal_reports: ${js('УК РФ')},
-      profanity_reports: ${js('Мат')},
-      activity_summary: ${js('Активность')},
-      daily_summary: ${js('Дневная сводка')},
-      weekly_summary: ${js('Недельная сводка')},
-      monthly_summary: ${js('Месячная сводка')}
+      criminal_reports: ${js('nav.criminal')},
+      profanity_reports: ${js('nav.profanity')},
+      activity_summary: ${js('metric.activity')},
+      daily_summary: ${js('notifications.dailySummary')},
+      weekly_summary: ${js('notifications.weeklySummary')},
+      monthly_summary: ${js('notifications.monthlySummary')}
     };
     const NOTIFICATION_GROUPS = [
-      { title: ${js('Сводки')}, types: ['daily_summary', 'weekly_summary', 'monthly_summary'] },
-      { title: ${js('Отчёты')}, types: ['criminal_reports', 'profanity_reports', 'activity_summary'] }
+      { title: ${js('notifications.summaries')}, types: ['daily_summary', 'weekly_summary', 'monthly_summary'] },
+      { title: ${js('notifications.reports')}, types: ['criminal_reports', 'profanity_reports', 'activity_summary'] }
     ];
     const NOTIFICATION_DESCRIPTIONS = {
-      daily_summary: ${js('Итоги дня')},
-      weekly_summary: ${js('Итоги недели')},
-      monthly_summary: ${js('Итоги месяца')},
-      criminal_reports: ${js('Найденные «нарушения» и сроки')},
-      profanity_reports: ${js('Кто сколько ругался')},
-      activity_summary: ${js('Сводка активности участников')}
+      daily_summary: ${js('notifications.dailyRecap')},
+      weekly_summary: ${js('notifications.weeklyRecap')},
+      monthly_summary: ${js('notifications.monthlyRecap')},
+      criminal_reports: ${js('notifications.criminalReports')},
+      profanity_reports: ${js('notifications.profanityReports')},
+      activity_summary: ${js('notifications.activitySummary')}
     };
 
     function readCssVar(name) {
@@ -1456,7 +1456,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     function emptyNote(text) {
-      return el('p', 'muted', text || ${js('Нет данных')});
+      return el('p', 'muted', text || ${js('common.noData')});
     }
 
     function formatNumber(value) {
@@ -1488,11 +1488,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     function formatSentence(row) {
-      if (Number(row.lifeSentences) > 0) return ${js('пожизненно')};
+      if (Number(row.lifeSentences) > 0) return ${js('criminal.lifeSentence')};
       const years = Number(row.totalYears) || 0;
       if (!years) return '';
       const rounded = Math.round(years);
-      return rounded + ' ' + pluralRu(rounded, ${forms('год|года|лет')});
+      return rounded + ' ' + pluralRu(rounded, ${forms('criminal.years')});
     }
 
     function isCurrentUser(userId) {
@@ -1513,7 +1513,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function personButton(row) {
       const button = el('button', 'personButton');
       button.type = 'button';
-      button.title = ${js('Открыть карточку участника')};
+      button.title = ${js('people.openMemberCard')};
       button.append(avatarNode(row.username), nameNode(row));
       button.addEventListener('click', () => openMember(row.userId, row.username));
       return button;
@@ -1557,36 +1557,36 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     const STATS_ERROR_COPY = {
       LIVE_ANALYSIS_FAILED: {
-        title: ${js('Анализ текущего дня не завершён')},
+        title: ${js('stats.todayAnalysisPending')},
         message:
-          ${js('Анализ сообщений за текущий день (UTC) пока не завершился. ')} +
-          ${js('Данные появятся после завершения анализа.')},
+          ${js('stats.todayAnalysisPendingDescription')} +
+          ${js('stats.analysisCompletionHint')},
         showWeek: false,
         showRetry: true
       },
       LIVE_PROGRESS_UNKNOWN: {
-        title: ${js('Данные за сегодня пока недоступны')},
+        title: ${js('stats.todayUnavailable')},
         message:
-          ${js('Прогресс обработки текущего дня (UTC) пока неизвестен. Попробуйте позже.')},
+          ${js('stats.todayProgressUnknown')},
         showWeek: false,
         showRetry: true
       },
       HISTORICAL_STATS_NOT_READY: {
-        title: ${js('Данные пока не готовы')},
-        message: ${js('Статистика за выбранный период пока не готова. Попробуйте позже.')},
+        title: ${js('stats.dataPending')},
+        message: ${js('stats.periodPendingDescription')},
         showWeek: false,
         showRetry: true
       },
       ADMIN_UNAVAILABLE: {
-        title: ${js('Сервис временно недоступен')},
-        message: ${js('Статистика временно недоступна. Попробуйте позже.')},
+        title: ${js('stats.serviceUnavailable')},
+        message: ${js('stats.statsUnavailableDescription')},
         showWeek: false,
         showRetry: true
       }
     };
     const STATS_ERROR_GENERIC = {
-      title: ${js('Не удалось загрузить статистику')},
-      message: ${js('Произошла ошибка при загрузке статистики. Попробуйте ещё раз.')},
+      title: ${js('stats.loadFailed')},
+      message: ${js('stats.loadFailedDescription')},
       showWeek: false,
       showRetry: true
     };
@@ -1605,8 +1605,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const copy = STATS_ERROR_COPY[code] || STATS_ERROR_GENERIC;
       let message = copy.message;
       if (code === 'HISTORICAL_STATS_NOT_READY' && errorPayload?.from && errorPayload?.to) {
-        message = ${js('Статистика за период с ')} + errorPayload.from + ${js(' по ')} + errorPayload.to +
-          ${js(' пока не готова. Попробуйте позже.')};
+        message = ${js('stats.periodPendingPrefix')} + errorPayload.from + ${js('stats.periodPendingRangeSeparator')} + errorPayload.to +
+          ${js('stats.periodPendingSuffix')};
       }
       document.getElementById('statsErrorTitle').textContent = copy.title;
       document.getElementById('statsErrorMessage').textContent = message;
@@ -1678,10 +1678,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const from = document.getElementById('dateFrom').value;
         const to = document.getElementById('dateTo').value;
         if (!from || !to) {
-          throw new Error(${js('Выберите даты начала и конца периода')});
+          throw new Error(${js('period.datesRequired')});
         }
         if (from > to) {
-          throw new Error(${js('Дата начала должна быть раньше или равна дате конца')});
+          throw new Error(${js('period.invalidRange')});
         }
         url.searchParams.set('from', from);
         url.searchParams.set('to', to);
@@ -1747,7 +1747,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       state.peopleRequestId += 1;
       state.peoplePage = 1;
       document.getElementById('forwardReport').classList.add('hidden');
-      document.getElementById('forwardStatus').textContent = ${js('Загрузка...')};
+      document.getElementById('forwardStatus').textContent = ${js('common.loading')};
       closeCriminalDetails();
       document.getElementById('main').classList.add('isLoading');
       setControlsDisabled(true);
@@ -1789,7 +1789,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       document.getElementById('pageHeader').classList.add('hidden');
       document.getElementById('views').classList.add('hidden');
       document.getElementById('status').classList.add('hidden');
-      document.getElementById('sessionLabel').textContent = ${js('Не авторизован')};
+      document.getElementById('sessionLabel').textContent = ${js('auth.signedOut')};
 
       const hint = document.getElementById('loginHint');
       const button = document.getElementById('telegramLoginButton');
@@ -1808,7 +1808,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         button.disabled = false;
       }
 
-      hint.textContent = ${js('Подготовка входа через Telegram...')};
+      hint.textContent = ${js('auth.preparing')};
       try {
         await refreshChallenge();
         // The old iframe widget points to a deprecated Telegram endpoint.
@@ -1819,7 +1819,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         sdk.onload = () => {
           if (!window.Telegram?.Login?.auth) {
             button.disabled = true;
-            hint.textContent = ${js('Не удалось инициализировать Telegram Login. Обновите страницу.')};
+            hint.textContent = ${js('auth.initializeFailed')};
             return;
           }
           button.disabled = false;
@@ -1827,7 +1827,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         };
         sdk.onerror = () => {
           button.disabled = true;
-          hint.textContent = ${js('Не удалось загрузить Telegram Login. Попробуйте обновить страницу.')};
+          hint.textContent = ${js('auth.loadFailed')};
         };
         button.disabled = true;
         document.head.append(sdk);
@@ -1841,15 +1841,15 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             nonce: challenge.nonce,
           }, async result => {
             if (!result?.id_token) {
-              hint.textContent = ${js('Вход не завершён. Можно попробовать ещё раз.')};
+              hint.textContent = ${js('auth.incomplete')};
               try { await refreshChallenge(); }
-              catch (_error) { hint.textContent = ${js('Не удалось обновить вход. Перезагрузите страницу.')}; }
+              catch (_error) { hint.textContent = ${js('auth.refreshFailed')}; }
               return;
             }
             if (submitting) return;
             submitting = true;
             button.disabled = true;
-            hint.textContent = ${js('Проверяем вход...')};
+            hint.textContent = ${js('auth.verifying')};
             try {
               const response = await fetch('/auth/telegram', {
                 method: 'POST',
@@ -1863,9 +1863,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
                 ? `/admin/wrapped?chatId=${options.wrappedTarget.chatId}&year=${options.wrappedTarget.year}` + (options.wrappedTarget.source === 'direct' ? '' : '&via=' + options.wrappedTarget.source)
                 : '/admin')});
             } catch (_error) {
-              hint.textContent = ${js('Не удалось подтвердить вход. Попробуйте ещё раз.')};
+              hint.textContent = ${js('auth.verifyFailed')};
               try { await refreshChallenge(); }
-              catch (_error) { hint.textContent = ${js('Не удалось обновить вход. Перезагрузите страницу.')}; }
+              catch (_error) { hint.textContent = ${js('auth.refreshFailed')}; }
             } finally {
               submitting = false;
             }
@@ -1873,7 +1873,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         });
       } catch (_error) {
         button.disabled = true;
-        hint.textContent = ${js('Telegram Login недоступен. Проверьте настройку бота и обновите страницу.')};
+        hint.textContent = ${js('auth.unavailable')};
       }
     }
 
@@ -1883,7 +1883,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       document.getElementById('views').classList.remove('hidden');
       const name = principal?.displayName || principal?.username || 'Telegram user';
       const sessionLabel = document.getElementById('sessionLabel');
-      sessionLabel.textContent = ${js('Вошли как ')};
+      sessionLabel.textContent = ${js('auth.signedInAsPrefix')};
       const user = document.createElement('strong');
       user.textContent = name;
       sessionLabel.append(user);
@@ -1896,12 +1896,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const now = Number(current) || 0;
       const before = Number(previous) || 0;
       if (before === 0) {
-        return now > 0 ? { text: ${js('раньше не было')}, tone: 'up' } : { text: ${js('без изменений')}, tone: '' };
+        return now > 0 ? { text: ${js('overview.newThisPeriod')}, tone: 'up' } : { text: ${js('overview.noChange')}, tone: '' };
       }
       const change = Math.round(((now - before) / before) * 100);
-      if (change === 0) return { text: ${js('как в прошлом периоде')}, tone: '' };
+      if (change === 0) return { text: ${js('overview.sameAsPrevious')}, tone: '' };
       return {
-        text: (change > 0 ? '▲ ' : '▼ ') + Math.abs(change) + ${js('% к прошлому периоду')},
+        text: (change > 0 ? '▲ ' : '▼ ') + Math.abs(change) + ${js('overview.changePercentSuffix')},
         tone: change > 0 ? 'up' : 'down'
       };
     }
@@ -1941,7 +1941,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (item.hint) card.append(el('div', 'kpiHint', item.hint));
         if (item.average) {
           const average = el('div', 'mediaAverage');
-          average.append(el('span', '', ${js('В среднем')}), el('strong', '', item.average));
+          average.append(el('span', '', ${js('media.average')}), el('strong', '', item.average));
           card.append(average, el('div', 'kpiHint', item.longest));
         }
         box.append(card);
@@ -1956,38 +1956,38 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const dailyMedia = activity.dailyMedia || [];
       renderKpis('overviewKpis', [
         {
-          label: ${js('Сообщения')},
+          label: ${js('metric.messages')},
           value: formatNumber(activity.total),
           delta: deltaInfo(activity.total, previous?.total),
           spark: (activity.dailyMessages || []).map(row => row.count),
-          hint: formatNumber(activity.totalWords) + ${js(' слов · ')} + formatDecimal(activity.wordsPerMessage) + ${js(' на сообщение')}
+          hint: formatNumber(activity.totalWords) + ${js('overview.wordCountSeparator')} + formatDecimal(activity.wordsPerMessage) + ${js('overview.perMessage')}
         },
         {
-          label: ${js('Активные участники')},
+          label: ${js('overview.activeMembers')},
           value: formatNumber(activity.activeUsers),
           delta: deltaInfo(activity.activeUsers, previous?.activeUsers),
           spark: (activity.dailyActiveUsers || []).map(row => row.count),
-          hint: ${js('в среднем ')} + formatDecimal(activity.averageDailyActiveUsers) + ${js(' в день')}
+          hint: ${js('overview.averagePrefix')} + formatDecimal(activity.averageDailyActiveUsers) + ${js('overview.perDay')}
         },
         {
-          label: ${js('Голосовые')},
+          label: ${js('metric.voiceMessages')},
           value: formatNumber(activity.totalVoiceCount),
           delta: deltaInfo(activity.totalVoiceCount, previous?.totalVoiceCount),
           spark: dailyMedia.map(row => row.voiceCount),
-          hint: formatDecimal(activity.totalVoiceMinutes) + ${js(' мин')}
+          hint: formatDecimal(activity.totalVoiceMinutes) + ${js('overview.minutesSuffix')}
         },
         {
-          label: ${js('Кружочки')},
+          label: ${js('metric.videoNotes')},
           value: formatNumber(activity.totalVideoNoteCount),
           delta: deltaInfo(activity.totalVideoNoteCount, previous?.totalVideoNoteCount),
           spark: dailyMedia.map(row => row.videoNoteCount),
-          hint: formatDecimal(activity.totalVideoNoteMinutes) + ${js(' мин')}
+          hint: formatDecimal(activity.totalVideoNoteMinutes) + ${js('overview.minutesSuffix')}
         }
       ]);
 
       document.getElementById('dailyMessagesHint').textContent =
-        ${js('в среднем ')} + formatDecimal(activity.averageDailyMessages) + ${js(' в день · ')} +
-        formatDecimal(activity.averageHourlyMessages, 2) + ${js(' в час')};
+        ${js('overview.averagePrefix')} + formatDecimal(activity.averageDailyMessages) + ${js('overview.perDaySeparator')} +
+        formatDecimal(activity.averageHourlyMessages, 2) + ${js('overview.perHour')};
       renderTimeBuckets(activity.timeBuckets || []);
       renderLeaders(stats);
       renderOverviewSide(stats);
@@ -2054,12 +2054,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const criminal = document.getElementById('overviewCriminal');
       criminal.replaceChildren();
       const criminalRows = (stats.criminal?.topUsers || []).slice(0, 3);
-      if (!criminalRows.length) criminal.append(emptyNote(${js('Нарушений нет')}));
+      if (!criminalRows.length) criminal.append(emptyNote(${js('overview.noViolations')}));
       for (const row of criminalRows) {
         const line = el('div', 'miniRow');
         line.append(
           nameNode(row),
-          el('span', 'muted num', formatNumber(row.count) + ${js(' нар.')}),
+          el('span', 'muted num', formatNumber(row.count) + ${js('overview.violationsSuffix')}),
           el('span', 'years', formatSentence(row))
         );
         criminal.append(line);
@@ -2068,12 +2068,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const profanity = stats.profanity || {};
       const totalWords = Number(stats.activity?.totalWords) || 0;
       document.getElementById('overviewProfanityShare').textContent = totalWords > 0
-        ? formatRate((Number(profanity.total) || 0) / totalWords * 100) + ${js(' всех слов')}
+        ? formatRate((Number(profanity.total) || 0) / totalWords * 100) + ${js('overview.allWordsSuffix')}
         : '';
       const words = document.getElementById('overviewProfanityWords');
       words.replaceChildren();
       const topWords = (profanity.topWords || []).slice(0, 6);
-      if (!topWords.length) words.append(emptyNote(${js('Чисто')}));
+      if (!topWords.length) words.append(emptyNote(${js('overview.clean')}));
       for (const word of topWords) {
         const chip = el('span', 'chip', word.word + ' ');
         chip.append(el('b', 'num', formatNumber(word.count)));
@@ -2081,23 +2081,23 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
       const leader = (profanity.topRateUsers || [])[0];
       document.getElementById('overviewProfanityLeader').textContent = leader
-        ? ${js('Чаще всех: ')} + leader.username + ' · ' + formatRate(leader.rate) + ${js(' слов')}
+        ? ${js('overview.topMemberPrefix')} + leader.username + ' · ' + formatRate(leader.rate) + ${js('overview.wordsSuffix')}
         : '';
     }
 
     // ---------- people ----------
 
     const PEOPLE_COLUMNS = [
-      { key: 'username', label: ${js('Участник')} },
-      { key: 'messages', label: ${js('Сообщения')} },
-      { key: 'words', label: ${js('Слова')} },
-      { key: 'wordsPerMessage', label: ${js('Слов/сообщ.')} },
-      { key: 'voiceMinutes', label: ${js('Голос, мин')} },
-      { key: 'videoNoteMinutes', label: ${js('Кружки, мин')} },
-      { key: 'profanity', label: ${js('Мат')} },
-      { key: 'rate', label: ${js('Доля мата')} },
-      { key: 'criminal', label: ${js('УК РФ')} },
-      { key: 'rhythm', label: ${js('Ритм по дням недели')}, sortable: false }
+      { key: 'username', label: ${js('people.member')} },
+      { key: 'messages', label: ${js('metric.messages')} },
+      { key: 'words', label: ${js('metric.words')} },
+      { key: 'wordsPerMessage', label: ${js('people.wordsPerMessage')} },
+      { key: 'voiceMinutes', label: ${js('people.voiceMinutes')} },
+      { key: 'videoNoteMinutes', label: ${js('people.videoMinutes')} },
+      { key: 'profanity', label: ${js('nav.profanity')} },
+      { key: 'rate', label: ${js('people.profanityRate')} },
+      { key: 'criminal', label: ${js('nav.criminal')} },
+      { key: 'rhythm', label: ${js('people.weekdayRhythm')}, sortable: false }
     ];
 
     async function loadPeoplePage(page = 1) {
@@ -2112,7 +2112,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const next = document.getElementById('peopleNext');
       prev.disabled = next.disabled = true;
       retry.classList.add('hidden');
-      status.textContent = ${js('Загрузка...')};
+      status.textContent = ${js('common.loading')};
       document.getElementById('peopleRows').replaceChildren();
       renderPeopleHeader();
       const params = new URLSearchParams({
@@ -2127,8 +2127,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (requestId !== state.peopleRequestId) return;
         state.peoplePage = data.page;
         renderPeopleRows(stats, data.rows);
-        status.textContent = data.total ? '' : ${js('Пока нет известных участников.')};
-        document.getElementById('peoplePageLabel').textContent = fmt(${js('Страница {page} из {pages} · Всего {total}')}, {
+        status.textContent = data.total ? '' : ${js('people.emptyDirectory')};
+        document.getElementById('peoplePageLabel').textContent = fmt(${js('people.pageSummary')}, {
           page: formatNumber(data.page), pages: formatNumber(data.pages), total: formatNumber(data.total)
         });
         prev.disabled = data.page <= 1;
@@ -2136,7 +2136,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         pager.classList.toggle('hidden', data.pages < 2);
       } catch {
         if (requestId !== state.peopleRequestId) return;
-        status.textContent = ${js('Не удалось загрузить список участников.')};
+        status.textContent = ${js('people.directoryLoadFailed')};
         pager.classList.add('hidden');
         retry.classList.remove('hidden');
       }
@@ -2247,10 +2247,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function activityLevelLabel(level) {
       return {
-        inactive: ${js('Нет активности')},
-        active: ${js('Активен')},
-        talkative: ${js('Активно общается')}
-      }[level] || ${js('Нет активности')};
+        inactive: ${js('people.inactive')},
+        active: ${js('people.active')},
+        talkative: ${js('people.veryTalkative')}
+      }[level] || ${js('people.inactive')};
     }
 
     function activityLevel(level) {
@@ -2267,12 +2267,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     const ACTIVITY_TIME_BUCKETS = [
-      { bucket: 'night', label: ${js('Ночь · 22–05')} },
-      { bucket: 'morning', label: ${js('Утро · 05–12')} },
-      { bucket: 'noon', label: ${js('День · 12–17')} },
-      { bucket: 'evening', label: ${js('Вечер · 17–22')} }
+      { bucket: 'night', label: ${js('people.nightSlot')} },
+      { bucket: 'morning', label: ${js('people.morningSlot')} },
+      { bucket: 'noon', label: ${js('people.afternoonSlot')} },
+      { bucket: 'evening', label: ${js('people.eveningSlot')} }
     ];
-    const ACTIVITY_WEEKDAYS = [${js('Пн')}, ${js('Вт')}, ${js('Ср')}, ${js('Чт')}, ${js('Пт')}, ${js('Сб')}, ${js('Вс')}];
+    const ACTIVITY_WEEKDAYS = [${js('people.monday')}, ${js('people.tuesday')}, ${js('people.wednesday')}, ${js('people.thursday')}, ${js('people.friday')}, ${js('people.saturday')}, ${js('people.sunday')}];
 
     function weekdayIndex(day) {
       return (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7;
@@ -2301,18 +2301,18 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         (participant.dailyLevels || []).map(level => level.day).filter(Boolean)
       ))).sort().slice(-90);
       if (!participants.length || !days.length) {
-        box.append(emptyNote(${js('Нет данных об активности за выбранный период')}));
+        box.append(emptyNote(${js('people.noActivity')}));
         return;
       }
       const availableBuckets = new Set((timeline?.timeBuckets || []).map(bucket => bucket?.bucket));
       const timeBuckets = ACTIVITY_TIME_BUCKETS.filter(timeBucket => availableBuckets.has(timeBucket.bucket));
       if (timeBuckets.length !== ACTIVITY_TIME_BUCKETS.length) {
-        box.append(emptyNote(${js('Нет данных об активности по времени суток за выбранный период')}));
+        box.append(emptyNote(${js('people.noTimeOfDayActivity')}));
         return;
       }
 
       const table = el('table', 'rhythmHeatmap');
-      table.setAttribute('aria-label', ${js('Активность участников по дням и времени суток')});
+      table.setAttribute('aria-label', ${js('people.heatmapLabel')});
       const head = el('thead');
       const header = el('tr');
       const corner = el('th');
@@ -2331,7 +2331,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
       const body = el('tbody');
       for (const participant of participants) {
-        const username = serverLabel(participant.username) || ${js('Участник')};
+        const username = serverLabel(participant.username) || ${js('people.member')};
         const row = el('tr');
         const name = el('th', '', username);
         name.scope = 'row';
@@ -2364,18 +2364,18 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     const MEDIA_EMPTY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L7 19"/><path d="M7 3v3M17 3v3" opacity=".45"/></svg>';
     const MEDIA_INFO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>';
     const MEDIA_KIND_LABELS = {
-      sticker: ${js('Стикеры')},
-      photo: ${js('Фото')},
-      voice: ${js('Голосовые')},
-      video: ${js('Видео')},
-      animation: ${js('GIF-анимации')},
-      audio: ${js('Аудио')},
-      video_note: ${js('Кружочки')},
-      document: ${js('Документы')},
-      poll: ${js('Опросы')},
-      location: ${js('Геопозиции')},
-      contact: ${js('Контакты')},
-      other: ${js('Другое')}
+      sticker: ${js('media.stickers')},
+      photo: ${js('media.photos')},
+      voice: ${js('metric.voiceMessages')},
+      video: ${js('media.video')},
+      animation: ${js('media.gifs')},
+      audio: ${js('media.audio')},
+      video_note: ${js('metric.videoNotes')},
+      document: ${js('media.documents')},
+      poll: ${js('media.polls')},
+      location: ${js('media.locations')},
+      contact: ${js('media.contacts')},
+      other: ${js('common.other')}
     };
 
     function formatMediaDay(day) {
@@ -2391,7 +2391,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function mediaKindLabel(kind) {
       return Object.prototype.hasOwnProperty.call(MEDIA_KIND_LABELS, kind)
         ? MEDIA_KIND_LABELS[kind]
-        : ${js('Другое')};
+        : ${js('common.other')};
     }
 
     function mediaKindColor(kind) {
@@ -2419,11 +2419,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         item.append(labelNode, valueNode);
         box.append(item);
       };
-      block(el('span', 'mediaCovLabel', ${js('Всего медиа')}), el('span', 'mediaCovVal', optionalNumber(total)));
+      block(el('span', 'mediaCovLabel', ${js('media.total')}), el('span', 'mediaCovVal', optionalNumber(total)));
       const classifiedLabel = el('span', 'mediaCovLabel');
       const classifiedSwatch = el('span', 'swatch');
       classifiedSwatch.style.background = 'var(--accent)';
-      classifiedLabel.append(classifiedSwatch, document.createTextNode(${js('Классифицировано')}));
+      classifiedLabel.append(classifiedSwatch, document.createTextNode(${js('media.classified')}));
       const classifiedVal = el('span', 'mediaCovVal');
       classifiedVal.append(document.createTextNode(formatNumber(classified)));
       if (coveragePercent !== null) {
@@ -2431,7 +2431,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
       block(classifiedLabel, classifiedVal);
       const unknownLabel = el('span', 'mediaCovLabel');
-      unknownLabel.append(el('span', 'swatch hatched'), document.createTextNode(${js('Без разбивки')}));
+      unknownLabel.append(el('span', 'swatch hatched'), document.createTextNode(${js('media.unclassified')}));
       block(unknownLabel, el('span', 'mediaCovVal', optionalNumber(unclassified)));
       return box;
     }
@@ -2439,7 +2439,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function mediaUntrackedNote(data) {
       if (!(data.untrackedDays > 0) || !data.mediaTrackedFrom) return '';
       return fmt(
-        ${js('До {date} полный учёт медиа не гарантирован, поэтому эти дни не включены.')},
+        ${js('media.partialTrackingHint')},
         { date: formatMediaDay(data.mediaTrackedFrom) },
       );
     }
@@ -2456,8 +2456,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function appendMediaKindsList(body, kinds, classified) {
       const listHead = el('div', 'mediaKindsListHead');
       listHead.append(
-        el('strong', '', ${js('Виды медиа')}),
-        el('span', '', fmt(${js('% от классифицированных ({count})')}, { count: formatNumber(classified) })),
+        el('strong', '', ${js('media.types')}),
+        el('span', '', fmt(${js('media.classifiedShare')}, { count: formatNumber(classified) })),
       );
       body.append(listHead);
       const grid = el('div', 'mediaKindsGrid');
@@ -2495,8 +2495,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const body = document.getElementById('mediaKindsBody');
       if (!hint || !meta || !body) return;
       hint.textContent = stats.period === 'today'
-        ? ${js('распределение медиа-сообщений за сегодня')}
-        : ${js('распределение медиа-сообщений за период')};
+        ? ${js('media.todayMix')}
+        : ${js('media.periodMix')};
       meta.replaceChildren();
       body.replaceChildren();
       const breakdownFrom = data && data.breakdownFrom ? formatMediaDay(data.breakdownFrom) : '';
@@ -2513,7 +2513,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const icon = el('span', 'mediaChipIcon');
         icon.setAttribute('aria-hidden', 'true');
         icon.innerHTML = MEDIA_CALENDAR_SVG;
-        chip.append(icon, el('span', '', fmt(${js('Данные с {date} · учтено дней: {covered} из {days}')},
+        chip.append(icon, el('span', '', fmt(${js('media.coverage')},
           { date, covered: days - data.untrackedDays, days })));
         meta.append(chip);
         if (periodNote) {
@@ -2522,20 +2522,20 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
                                       ['video_note', stats.activity?.totalVideoNoteCount]]) {
             const count = data.kinds?.find(item => item.kind === kind)?.count || 0;
             if (total > count) {
-              parts.push(fmt(${js('{label} — {count} из {total}')}, {
+              parts.push(fmt(${js('media.countOfTotal')}, {
                 label: mediaKindLabel(kind), count: formatNumber(count), total: formatNumber(total),
               }));
             }
           }
           if (parts.length) {
-            periodNote.textContent = ${js('В разбивке выше')} + ' · ' + parts.join(' · ');
+            periodNote.textContent = ${js('media.includedInBreakdown')} + ' · ' + parts.join(' · ');
             periodNote.hidden = false;
           }
         }
       }
-      const unavailableText = ${js('Данные о медиа за этот период недоступны. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')};
+      const unavailableText = ${js('media.noDataDescription')};
       if (!data) {
-        body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, unavailableText));
+        body.append(mediaKindsEmpty(${js('media.noData')}, unavailableText));
         return;
       }
       const kinds = Array.isArray(data.kinds) ? data.kinds : [];
@@ -2548,11 +2548,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           appendMediaKindsList(body, kinds, classified);
           const noteParts = [];
           if (breakdownFrom) {
-            noteParts.push(fmt(${js('Разбивка по видам ведётся с {date}.')}, { date: breakdownFrom }));
+            noteParts.push(fmt(${js('media.breakdownStartHint')}, { date: breakdownFrom }));
           }
           noteParts.push(
             fmt(
-              ${js('Общее количество медиа за период неизвестно — проценты по видам считаются от {classified} классифицированных.')},
+              ${js('media.unknownTotalPercentageHint')},
               { classified: formatNumber(classified) },
             ),
           );
@@ -2562,13 +2562,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const tracked = data.mediaTrackedFrom ? formatMediaDay(data.mediaTrackedFrom) : '';
         let text = unavailableText;
         if (breakdownFrom && tracked) {
-          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}, а полный учёт количества медиа гарантирован только с {tracked}. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom, tracked });
+          text = fmt(${js('media.beforeBreakdownWithTotalStart')}, { breakdown: breakdownFrom, tracked });
         } else if (breakdownFrom) {
-          text = fmt(${js('До {breakdown} разбивки нет: классификация медиа по видам ведётся с {breakdown}. Количество медиа за этот период неизвестно. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { breakdown: breakdownFrom });
+          text = fmt(${js('media.beforeBreakdownUnknownTotal')}, { breakdown: breakdownFrom });
         } else if (tracked) {
-          text = fmt(${js('До {tracked} полный учёт медиа не гарантирован, поэтому за этот период данных нет. Голосовые и кружочки ниже по-прежнему доступны из старых счётчиков.')}, { tracked });
+          text = fmt(${js('media.beforeTotalTracking')}, { tracked });
         }
-        body.append(mediaKindsEmpty(${js('Данных о медиа за этот период нет')}, text));
+        body.append(mediaKindsEmpty(${js('media.noData')}, text));
         return;
       }
       const total = Number(data.totalMedia) || 0;
@@ -2585,7 +2585,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           stack.setAttribute('role', 'img');
           stack.setAttribute(
             'aria-label',
-            fmt(${js('Медиа без разбивки: {unclassified}')}, { unclassified: formatNumber(unclassified) }),
+            fmt(${js('media.unclassifiedSummary')}, { unclassified: formatNumber(unclassified) }),
           );
           const unknown = el('span', 'unknown');
           unknown.style.flex = '1 1 0';
@@ -2598,27 +2598,27 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           );
           if (beforeBreakdown && breakdownFrom) {
             text = fmt(
-              ${js('За этот период известно {total} медиа, но классификация по видам ведётся с {date}. Поэтому разбивки нет — это не нулевая активность.')},
+              ${js('media.knownTotalBeforeBreakdown')},
               { total: formatNumber(total), date: breakdownFrom },
             );
           } else if (data.breakdownFrom) {
             text = fmt(
-              ${js('За этот период известно {total} медиа, но разбивка по видам недоступна. Это не нулевая активность.')},
+              ${js('media.knownTotalBreakdownUnavailable')},
               { total: formatNumber(total) },
             );
           } else {
-            text = ${js('Классификация медиа по видам пока недоступна. Это не нулевая активность.')};
+            text = ${js('media.classificationUnavailable')};
           }
-          body.append(mediaKindsEmpty(${js('За выбранный период разбивки ещё нет')}, text, true));
+          body.append(mediaKindsEmpty(${js('media.noBreakdown')}, text, true));
           const untrackedNote = mediaUntrackedNote(data);
           if (untrackedNote) body.append(mediaCoverageNote(untrackedNote));
           return;
         }
         const title = data.untrackedDays > 0
-          ? ${js('В учтённые дни медиа не найдено')}
-          : ${js('Медиа за период не найдено')};
+          ? ${js('media.noMediaTrackedDays')}
+          : ${js('media.noMediaInPeriod')};
         const text = mediaUntrackedNote(data) ||
-          ${js('За выбранный период сообщений с медиа нет.')};
+          ${js('media.noMediaDescription')};
         body.append(mediaKindsEmpty(title, text, true));
         return;
       }
@@ -2627,7 +2627,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       stack.setAttribute(
         'aria-label',
         fmt(
-          ${js('Структура медиа: {classified} классифицировано, {unclassified} без разбивки')},
+          ${js('media.mixSummary')},
           { classified: formatNumber(classified), unclassified: formatNumber(unclassified) },
         ),
       );
@@ -2640,7 +2640,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         segment.style.flex = count + ' 1 0';
         segment.style.background = mediaKindColor(item.kind);
         segment.title = fmt(
-          ${js('{label} — {count} ({share} от всех медиа)')},
+          ${js('media.segmentLabel')},
           { label, count: formatNumber(count), share: formatMediaShare(shareOfAll) },
         );
         stack.append(segment);
@@ -2649,9 +2649,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const unknown = el('span', 'unknown');
         unknown.style.flex = unclassified + ' 1 0';
         unknown.title = fmt(
-          ${js('{label} — {count} ({share} от всех медиа)')},
+          ${js('media.segmentLabel')},
           {
-            label: ${js('Без разбивки')},
+            label: ${js('media.unclassified')},
             count: formatNumber(unclassified),
             share: formatMediaShare(total > 0 ? (unclassified / total) * 100 : 0),
           },
@@ -2662,12 +2662,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       appendMediaKindsList(body, kinds, classified);
       if (unclassified > 0) {
         const details = el('details', 'mediaCoverageNote');
-        const summary = fmt(${js('Почему часть медиа без разбивки ({count})?')}, {
+        const summary = fmt(${js('media.unclassifiedQuestion')}, {
           count: formatNumber(unclassified),
         });
         const explanation = breakdownFrom && stats.range?.from <= data.breakdownFrom
-          ? fmt(${js('Разбивка по всем видам появилась {date}. До этого отдельно считались только голосовые и кружочки.')}, { date: breakdownFrom })
-          : ${js('Для части сообщений сохранено только общее количество медиа. В проценты по видам они не входят.')};
+          ? fmt(${js('media.historicalClassificationHint')}, { date: breakdownFrom })
+          : ${js('media.unclassifiedPercentageHint')};
         details.append(el('summary', '', summary), el('p', '', explanation));
         body.append(details);
       }
@@ -2685,26 +2685,26 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const colors = getThemeColors();
       renderKpis('mediaKpis', [
         {
-          label: ${js('Голосовые')},
+          label: ${js('metric.voiceMessages')},
           swatch: colors.accent,
           value: formatNumber(activity.totalVoiceCount),
           delta: deltaInfo(activity.totalVoiceCount, previous?.totalVoiceCount),
-          hint: ${js('Всего')} + ' ' + formatDuration(voiceSeconds),
+          hint: ${js('media.totalLabel')} + ' ' + formatDuration(voiceSeconds),
           average: avg(voiceSeconds, activity.totalVoiceCount),
           longest: longestVoice
-            ? ${js('самое длинное ')} + formatDuration(longestVoice.seconds) + ', ' + longestVoice.username
-            : ${js('самое длинное пока не известно')}
+            ? ${js('voice.longestVoicePrefix')} + formatDuration(longestVoice.seconds) + ', ' + longestVoice.username
+            : ${js('voice.longestVoiceUnknown')}
         },
         {
-          label: ${js('Кружочки')},
+          label: ${js('metric.videoNotes')},
           swatch: colors.orange,
           value: formatNumber(activity.totalVideoNoteCount),
           delta: deltaInfo(activity.totalVideoNoteCount, previous?.totalVideoNoteCount),
-          hint: ${js('Всего')} + ' ' + formatDuration(noteSeconds),
+          hint: ${js('media.totalLabel')} + ' ' + formatDuration(noteSeconds),
           average: avg(noteSeconds, activity.totalVideoNoteCount),
           longest: longestVideoNote
-            ? ${js('самый длинный ')} + formatDuration(longestVideoNote.seconds) + ', ' + longestVideoNote.username
-            : ${js('самый длинный пока не известен')}
+            ? ${js('voice.longestVideoPrefix')} + formatDuration(longestVideoNote.seconds) + ', ' + longestVideoNote.username
+            : ${js('voice.longestVideoUnknown')}
         }
       ]);
       renderMediaRows('activityVoiceUsers', activity.topVoiceUsers || [], 'voice');
@@ -2723,8 +2723,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const maxKey = type === 'voice' ? 'voiceMaxSeconds' : 'videoNoteMaxSeconds';
       const head = el('div', 'mediaRow head');
       head.append(
-        el('span'), el('span', '', ${js('Участник')}), el('span', 'barHead', ${js('Минуты')}),
-        el('span', 'r', ${js('Мин')}), el('span', 'r', ${js('Штук')}), el('span', 'r', ${js('Средн.')}), el('span', 'r', ${js('Макс.')})
+        el('span'), el('span', '', ${js('people.member')}), el('span', 'barHead', ${js('voice.minutes')}),
+        el('span', 'r', ${js('voice.minutesShort')}), el('span', 'r', ${js('voice.count')}), el('span', 'r', ${js('voice.averageShort')}), el('span', 'r', ${js('voice.maximumShort')})
       );
       box.append(head);
       const max = Math.max(...rows.map(row => Number(row[minutesKey]) || 0), 0);
@@ -2755,7 +2755,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       image.loading = 'lazy';
       image.src = badge.posterUrl || '/admin/badge-art/' + encodeURIComponent(badge.id) + '.png';
       const body = el('div', 'badgeBody');
-      body.append(el('span', 'badgeState', badge.earnedDay ? ${js('Открыт')} : ${js('Закрыт')}),
+      body.append(el('span', 'badgeState', badge.earnedDay ? ${js('achievements.unlocked')} : ${js('achievements.locked')}),
         el(heading, '', badge.title), el('p', 'badgeDescription', badge.description));
       if (badge.earnedDay) {
         const date = el('p', 'num badgeDate');
@@ -2772,20 +2772,20 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         date.append(end);
         body.append(date);
         if (badge.result) body.append(el('p', '', badge.result));
-        if (badge.rarity) body.append(el('p', 'muted', fmt(${js('Есть у {holders} из {members}')}, badge.rarity)));
+        if (badge.rarity) body.append(el('p', 'muted', fmt(${js('achievements.holderCount')}, badge.rarity)));
       } else if (badge.progress) {
         const { conditions, display } = badge.progress;
         display.rows.forEach(({ label, counter, remaining }, index) => {
           const { current, target } = conditions[index];
           const labelText = label ? label + ' · ' : '';
-          const progress = badgeProgressBar(current, target, badge.title + ' · ' + (label || ${js('Прогресс')}));
+          const progress = badgeProgressBar(current, target, badge.title + ' · ' + (label || ${js('achievements.progress')}));
           body.append(el('p', 'num', labelText + counter), progress);
           if (remaining) body.append(el('p', '', remaining));
         });
         for (const note of display.notes) body.append(el('p', 'muted', note));
       } else if (Number.isFinite(badge.current) && badge.target > 0) {
         body.append(el('p', 'num', formatNumber(badge.current) + ' / ' + formatNumber(badge.target)),
-          badgeProgressBar(badge.current, badge.target, badge.title + ' · ' + ${js('Прогресс')}));
+          badgeProgressBar(badge.current, badge.target, badge.title + ' · ' + ${js('achievements.progress')}));
       }
       card.append(image, body);
       return card;
@@ -2803,13 +2803,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const shelf = el('section', groupAward ? 'achievementShelf groupBadgeShelf' : 'achievementShelf');
       const heading = el('div', 'achievementHeading');
       heading.append(el(nested ? 'h3' : 'h2', '', title));
-      if (counted.length) heading.append(el('span', '', fmt(${js('Открыто {count} из {total}')}, {
+      if (counted.length) heading.append(el('span', '', fmt(${js('achievements.unlockedCount')}, {
         count: counted.filter(b => b.earnedDay).length, total: counted.length,
       })));
       shelf.append(heading);
       if (hint) shelf.append(el('p', 'muted', hint));
       if (albumUrl) {
-        const link = el('a', '', ${js('Открыть личный альбом в Telegram')});
+        const link = el('a', '', ${js('achievements.openAlbumInTelegram')});
         link.href = albumUrl;
         shelf.append(link);
       }
@@ -2826,8 +2826,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const row = el('label', 'switchRow');
       const text = el('span', 'switchText');
       text.append(
-        el('strong', '', ${js('Достижения в чате')}),
-        el('span', '', ${js('Считать коллекцию и выдавать бейджи участникам')})
+        el('strong', '', ${js('achievements.chatAchievements')}),
+        el('span', '', ${js('achievements.trackBadges')})
       );
       const input = el('input', 'switch');
       input.type = 'checkbox';
@@ -2835,7 +2835,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       input.role = 'switch';
       input.checked = Boolean(enabled);
       input.disabled = false;
-      input.setAttribute('aria-label', ${js('Достижения в чате')});
+      input.setAttribute('aria-label', ${js('achievements.chatAchievements')});
       input.onchange = () => { void saveChatAchievements(input.checked, input, chatId); };
       row.append(text, input);
       card.append(row);
@@ -2869,7 +2869,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
       const status = document.getElementById('achievementStatus');
       input.disabled = true;
-      status.textContent = ${js('Сохранение...')};
+      status.textContent = ${js('common.saving')};
       try {
         const res = await fetch('/admin/api/achievements/settings?chatId=' + encodeURIComponent(chatId), {
           method: 'POST',
@@ -2886,7 +2886,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       } catch {
         if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
-        status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
+        status.textContent = ${js('notifications.saveFailed')};
       } finally {
         const owned = finishAchievementSave(chatId, owner);
         if (owned && chatId === state.chatId) input.disabled = false;
@@ -2895,12 +2895,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function achievementNotificationsCard(notifications, chatId) {
       const card = el('section', 'card');
-      card.append(el('h3', '', ${js('Уведомления по ачивкам')}));
+      card.append(el('h3', '', ${js('achievements.notifications')}));
       const rows = [
-        ['awardCards', ${js('Карточки и анонсы бейджей')}, ${js('Анонсы первых бейджей и возвращение из ридонли')}],
-        ['weeklyReport', ${js('Еженедельная карточка')}, ${js('Итоговая фото-карточка закрытой недели')}],
-        ['titlePosts', ${js('Титулы недели')}, ${js('Церемония переходящих титулов по понедельникам')}],
-        ['questPosts', ${js('Квесты недели')}, ${js('Новый квест, его прогресс и поздравление')}]
+        ['awardCards', ${js('achievements.badgeAnnouncements')}, ${js('achievements.badgeAnnouncementsDescription')}],
+        ['weeklyReport', ${js('achievements.weeklyCard')}, ${js('achievements.weeklyCardDescription')}],
+        ['titlePosts', ${js('achievements.weeklyTitles')}, ${js('achievements.weeklyTitlesDescription')}],
+        ['questPosts', ${js('achievements.weeklyQuests')}, ${js('achievements.weeklyQuestsDescription')}]
       ];
       for (const [key, title, hint] of rows) {
         const row = el('label', 'switchRow');
@@ -2928,7 +2928,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }
       const status = document.getElementById('achievementStatus');
       input.disabled = true;
-      status.textContent = ${js('Сохранение...')};
+      status.textContent = ${js('common.saving')};
       try {
         const res = await fetch('/admin/api/achievements/notifications?chatId=' + encodeURIComponent(chatId), {
           method: 'POST',
@@ -2945,7 +2945,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       } catch {
         if (achievementSaveOwner(chatId) !== owner || chatId !== state.chatId) return;
         input.checked = !enabled;
-        status.textContent = ${js('Не удалось сохранить настройки. Попробуйте ещё раз.')};
+        status.textContent = ${js('notifications.saveFailed')};
       } finally {
         const owned = finishAchievementSave(chatId, owner);
         if (owned && chatId === state.chatId) input.disabled = false;
@@ -2954,11 +2954,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function renderAchievements({ group, personal, canEdit }, chatId = state.chatId) {
       const groupHint = group.enabled
-        ? [group.weekStart ? fmt(${js('Неделя с {date}')}, { date: group.weekStart }) + '.' : '', group.dayNote].filter(Boolean).join(' ')
-        : ${js('Недельные карточки выключены. Администратор группы может включить их в Telegram командой /achievements.')};
-      const groupShelf = achievementShelf(${js('Коллекция чата')}, group.badges, groupHint, { groupAward: true });
+        ? [group.weekStart ? fmt(${js('achievements.weekOf')}, { date: group.weekStart }) + '.' : '', group.dayNote].filter(Boolean).join(' ')
+        : ${js('achievements.weeklyCardsDisabled')};
+      const groupShelf = achievementShelf(${js('achievements.groupCollection')}, group.badges, groupHint, { groupAward: true });
       if (!group.enabled && ${Boolean(options.canAccessInstallations)}) {
-        const link = el('a', 'secondary', ${js('Включить в разделе «Установки бота»')});
+        const link = el('a', 'secondary', ${js('achievements.enableInSettings')});
         link.href = '/admin/installations#installation-' + encodeURIComponent(chatId);
         groupShelf.insertBefore(link, groupShelf.querySelector('ul'));
       }
@@ -2966,23 +2966,23 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const regular = personal.badges.filter(badge => !badge.conversation);
       let hint = '';
       if (personal.state === 'not-enrolled') hint = group.enabled
-        ? ${js('Откройте /badges в личной переписке с ботом и выберите эту группу, чтобы посмотреть коллекцию.')}
-        : ${js('Личный альбом можно начать, когда администратор включит достижения в группе.')};
-      if (personal.state === 'paused') hint = ${js('Альбом на паузе. Заработанные бейджи сохранены.')};
+        ? ${js('achievements.viewCollectionHint')}
+        : ${js('achievements.albumRequiresEnabledGroup')};
+      if (personal.state === 'paused') hint = ${js('achievements.earnedBadgesSaved')};
       const preview = personal.state === 'not-enrolled';
       if (!preview && !personal.albumUrl) {
-        hint = [hint, ${js('Чтобы управлять альбомом, откройте /badges в личной переписке с ботом и выберите эту группу.')}]
+        hint = [hint, ${js('achievements.manageAlbumHint')}]
           .filter(Boolean).join(' ');
       }
       // Earned dates are group days; say where they start unless the group shelf already did.
       if (!group.enabled && group.dayNote && personal.badges.some(badge => badge.earnedDay)) {
         hint = [hint, group.dayNote].filter(Boolean).join(' ');
       }
-      const personalShelf = achievementShelf(${js('Мой альбом')}, regular, hint, {
+      const personalShelf = achievementShelf(${js('achievements.myAlbum')}, regular, hint, {
         counted: preview ? [] : personal.badges, albumUrl: group.enabled || !preview ? personal.albumUrl : null,
       });
-      if (social.length) personalShelf.append(achievementShelf(${js('Разговор')}, social,
-        ${js('Для учёта ответов оба участника включают полку «Разговор» в личных альбомах.')},
+      if (social.length) personalShelf.append(achievementShelf(${js('achievements.conversationShelf')}, social,
+        ${js('achievements.conversationReplyHint')},
         { nested: true, counted: preview ? [] : social }));
       const sections = [];
       if (canEdit) sections.push(achievementToggleCard(group.enabled, chatId));
@@ -3008,11 +3008,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       document.getElementById('main').classList.add('showingAchievements');
       retry.classList.add('hidden');
       if (Number(chatId) >= 0) {
-        status.textContent = ${js('Достижения доступны в группах. Выберите группу в списке чатов.')};
+        status.textContent = ${js('achievements.groupRequired')};
         state.achievementPending = 0;
         return;
       }
-      if (!keepCards) status.textContent = ${js('Загружаем достижения…')};
+      if (!keepCards) status.textContent = ${js('achievements.loading')};
       try {
         const res = await fetch('/admin/api/achievements?chatId=' + encodeURIComponent(chatId), { cache: 'no-store' });
         if (requestId !== state.achievementRequestId) return;
@@ -3020,7 +3020,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           collection.replaceChildren();
           state.achievementChatId = null;
           if (res.status === 401) return redirectToLogin();
-          status.textContent = ${js('У вас больше нет доступа к достижениям этого чата.')};
+          status.textContent = ${js('achievements.accessLost')};
           return;
         }
         if (!res.ok) throw new Error('achievement album unavailable');
@@ -3032,8 +3032,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         status.textContent = '';
       } catch {
         if (requestId !== state.achievementRequestId) return;
-        status.textContent = keepCards ? ${js('Не удалось обновить счётчики. Показаны последние загруженные данные.')}
-          : ${js('Не удалось загрузить достижения.')};
+        status.textContent = keepCards ? ${js('achievements.refreshFailed')}
+          : ${js('achievements.loadFailed')};
         retry.classList.remove('hidden');
       } finally {
         if (state.achievementPending === requestId) state.achievementPending = 0;
@@ -3068,7 +3068,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
       const filter = document.getElementById('forwardUserFilter');
       const previousUser = filter.value;
-      filter.replaceChildren(new Option(${js('Все участники')}, ''));
+      filter.replaceChildren(new Option(${js('people.allMembers')}, ''));
       for (const [id, user] of rankedUsers) filter.add(new Option(user.name, String(id)));
       filter.value = users.has(Number(previousUser)) ? previousUser : '';
       filter.onchange = () => renderForwardSources(rows, filter.value);
@@ -3082,7 +3082,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const key = row.source_type === 'channel' ? row.channel_id : row.source_type;
         const name = row.source_type === 'channel'
           ? row.channel_title || (row.channel_username ? '@' + row.channel_username : String(row.channel_id))
-          : row.source_type === 'person' ? ${js('От пользователя')} : ${js('Другой источник')};
+          : row.source_type === 'person' ? ${js('forwards.fromUser')} : ${js('forwards.otherSource')};
         const label = row.channel_title && row.channel_username ? name + ' (@' + row.channel_username + ')' : name;
         const source = sources.get(key) || { label, count: 0 };
         source.count += row.count;
@@ -3101,7 +3101,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       });
       const status = document.getElementById('forwardStatus');
       const report = document.getElementById('forwardReport');
-      status.textContent = ${js('Загрузка...')};
+      status.textContent = ${js('common.loading')};
       report.classList.add('hidden');
       try {
         const res = await fetch('/admin/api/forwards?' + params);
@@ -3110,11 +3110,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const { rows } = await res.json();
         if (requestId !== state.forwardRequestId) return;
         renderForwardStats(rows);
-        status.textContent = rows.length ? '' : ${js('За этот период репостов нет.')};
+        status.textContent = rows.length ? '' : ${js('forwards.empty')};
         report.classList.toggle('hidden', !rows.length);
       } catch {
         if (requestId === state.forwardRequestId) {
-          status.textContent = ${js('Не удалось загрузить статистику репостов.')};
+          status.textContent = ${js('forwards.loadFailed')};
         }
       }
     }
@@ -3131,22 +3131,22 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       renderKpis('profanityKpis', [
         {
           span: 'span-4',
-          label: ${js('Матерных слов')},
+          label: ${js('profanity.swearWords')},
           value: formatNumber(total),
           delta: deltaInfo(total, stats.previous?.profanityTotal ?? null)
         },
         {
           span: 'span-4',
-          label: ${js('Доля мата в чате')},
+          label: ${js('profanity.chatRate')},
           value: formatRate(share),
-          hint: share > 0 ? fmt(${js('примерно каждое {n}-е слово')}, { n: formatNumber(Math.round(100 / share)) }) : ''
+          hint: share > 0 ? fmt(${js('profanity.frequencyRatio')}, { n: formatNumber(Math.round(100 / share)) }) : ''
         },
         {
           span: 'span-4',
-          label: ${js('Самое частое слово')},
+          label: ${js('profanity.mostFrequentWord')},
           value: topWord ? topWord.word : '—',
           hint: topWord
-            ? formatNumber(topWord.count) + ${js(' раз')} + (topWord.contributors?.[0] ? ${js(', чаще всех ')} + topWord.contributors[0].username : '')
+            ? formatNumber(topWord.count) + ${js('profanity.occurrencesSuffix')} + (topWord.contributors?.[0] ? ${js('profanity.topSpeakerPrefix')} + topWord.contributors[0].username : '')
             : ''
         }
       ]);
@@ -3181,7 +3181,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       tbody.replaceChildren();
       if (!rows.length) {
         const tr = el('tr');
-        const td = el('td', 'muted', ${js('Нет данных')});
+        const td = el('td', 'muted', ${js('common.noData')});
         td.colSpan = 4;
         tr.append(td);
         tbody.append(tr);
@@ -3229,7 +3229,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (contributors.length && total > 0) {
           const parts = contributors.slice(0, 2).map(row => ({ name: row.username, value: Number(row.count) || 0 }));
           const rest = Math.max(0, total - parts.reduce((sum, part) => sum + part.value, 0));
-          if (rest > 0) parts.push({ name: ${js('другие')}, value: rest });
+          if (rest > 0) parts.push({ name: ${js('profanity.others')}, value: rest });
           const stacked = el('div', 'stacked');
           stacked.setAttribute('aria-hidden', 'true');
           for (const part of parts) {
@@ -3254,13 +3254,13 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         .replace(/\\s+УК\\s+РФ$/i, '');
       const subarticle = violation?.subarticle ? '.' + violation.subarticle : '';
       const title = violation?.articleTitle ? ' · ' + violation.articleTitle : '';
-      return ${js('Ст. ')} + article + subarticle + ${js(' УК РФ')} + title;
+      return ${js('criminal.articlePrefix')} + article + subarticle + ${js('criminal.codeSuffix')} + title;
     }
 
     function formatCriminalConfidence(value) {
-      if (value === null || value === undefined || value === '') return ${js('нет данных')};
+      if (value === null || value === undefined || value === '') return ${js('common.noDataLowercase')};
       const numeric = Number(value);
-      if (!Number.isFinite(numeric)) return ${js('нет данных')};
+      if (!Number.isFinite(numeric)) return ${js('common.noDataLowercase')};
       const confidence = Math.min(1, Math.max(0, numeric));
       return Math.round(confidence * 100) + '%';
     }
@@ -3280,37 +3280,37 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         for (const message of contextMessages) {
           const item = el('div', 'criminalContextMessage');
           item.append(
-            el('div', 'criminalContextMeta', (Number(message.relativePosition) < 0 ? ${js('До')} : ${js('После')}) + ' · ' +
+            el('div', 'criminalContextMeta', (Number(message.relativePosition) < 0 ? ${js('criminal.before')} : ${js('criminal.after')}) + ' · ' +
               (message.username || 'unknown')),
             el('div', '', message.text || '')
           );
           context.append(item);
         }
-        field.append(el('div', 'criminalFieldLabel', ${js('Контекст переписки')}), context);
+        field.append(el('div', 'criminalFieldLabel', ${js('criminal.conversationContext')}), context);
         card.append(field);
       } else if (!violation.contextSummary) {
         const field = el('div', 'criminalField');
         field.append(
-          el('div', 'criminalFieldLabel', ${js('Контекст переписки')}),
-          el('div', 'muted', ${js('Исходный контекст недоступен. История сообщений хранится до 7 дней.')})
+          el('div', 'criminalFieldLabel', ${js('criminal.conversationContext')}),
+          el('div', 'muted', ${js('criminal.originalContextUnavailable')})
         );
         card.append(field);
       }
 
       if (violation.contextSummary) {
-        appendCriminalField(card, ${js('Контекст, который учла модель')}, violation.contextSummary);
+        appendCriminalField(card, ${js('criminal.modelContext')}, violation.contextSummary);
       }
     }
 
     function renderCriminalDetails(username, payload) {
       const list = document.getElementById('criminalViolationList');
-      document.getElementById('criminalDetailsTitle').textContent = ${js('Нарушения: ')} + username;
+      document.getElementById('criminalDetailsTitle').textContent = ${js('criminal.violationsPrefix')} + username;
       document.getElementById('criminalDetailsClose').classList.remove('hidden');
       list.replaceChildren();
       const violations = Array.isArray(payload?.violations) ? payload.violations : [];
 
       if (!violations.length) {
-        list.append(emptyNote(${js('Детали нарушений за этот период не найдены.')}));
+        list.append(emptyNote(${js('criminal.noViolationDetails')}));
         return;
       }
 
@@ -3325,10 +3325,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const badges = el('div', 'criminalBadges');
         const severityValue = Number(violation.severity) || 0;
         if (severityValue > 0) {
-          badges.append(el('span', 'criminalBadge' + (severityValue >= 7 ? ' severe' : ''), ${js('Серьёзность ')} + violation.severity + '/10'));
+          badges.append(el('span', 'criminalBadge' + (severityValue >= 7 ? ' severe' : ''), ${js('criminal.severityPrefix')} + violation.severity + '/10'));
         }
-        const confidence = el('span', 'criminalBadge', ${js('Уверенность модели ')} + formatCriminalConfidence(violation.confidence));
-        confidence.title = ${js('Confidence анализа, а не измеренная точность классификатора')};
+        const confidence = el('span', 'criminalBadge', ${js('criminal.confidencePrefix')} + formatCriminalConfidence(violation.confidence));
+        confidence.title = ${js('criminal.confidenceHint')};
         badges.append(confidence);
         head.append(titleBox, badges);
         card.append(head);
@@ -3336,34 +3336,34 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const triggerField = el('div', 'criminalField');
         const triggerSource = violation.trigger?.source;
         const triggerLabel = el('div', 'criminalFieldLabel', triggerSource === 'history'
-          ? ${js('Сообщение-триггер')}
+          ? ${js('criminal.triggerMessage')}
           : triggerSource === 'preview'
-            ? ${js('Сохранённый фрагмент сообщения')}
-            : ${js('Фрагмент, который выделила модель')});
-        const trigger = el('blockquote', 'criminalTrigger', violation.trigger?.text || violation.quote || ${js('Текст недоступен')});
+            ? ${js('criminal.savedExcerpt')}
+            : ${js('criminal.highlightedExcerpt')});
+        const trigger = el('blockquote', 'criminalTrigger', violation.trigger?.text || violation.quote || ${js('criminal.textUnavailable')});
         triggerField.append(triggerLabel, trigger);
         card.append(triggerField);
 
         appendCriminalField(
           card,
-          ${js('Возможное наказание')},
-          violation.punishment || ${js('Модель не указала наказание')},
+          ${js('criminal.possiblePunishment')},
+          violation.punishment || ${js('criminal.punishmentUnknown')},
         );
         if (violation.sentence?.display && violation.sentence.display !== 'срок не распознан') {
           appendCriminalField(
             card,
-            ${js('Максимум лишения свободы по тексту наказания')},
+            ${js('criminal.maximumPrisonTerm')},
             violation.sentence.display,
           );
         }
         const explanation = violation.evidence?.whyNotBenign || violation.evidence?.intent || '';
-        appendCriminalField(card, ${js('Почему модель сочла это нарушением')}, explanation);
+        appendCriminalField(card, ${js('criminal.rationale')}, explanation);
         appendCriminalContext(card, violation);
         list.append(card);
       }
 
       if (payload?.hasMore) {
-        list.append(emptyNote(${js('Показаны последние 50 нарушений за выбранный период.')}));
+        list.append(emptyNote(${js('criminal.recentViolationsHint')}));
       }
     }
 
@@ -3379,7 +3379,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function closeCriminalDetails() {
       state.criminalDetailsRequestId += 1;
       state.selectedCriminalUserId = null;
-      document.getElementById('criminalDetailsTitle').textContent = ${js('Выберите участника')};
+      document.getElementById('criminalDetailsTitle').textContent = ${js('criminal.chooseMember')};
       document.getElementById('criminalDetailsClose').classList.add('hidden');
       document.getElementById('criminalViolationList').replaceChildren();
       syncCriminalDetailButtons();
@@ -3390,9 +3390,9 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       state.selectedCriminalUserId = row.userId;
       syncCriminalDetailButtons();
       const list = document.getElementById('criminalViolationList');
-      document.getElementById('criminalDetailsTitle').textContent = ${js('Нарушения: ')} + row.username;
+      document.getElementById('criminalDetailsTitle').textContent = ${js('criminal.violationsPrefix')} + row.username;
       document.getElementById('criminalDetailsClose').classList.remove('hidden');
-      list.replaceChildren(emptyNote(${js('Загрузка деталей...')}));
+      list.replaceChildren(emptyNote(${js('criminal.loadingDetails')}));
 
       try {
         const url = buildCriminalDetailsUrl(
@@ -3413,7 +3413,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         if (requestId !== state.criminalDetailsRequestId) return;
         state.selectedCriminalUserId = null;
         syncCriminalDetailButtons();
-        list.replaceChildren(emptyNote(${js('Не удалось загрузить детали нарушений. Попробуйте ещё раз.')}));
+        list.replaceChildren(emptyNote(${js('criminal.loadDetailsFailed')}));
       }
     }
 
@@ -3422,11 +3422,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       box.replaceChildren();
       const total = rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
       document.getElementById('criminalSummary').textContent = rows.length
-        ? formatNumber(total) + ' ' + pluralRu(total, ${forms('нарушение|нарушения|нарушений')}) + ' · ' +
-          rows.length + ' ' + pluralRu(rows.length, ${forms('человек|человека|человек')})
+        ? formatNumber(total) + ' ' + pluralRu(total, ${forms('criminal.violations')}) + ' · ' +
+          rows.length + ' ' + pluralRu(rows.length, ${forms('criminal.people')})
         : '';
       if (!rows.length) {
-        box.append(emptyNote(${js('Нарушений за период нет')}));
+        box.append(emptyNote(${js('criminal.noViolations')}));
         closeCriminalDetails();
         return;
       }
@@ -3438,7 +3438,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         button.setAttribute('aria-controls', 'criminalDetails');
         button.setAttribute('aria-expanded', 'false');
         const meta = el('span', 'criminalUserMeta');
-        meta.append(nameNode(row), el('small', '', formatNumber(row.count) + ' ' + pluralRu(row.count, ${forms('нарушение|нарушения|нарушений')})));
+        meta.append(nameNode(row), el('small', '', formatNumber(row.count) + ' ' + pluralRu(row.count, ${forms('criminal.violations')})));
         button.append(avatarNode(row.username), meta, el('span', 'years', formatSentence(row)));
         button.addEventListener('click', () => {
           if (String(state.selectedCriminalUserId) === String(row.userId)) {
@@ -3466,7 +3466,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function formatShadowWords(result) {
       const words = Array.isArray(result?.profanity?.words) ? result.profanity.words : [];
-      if (!words.length) return ${js('нет', 'words')};
+      if (!words.length) return ${js('modelLab.noWords')};
       return words.map(word => word.word + ' ×' + word.count).join(', ');
     }
 
@@ -3484,24 +3484,24 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       panel.append(el('h3', '', label + (record?.model ? ' · ' + record.model : '')));
 
       if (!record) {
-        panel.append(el('div', 'muted', ${js('Результат ещё не сохранён')}));
+        panel.append(el('div', 'muted', ${js('modelLab.resultPending')}));
         return panel;
       }
 
       if (record.status !== 'ok' || !record.parsedOutput) {
-        panel.append(el('div', 'shadowProviderLine', ${js('Ошибка: ')} + (record.error || ${js('неизвестная ошибка')})));
+        panel.append(el('div', 'shadowProviderLine', ${js('modelLab.errorPrefix')} + (record.error || ${js('modelLab.unknownError')})));
       } else {
         panel.append(
-          el('div', 'shadowProviderLine', ${js('УК: ')} + (record.parsedOutput.shouldAnalyze ? ${js('анализ')} : ${js('пропуск')}) +
+          el('div', 'shadowProviderLine', ${js('modelLab.criminalPrefix')} + (record.parsedOutput.shouldAnalyze ? ${js('modelLab.analyze')} : ${js('modelLab.skip')}) +
             ' · ' + record.parsedOutput.reason +
-            ${js(' · уверенность ')} + Math.round((Number(record.parsedOutput.confidence) || 0) * 100) + '%'),
-          el('div', 'shadowProviderLine', ${js('Мат: ')} +
-            (record.parsedOutput.profanity?.hasProfanity ? ${js('есть')} : ${js('нет')}) +
+            ${js('modelLab.confidenceSeparator')} + Math.round((Number(record.parsedOutput.confidence) || 0) * 100) + '%'),
+          el('div', 'shadowProviderLine', ${js('modelLab.profanityPrefix')} +
+            (record.parsedOutput.profanity?.hasProfanity ? ${js('modelLab.yes')} : ${js('modelLab.no')}) +
             ' · ' + formatShadowWords(record.parsedOutput))
         );
       }
 
-      panel.append(el('div', 'shadowProviderLine muted', ${js('Задержка: ')} + record.latencyMs + ${js(' мс')} +
+      panel.append(el('div', 'shadowProviderLine muted', ${js('modelLab.latencyPrefix')} + record.latencyMs + ${js('modelLab.millisecondsSuffix')} +
         (record.usage?.totalTokens ? ' · tokens ' + record.usage.totalTokens : '') +
         (record.usage?.cachedTokens ? ' · cache read ' + record.usage.cachedTokens : '') +
         (record.usage?.cacheCreationTokens ? ' · cache create ' + record.usage.cacheCreationTokens : '')));
@@ -3510,7 +3510,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     function shadowMatchChip(label, value) {
-      if (value === null || value === undefined) return el('span', 'matchChip', label + ${js(': нет пары')});
+      if (value === null || value === undefined) return el('span', 'matchChip', label + ${js('modelLab.noPairSuffix')});
       return el('span', 'matchChip ' + (value ? 'ok' : 'miss'), label + (value ? ' ✓' : ' ✗'));
     }
 
@@ -3530,31 +3530,31 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       summaryContainer.replaceChildren();
       list.replaceChildren();
       const summary = payload?.summary || {};
-      appendShadowMetric(summaryContainer, String(summary.completePairs || 0), ${js('Полных пар')});
+      appendShadowMetric(summaryContainer, String(summary.completePairs || 0), ${js('modelLab.completePairs')});
       appendShadowMetric(
         summaryContainer,
         formatShadowRatio(summary.crimeDecisionMatches || 0, summary.crimeDecisionCompared || 0),
-        ${js('УК: анализировать или нет')}
+        ${js('modelLab.criminalDecision')}
       );
       appendShadowMetric(
         summaryContainer,
         formatShadowRatio(summary.crimeReasonMatches || 0, summary.crimeReasonCompared || 0),
-        ${js('УК: причина')}
+        ${js('modelLab.criminalReason')}
       );
       appendShadowMetric(
         summaryContainer,
         formatShadowRatio(summary.profanityPresenceMatches || 0, summary.profanityPresenceCompared || 0),
-        ${js('Мат: есть или нет')}
+        ${js('modelLab.profanityPresence')}
       );
       appendShadowMetric(
         summaryContainer,
         formatShadowRatio(summary.profanityWordsMatches || 0, summary.profanityWordsCompared || 0),
-        ${js('Мат: какие слова')}
+        ${js('modelLab.profanityWords')}
       );
       appendShadowMetric(
         summaryContainer,
-        (summary.openaiAverageLatencyMs ?? '—') + ' / ' + (summary.qwenAverageLatencyMs ?? '—') + ${js(' мс')},
-        ${js('Задержка OpenAI / Qwen')}
+        (summary.openaiAverageLatencyMs ?? '—') + ' / ' + (summary.qwenAverageLatencyMs ?? '—') + ${js('modelLab.millisecondsSuffix')},
+        ${js('modelLab.providerLatency')}
       );
 
       const allComparisons = Array.isArray(payload?.comparisons) ? payload.comparisons : [];
@@ -3563,8 +3563,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         : allComparisons;
       if (!comparisons.length) {
         list.append(emptyNote(allComparisons.length
-          ? ${js('Расхождений за выбранное окно нет.')}
-          : ${js('Shadow-данных за выбранное окно пока нет.')}));
+          ? ${js('modelLab.noDisagreements')}
+          : ${js('modelLab.noShadowData')}));
         return;
       }
 
@@ -3585,10 +3585,10 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const match = comparison.comparison || {};
         const matchLine = el('div', 'shadowCompareLine');
         matchLine.append(
-          shadowMatchChip(${js('решение')}, match.crimeDecisionMatch),
-          shadowMatchChip(${js('причина')}, match.crimeReasonMatch),
-          shadowMatchChip(${js('мат')}, match.profanityPresenceMatch),
-          shadowMatchChip(${js('слова')}, match.profanityWordsMatch)
+          shadowMatchChip(${js('modelLab.decision')}, match.crimeDecisionMatch),
+          shadowMatchChip(${js('modelLab.reason')}, match.crimeReasonMatch),
+          shadowMatchChip(${js('chats.profanityChip')}, match.profanityPresenceMatch),
+          shadowMatchChip(${js('modelLab.words')}, match.profanityWordsMatch)
         );
 
         const exactInput = [
@@ -3618,7 +3618,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (!state.chatId || state.shadowLoading) return;
       state.shadowLoading = true;
       const list = document.getElementById('shadowComparisons');
-      list.replaceChildren(emptyNote(${js('Загрузка A/B результатов...')}));
+      list.replaceChildren(emptyNote(${js('modelLab.loading')}));
       try {
         const days = document.getElementById('shadowDays').value || '3';
         const url = '/admin/api/shadow-evaluations?chatId=' + encodeURIComponent(state.chatId) +
@@ -3632,7 +3632,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         renderShadowComparisons(await response.json());
       } catch (_error) {
         document.getElementById('shadowSummary').replaceChildren();
-        list.replaceChildren(emptyNote(${js('Не удалось загрузить A/B результаты.')}));
+        list.replaceChildren(emptyNote(${js('modelLab.loadFailed')}));
       } finally {
         state.shadowLoading = false;
       }
@@ -3786,8 +3786,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const peakHour = hourlyAverages.find(row => (Number(row.count) || 0) === hourlyPeak);
 
       document.getElementById('hourlyTitle').textContent =
-        ${js('Средняя активность по часам, ')} + formatTimezoneOffset(getHourlyTimezoneOffset()) +
-        (hourlyPeak > 0 && peakHour ? ${js(' · пик в ')} + peakHour.hour + ':00' : '');
+        ${js('overview.hourlyActivityPrefix')} + formatTimezoneOffset(getHourlyTimezoneOffset()) +
+        (hourlyPeak > 0 && peakHour ? ${js('overview.peakHourPrefix')} + peakHour.hour + ':00' : '');
 
       setChartEmpty('dailyMessages', dailyMessages.length === 0);
       setChartEmpty('hourly', (activity.hourlyAverages || []).length === 0);
@@ -3852,8 +3852,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         data: {
           labels: dailyMedia.map(row => compactDayLabel(row.day)),
           datasets: [
-            { label: ${js('Голосовые, мин')}, data: dailyMedia.map(row => Number(row.voiceMinutes) || 0), backgroundColor: colors.accent, borderRadius: 4, maxBarThickness: 52, stack: 'media' },
-            { label: ${js('Кружочки, мин')}, data: dailyMedia.map(row => Number(row.videoNoteMinutes) || 0), backgroundColor: colors.orange, borderRadius: 4, maxBarThickness: 52, stack: 'media' }
+            { label: ${js('metric.voiceMinutes')}, data: dailyMedia.map(row => Number(row.voiceMinutes) || 0), backgroundColor: colors.accent, borderRadius: 4, maxBarThickness: 52, stack: 'media' },
+            { label: ${js('metric.videoNoteMinutes')}, data: dailyMedia.map(row => Number(row.videoNoteMinutes) || 0), backgroundColor: colors.orange, borderRadius: 4, maxBarThickness: 52, stack: 'media' }
           ]
         },
         options: commonChartOptions({
@@ -3870,17 +3870,17 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     function formatNotificationEditMeta(settings, canEdit) {
       if (!settings?.updatedAt) {
         return canEdit
-          ? ${js('Настройки еще не сохранялись')}
-          : ${js('Настройки еще не сохранялись. Редактировать может только администратор чата.')};
+          ? ${js('notifications.settingsNeverSaved')}
+          : ${js('notifications.settingsNeverSavedReadOnly')};
       }
 
       const date = new Date(settings.updatedAt);
       const formattedDate = Number.isNaN(date.getTime())
         ? String(settings.updatedAt)
         : date.toLocaleString(LOCALE);
-      const editor = settings.updatedByName || settings.updatedBy || ${js('неизвестный пользователь')};
-      const suffix = canEdit ? '' : ${js('. Редактировать может только администратор чата.')};
-      return ${js('Последнее изменение: ')} + editor + ', ' + formattedDate + suffix;
+      const editor = settings.updatedByName || settings.updatedBy || ${js('notifications.unknownUser')};
+      const suffix = canEdit ? '' : ${js('notifications.readOnlySuffix')};
+      return ${js('notifications.lastChangedByPrefix')} + editor + ', ' + formattedDate + suffix;
     }
 
     function setNotificationEditAllowed(canEdit) {
@@ -3893,7 +3893,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     function setNotificationsDirty(dirty) {
       state.notificationsDirty = dirty;
-      document.getElementById('notificationsDirty').textContent = dirty ? ${js('Есть несохранённые изменения')} : '';
+      document.getElementById('notificationsDirty').textContent = dirty ? ${js('notifications.unsavedChanges')} : '';
     }
 
     function renderNotifications(settings, types, canEdit) {
@@ -3908,7 +3908,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       }));
       const known = new Set(NOTIFICATION_GROUPS.flatMap(group => group.types));
       const other = types.filter(type => !known.has(type));
-      if (other.length) groups.push({ title: ${js('Другое')}, types: other });
+      if (other.length) groups.push({ title: ${js('common.other')}, types: other });
       for (const group of groups.filter(item => item.types.length)) {
         box.append(el('h2', 'notificationGroupTitle', group.title));
         for (const type of group.types) {
@@ -3927,7 +3927,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           box.append(row);
         }
       }
-      if (!types.length) box.append(emptyNote(${js('Нет доступных уведомлений')}));
+      if (!types.length) box.append(emptyNote(${js('notifications.empty')}));
       setNotificationEditAllowed(Boolean(canEdit));
       setNotificationsDirty(false);
     }
@@ -3935,17 +3935,17 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     // ---------- all chats ----------
 
     function formatLastActive(day) {
-      if (!day) return ${js('не было')};
+      if (!day) return ${js('relativeTime.never')};
       const today = new Date().toISOString().slice(0, 10);
-      if (day === today) return ${js('сегодня')};
+      if (day === today) return ${js('relativeTime.today')};
       const diff = Math.round((Date.parse(today) - Date.parse(day)) / 86400000);
-      return diff === 1 ? ${js('вчера')} : diff + ' ' + pluralRu(diff, ${forms('день|дня|дней')}) + ${js(' назад')};
+      return diff === 1 ? ${js('relativeTime.yesterday')} : diff + ' ' + pluralRu(diff, ${forms('relativeTime.days')}) + ${js('relativeTime.agoSuffix')};
     }
 
     function moduleChip(label, enabledHere, enabledByOwner) {
       const on = enabledHere && enabledByOwner !== false;
       const chip = el('span', 'moduleChip' + (on ? '' : ' off'), label);
-      if (enabledByOwner === false) chip.title = ${js('Выключено владельцем бота')};
+      if (enabledByOwner === false) chip.title = ${js('modules.ownerDisabled')};
       return chip;
     }
 
@@ -3959,7 +3959,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const box = document.getElementById('chatCards');
       box.replaceChildren();
       if (!state.chats.length) {
-        box.append(emptyNote(${js('Чаты пока не найдены')}));
+        box.append(emptyNote(${js('chats.empty')}));
         return;
       }
       const modules = state.modules || {};
@@ -3968,7 +3968,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         card.setAttribute('aria-current', String(String(chat.chatId) === String(state.chatId)));
         const head = el('div', 'chatCardHead');
         head.append(avatarNode(chat.title), el('h2', '', chat.title || String(chat.chatId)));
-        if (chat.role) head.append(el('span', 'roleBadge' + (chat.role === 'admin' ? ' admin' : ''), chat.role === 'admin' ? ${js('админ')} : ${js('участник')}));
+        if (chat.role) head.append(el('span', 'roleBadge' + (chat.role === 'admin' ? ' admin' : ''), chat.role === 'admin' ? ${js('chats.adminRole')} : ${js('chats.memberRole')}));
         card.append(head);
 
         const pulse = el('div', 'chatPulse');
@@ -3979,32 +3979,32 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         };
         if (chat.pulse) {
           pulse.append(
-            metric(formatNumber(chat.pulse.messages), pluralRu(chat.pulse.messages, ${forms('сообщение|сообщения|сообщений')})),
-            metric(formatNumber(chat.pulse.activeUsers), ${js('активных')}),
-            metric(formatLastActive(chat.pulse.lastActiveDay), ${js('последняя активность')}, 'lastActive')
+            metric(formatNumber(chat.pulse.messages), pluralRu(chat.pulse.messages, ${forms('chats.messages')})),
+            metric(formatNumber(chat.pulse.activeUsers), ${js('chats.activeSuffix')}),
+            metric(formatLastActive(chat.pulse.lastActiveDay), ${js('chats.lastActive')}, 'lastActive')
           );
           card.append(pulse);
         } else {
-          card.append(emptyNote(${js('Активность временно недоступна')}));
+          card.append(emptyNote(${js('chats.activityUnavailable')}));
         }
 
         const settings = chat.settings || {};
         const chips = el('div', 'moduleChips');
         chips.append(
-          moduleChip(${js('мат')}, settings.profanityEnabled !== false, modules.profanity),
-          moduleChip(${js('УК РФ')}, settings.criminalEnabled !== false, modules.criminal),
-          moduleChip(${js('сводка')}, settings.summaryEnabled !== false, modules.summary)
+          moduleChip(${js('chats.profanityChip')}, settings.profanityEnabled !== false, modules.profanity),
+          moduleChip(${js('nav.criminal')}, settings.criminalEnabled !== false, modules.criminal),
+          moduleChip(${js('chats.summaryChip')}, settings.summaryEnabled !== false, modules.summary)
         );
-        if (settings.dashboardAccess === 'admins') chips.append(el('span', 'moduleChip note', ${js('дашборд только админам')}));
+        if (settings.dashboardAccess === 'admins') chips.append(el('span', 'moduleChip note', ${js('chats.adminsOnlyChip')}));
         card.append(chips);
 
         const actions = el('div', 'formActions');
-        const open = el('button', 'primary', ${js('Открыть')});
+        const open = el('button', 'primary', ${js('chats.open')});
         open.type = 'button';
         open.addEventListener('click', () => openChat(chat.chatId));
         actions.append(open);
         if (chat.role === 'admin') {
-          const configure = el('button', 'secondary', ${js('Модули')});
+          const configure = el('button', 'secondary', ${js('nav.modules')});
           configure.type = 'button';
           configure.addEventListener('click', () => {
             document.getElementById('chatSelect').value = String(chat.chatId);
@@ -4020,11 +4020,11 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
     // ---------- chat modules ----------
 
-    const MODULE_OFF_HINT = ${js('Выключено владельцем бота для всех чатов')};
+    const MODULE_OFF_HINT = ${js('modules.ownerDisabledAllChats')};
 
     function setChatSettingsDirty(dirty) {
       state.chatSettingsDirty = dirty;
-      document.getElementById('chatSettingsDirty').textContent = dirty ? ${js('Есть несохранённые изменения')} : '';
+      document.getElementById('chatSettingsDirty').textContent = dirty ? ${js('notifications.unsavedChanges')} : '';
     }
 
     function renderChatSettings(payload) {
@@ -4059,7 +4059,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           ? current[input.dataset.chatSetting] !== false
           : input.checked;
       }
-      setStatus(${js('Сохранение...')});
+      setStatus(${js('common.saving')});
       const res = await fetch('/admin/api/chat-settings?chatId=' + encodeURIComponent(state.chatId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4070,7 +4070,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         return;
       }
       if (!res.ok) {
-        setStatus(${js('Не удалось сохранить модули. Попробуйте ещё раз.')}, true);
+        setStatus(${js('modules.saveFailed')}, true);
         return;
       }
       const saved = await res.json();
@@ -4078,7 +4078,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const chat = state.chats.find(item => String(item.chatId) === String(state.chatId));
       if (chat) chat.settings = saved.settings;
       renderChatCards();
-      setStatus(${js('Сохранено')});
+      setStatus(${js('common.saved')});
     }
 
     // ---------- participant card ----------
@@ -4097,8 +4097,8 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (chatValue === null || chatValue === undefined || !(Number(chatValue) > 0)) return '';
       if (!(Number(value) > 0)) return '';
       const ratio = Number(value) / Number(chatValue);
-      if (ratio >= 0.95 && ratio <= 1.05) return ${js('как в среднем по чату')};
-      return fmt(ratio > 1 ? ${js('в {n} раза больше {unit}')} : ${js('в {n} раза меньше {unit}')}, {
+      if (ratio >= 0.95 && ratio <= 1.05) return ${js('member.sameAsAverage')};
+      return fmt(ratio > 1 ? ${js('member.aboveAverage')} : ${js('member.belowAverage')}, {
         n: formatDecimal(ratio > 1 ? ratio : 1 / ratio),
         unit
       });
@@ -4114,41 +4114,41 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       avatarBox.textContent = avatar.textContent;
       avatarBox.style.background = avatar.style.background;
       const meta = [];
-      if (chat.rank) meta.push(fmt(${js('{rank}-е место из {total} по сообщениям')}, { rank: chat.rank, total: chat.activeUsers }));
-      if (payload.firstSeenDay) meta.push(${js('в чате с ')} + new Date(payload.firstSeenDay + 'T00:00:00Z').toLocaleDateString(LOCALE, { timeZone: 'UTC' }));
-      if (payload.lastMessageTs) meta.push(${js('последнее сообщение ')} + new Date(Number(payload.lastMessageTs) * 1000).toLocaleString(LOCALE));
+      if (chat.rank) meta.push(fmt(${js('member.rank')}, { rank: chat.rank, total: chat.activeUsers }));
+      if (payload.firstSeenDay) meta.push(${js('member.joinedPrefix')} + new Date(payload.firstSeenDay + 'T00:00:00Z').toLocaleDateString(LOCALE, { timeZone: 'UTC' }));
+      if (payload.lastMessageTs) meta.push(${js('member.lastMessagePrefix')} + new Date(Number(payload.lastMessageTs) * 1000).toLocaleString(LOCALE));
       document.getElementById('memberMeta').textContent = meta.join(' · ');
 
       renderKpis('memberKpis', [
         {
-          label: ${js('Сообщения')},
+          label: ${js('metric.messages')},
           value: formatNumber(totals.messages),
           delta: deltaInfo(totals.messages, previous ? previous.messages : null),
-          hint: formatDecimal(chat.share) + ${js('% всех сообщений чата')}
+          hint: formatDecimal(chat.share) + ${js('member.messageShare')}
         },
         {
-          label: ${js('Слов на сообщение')},
+          label: ${js('member.wordsPerMessage')},
           value: formatDecimal(totals.wordsPerMessage),
-          hint: memberRelative(totals.wordsPerMessage, chat.wordsPerMessage, ${js('чем в среднем')}) || formatNumber(totals.words) + ${js(' слов')}
+          hint: memberRelative(totals.wordsPerMessage, chat.wordsPerMessage, ${js('member.thanAverage')}) || formatNumber(totals.words) + ${js('overview.wordsSuffix')}
         },
         {
-          label: ${js('Активных дней')},
-          value: formatNumber(totals.activeDays) + ${js(' из ')} + formatNumber(payload.range?.days),
-          hint: formatDecimal(totals.voiceMinutes) + ${js(' мин голосовых · ')} + formatDecimal(totals.videoNoteMinutes) + ${js(' мин кружков')}
+          label: ${js('member.activeDays')},
+          value: formatNumber(totals.activeDays) + ${js('member.ofSeparator')} + formatNumber(payload.range?.days),
+          hint: formatDecimal(totals.voiceMinutes) + ${js('member.voiceMinutesSeparator')} + formatDecimal(totals.videoNoteMinutes) + ${js('member.videoMinutesSuffix')}
         },
         {
-          label: ${js('Доля мата')},
+          label: ${js('people.profanityRate')},
           value: totals.profanityRate === null ? '—' : formatRate(totals.profanityRate),
           hint: totals.profanityRate === null
-            ? formatNumber(totals.profanity) + ' ' + pluralRu(totals.profanity, ${forms('слово|слова|слов')}) + ${js(', слишком мало текста для доли')}
-            : (memberRelative(totals.profanityRate, chat.profanityRate, ${js('чем по чату')}) || formatNumber(totals.profanity) + ${js(' слов')})
+            ? formatNumber(totals.profanity) + ' ' + pluralRu(totals.profanity, ${forms('member.words')}) + ${js('member.insufficientWordsSuffix')}
+            : (memberRelative(totals.profanityRate, chat.profanityRate, ${js('member.thanChat')}) || formatNumber(totals.profanity) + ${js('overview.wordsSuffix')})
         }
       ]);
 
       const daily = payload.daily || [];
       const activeDays = daily.filter(row => row.messages > 0).length;
       document.getElementById('memberDailyHint').textContent = activeDays
-        ? ${js('в среднем ')} + formatDecimal((Number(totals.messages) || 0) / activeDays) + ${js(' в активный день')}
+        ? ${js('overview.averagePrefix')} + formatDecimal((Number(totals.messages) || 0) / activeDays) + ${js('member.perActiveDay')}
         : '';
       const hasDaily = daily.some(row => row.messages > 0);
       setChartEmpty('memberDaily', !hasDaily);
@@ -4169,7 +4169,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const userTotal = (payload.buckets || []).reduce((sum, row) => sum + (Number(row.count) || 0), 0);
       const chatTotal = (payload.buckets || []).reduce((sum, row) => sum + (Number(row.chatCount) || 0), 0);
       if (!userTotal) {
-        buckets.append(emptyNote(${js('Нет сообщений за период')}));
+        buckets.append(emptyNote(${js('member.noMessages')}));
       } else {
         for (const row of payload.buckets) {
           const own = (Number(row.count) || 0) / userTotal * 100;
@@ -4178,18 +4178,18 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           const bars = el('div', 'bars');
           bars.append(barNode(own), barNode(all, 'thin chat'));
           line.append(el('span', 'muted', serverLabel(row.label)), bars, el('span', 'num', Math.round(own) + '%'));
-          line.title = serverLabel(row.label) + ': ' + Math.round(own) + ${js('% сообщений участника, ')} + Math.round(all) + ${js('% по чату')};
+          line.title = serverLabel(row.label) + ': ' + Math.round(own) + ${js('member.ownShareSeparator')} + Math.round(all) + ${js('member.chatShare')};
           buckets.append(line);
         }
         const legend = el('div', 'memberLegend');
         const own = el('span');
         const ownSwatch = el('span', 'swatch');
         ownSwatch.style.background = 'var(--accent)';
-        own.append(ownSwatch, document.createTextNode(${js('участник')}));
+        own.append(ownSwatch, document.createTextNode(${js('chats.memberRole')}));
         const all = el('span');
         const allSwatch = el('span', 'swatch');
         allSwatch.style.background = 'var(--line)';
-        all.append(allSwatch, document.createTextNode(${js('весь чат')}));
+        all.append(allSwatch, document.createTextNode(${js('member.wholeChat')}));
         legend.append(own, all);
         buckets.append(legend);
       }
@@ -4200,29 +4200,29 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         words.append(el('span', 'chip', word.word + ' · ' + formatNumber(word.count)));
       }
       document.getElementById('memberWordsHint').textContent = totals.profanity
-        ? formatNumber(totals.profanity) + ${js(' за период')}
+        ? formatNumber(totals.profanity) + ${js('member.periodSuffix')}
         : '';
-      if (!(payload.topWords || []).length) words.append(emptyNote(${js('Без мата за этот период')}));
+      if (!(payload.topWords || []).length) words.append(emptyNote(${js('member.noProfanity')}));
 
       const criminalButton = document.getElementById('memberCriminalButton');
       criminalButton.classList.toggle('hidden', !(Number(totals.criminal) > 0));
-      criminalButton.textContent = ${js('Показать нарушения УК (')} + formatNumber(totals.criminal) + ')';
+      criminalButton.textContent = ${js('criminal.showViolationsCountPrefix')} + formatNumber(totals.criminal) + ')';
     }
 
     const MEMBER_ACHIEVEMENT_NOTES = {
-      waiting: ${js('Участие автоматическое: бейджи начнут считаться после первого сообщения в группе.')},
-      paused: ${js('Альбом на паузе. Открытые бейджи сохранены.')},
-      disabled: ${js('Достижения в этой группе сейчас выключены. Открытые бейджи сохранены.')}
+      waiting: ${js('achievements.automaticParticipation')},
+      paused: ${js('achievements.pausedAlbum')},
+      disabled: ${js('achievements.disabledInGroup')}
     };
 
     function renderMemberAchievements(payload) {
       const section = document.getElementById('memberAchievements');
       const badges = (payload && payload.badges) || [];
-      document.getElementById('memberAchievementsHint').textContent = fmt(${js('Открыто {count} из {total}')}, {
+      document.getElementById('memberAchievementsHint').textContent = fmt(${js('achievements.unlockedCount')}, {
         count: badges.length, total: Number(payload && payload.total) || 0
       });
       let note = MEMBER_ACHIEVEMENT_NOTES[payload && payload.state] || '';
-      if (!note && !badges.length) note = ${js('Пока ни одного бейджа.')};
+      if (!note && !badges.length) note = ${js('achievements.emptyAlbum')};
       const noteNode = document.getElementById('memberAchievementsNote');
       noteNode.textContent = note;
       noteNode.classList.toggle('hidden', !note);
@@ -4261,7 +4261,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       const dialog = document.getElementById('memberDialog');
       const status = document.getElementById('memberStatus');
       const body = document.getElementById('memberBody');
-      document.getElementById('memberName').textContent = username || ${js('Участник')};
+      document.getElementById('memberName').textContent = username || ${js('people.member')};
       document.getElementById('memberMeta').textContent = '';
       const avatar = avatarNode(username);
       const avatarBox = document.getElementById('memberAvatar');
@@ -4269,7 +4269,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       avatarBox.style.background = avatar.style.background;
       body.classList.add('hidden');
       status.classList.remove('hidden');
-      status.textContent = ${js('Загрузка...')};
+      status.textContent = ${js('common.loading')};
       if (!dialog.open) dialog.showModal();
       void loadMemberAchievements(state.chatId, userId, requestId);
       try {
@@ -4286,7 +4286,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         renderMember(payload);
       } catch (_error) {
         if (requestId !== state.memberRequestId) return;
-        status.textContent = ${js('Не удалось загрузить карточку участника. Попробуйте ещё раз.')};
+        status.textContent = ${js('member.loadFailed')};
       }
     }
 
@@ -4299,7 +4299,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       if (!chats.length) {
         const option = document.createElement('option');
         option.value = '';
-        option.textContent = ${js('Чаты пока не найдены')};
+        option.textContent = ${js('chats.empty')};
         select.append(option);
         return;
       }
@@ -4345,7 +4345,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
     }
 
     async function loadChats() {
-      setStatus(${js('Загрузка чатов...')});
+      setStatus(${js('shell.loadingChats')});
       renderDashboardSkeleton();
       try {
         const res = await fetch('/admin/api/chats');
@@ -4363,12 +4363,12 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
           await loadDashboard();
         } else {
           document.getElementById('views').classList.add('hidden');
-          setStatus(${js('Чаты появятся после новых сообщений или после обнаружения старых счетчиков.')});
+          setStatus(${js('chats.emptyDiscoveryHint')});
         }
       } catch (error) {
         finishDashboardLoading();
         renderEmptyDashboard();
-        setStatus(${js('Не удалось загрузить список чатов. Попробуйте обновить страницу.')}, true);
+        setStatus(${js('chats.loadFailed')}, true);
       }
     }
 
@@ -4385,7 +4385,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
 
       try {
         const statsUrl = buildStatsUrl(chatId, period);
-        setStatus(${js('Загрузка...')});
+        setStatus(${js('common.loading')});
         renderDashboardSkeleton();
         const [statsRes, notificationsRes, chatSettingsRes] = await Promise.all([
           fetch(statsUrl),
@@ -4431,7 +4431,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
             canEdit: false
           });
         if (!chatSettingsRes.ok) {
-          document.getElementById('chatSettingsMeta').textContent = ${js('Настройки чата временно недоступны.')};
+          document.getElementById('chatSettingsMeta').textContent = ${js('chats.settingsUnavailable')};
         }
         renderChatCards();
         if (state.view === 'lab') void loadShadowComparisons();
@@ -4442,20 +4442,20 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         const pendingAnalysis = stats.progress
           ? (Number(stats.progress.pendingAnalysis) || 0)
           : 0;
-        const liveBadge = provisional ? ${js('включая сегодня · live')} : '';
+        const liveBadge = provisional ? ${js('stats.liveSuffix')} : '';
         const pendingBadge = provisional && pendingAnalysis > 0
-          ? ${js('анализ продолжается (')} + pendingAnalysis + ')'
+          ? ${js('stats.analysisProgressPrefix')} + pendingAnalysis + ')'
           : '';
         const statusLine = [
           notificationsError
-            ? ${js('Статистика загружена · ')} + servedRange
-            : ${js('Обновлено · период ')} + servedRange,
+            ? ${js('stats.loadedPrefix')} + servedRange
+            : ${js('stats.updatedPrefix')} + servedRange,
           liveBadge,
           pendingBadge
         ].filter(Boolean).join(' · ');
         setLiveStatus(
           notificationsError
-            ? statusLine + ${js('. Настройки уведомлений временно недоступны.')}
+            ? statusLine + ${js('stats.notificationsUnavailableSuffix')}
             : statusLine,
           provisional
         );
@@ -4471,7 +4471,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
       for (const input of document.querySelectorAll('#notificationTypes input')) {
         notifications[input.dataset.type] = { enabled: input.checked };
       }
-      setStatus(${js('Сохранение...')});
+      setStatus(${js('common.saving')});
       const res = await fetch('/admin/api/notifications?chatId=' + encodeURIComponent(state.chatId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4485,7 +4485,7 @@ export function renderAdminHtml(options: AdminHtmlOptions): string {
         return;
       }
       if (!res.ok) {
-        setStatus(${js('Не удалось сохранить настройки. Попробуйте ещё раз.')}, true);
+        setStatus(${js('notifications.saveFailed')}, true);
         return;
       }
       await loadDashboard();
