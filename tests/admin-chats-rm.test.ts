@@ -306,6 +306,9 @@ describe('listAdminChatsForTelegramUser — require confirmed membership', () =>
     vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
       const body = JSON.parse(String(init?.body));
       if (String(input).endsWith('/getChatMember')) return errorResponse(400, 'Bad Request: user not found');
+      if (String(input).endsWith('/getChat')) {
+        return Response.json({ ok: true, result: { id: body.chat_id, type: 'supergroup' } });
+      }
       if (String(input).endsWith('/getChatAdministrators')) {
         return Response.json({ ok: true, result: [{
           status: 'administrator', user: { id: body.chat_id === -1001 ? 42 : 77 },

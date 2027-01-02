@@ -49,7 +49,8 @@ Set `ADMIN_BASIC_USER` as a Worker variable. The password should stay in secrets
 Only chats known to the bot are listed. The Worker filters the list with Telegram
 `getChatMember`, so the logged-in Telegram user sees chats where Telegram confirms
 them as a participant. A confirmed administrator may also be verified via the live
-administrator list if a group membership lookup returns HTTP 400. If neither
+administrator list after an HTTP 400 membership response and a successful live
+`getChat` confirmation of a group or supergroup. Channels are not eligible. If neither
 check confirms current membership, the chat is hidden and the chat endpoints deny
 access. Past messages or a previously observed membership are not authorization.
 Chat-scoped endpoints re-check access before serving data.

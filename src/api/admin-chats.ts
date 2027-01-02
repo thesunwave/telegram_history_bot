@@ -155,11 +155,24 @@ export async function listAdminChats(env: Env): Promise<AdminChatMeta[]> {
 
 export type TelegramChatRole = 'admin' | 'member' | 'none';
 
-/** An independent live proof for administrators when getChatMember cannot
- * resolve another user in a group where the bot lacks administrator rights.
+/** Negative IDs also identify channels; only a live, matching group is eligible. */
+async function confirmGroupChat(env: Env, chatId: number): Promise<boolean> {
+  const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/getChat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId }),
+  });
+  if (!response.ok) return false;
+  const payload = await response.json() as { ok?: boolean; result?: { id?: unknown; type?: unknown } };
+  return payload?.ok === true && payload.result?.id === chatId &&
+    (payload.result.type === 'group' || payload.result.type === 'supergroup');
+}
+
+/** Independent live proof for administrators of confirmed groups only.
  * Absence from the administrator list is NOT proof of ordinary membership. */
-async function confirmChatAdministrator(env: Env, chatId: number, userId: number): Promise<boolean> {
+async function confirmGroupAdministrator(env: Env, chatId: number, userId: number): Promise<boolean> {
   try {
+    if (!await confirmGroupChat(env, chatId)) return false;
     const response = await timedTelegramFetch(env, `https://api.telegram.org/bot${env.TOKEN}/getChatAdministrators`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -211,9 +224,10 @@ export async function getTelegramChatRole(
     // Telegram only guarantees getChatMember for other users when the bot
     // is an admin. On a group-level Bad Request, an administrator roster
     // may independently verify this viewer. Do not retry on rate limits or
-    // outages, and never apply the fallback to private dialogs.
+    // outages. The fallback separately verifies the live chat type before
+    // checking its administrator roster.
     if (chatId < 0 && response.status === 400 &&
-        await confirmChatAdministrator(env, chatId, userId)) {
+        await confirmGroupAdministrator(env, chatId, userId)) {
       return 'admin';
     }
     throw new Error(`getChatMember HTTP ${response.status}`);

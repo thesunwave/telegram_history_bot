@@ -13,10 +13,18 @@ const administrator = (id: number, status = 'administrator') => ({ user: { id },
 const roster = (...members: unknown[]) => Response.json({ ok: true, result: members });
 afterEach(() => vi.restoreAllMocks());
 
-function mockLookup(member: () => Response, admins: () => Response) {
+const chatInfo = (type = 'supergroup', id = groupId) =>
+  Response.json({ ok: true, result: { id, type } });
+
+function mockLookup(member: () => Response, admins: () => Response | Promise<Response>,
+  chat: () => Response | Promise<Response> = chatInfo) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/getChatMember')) return member();
+    if (url.endsWith('/getChat')) {
+      expect(JSON.parse(String(init?.body))).toEqual({ chat_id: groupId });
+      return chat();
+    }
     if (url.endsWith('/getChatAdministrators')) {
       expect(JSON.parse(String(init?.body))).toEqual({ chat_id: groupId });
       return admins();
@@ -26,10 +34,14 @@ function mockLookup(member: () => Response, admins: () => Response) {
 }
 
 describe('live administrator membership fallback', () => {
-  it.each(['administrator', 'creator'])('accepts a positively verified %s after group Bad Request', async status => {
-    const lookup = mockLookup(memberError, () => roster(administrator(17), administrator(userId, status)));
+  it.each([
+    ['group', 'administrator'], ['supergroup', 'administrator'],
+    ['group', 'creator'], ['supergroup', 'creator'],
+  ])('accepts a positively verified %s %s after Bad Request', async (type, status) => {
+    const lookup = mockLookup(memberError,
+      () => roster(administrator(17), administrator(userId, status)), () => chatInfo(type));
     expect(await getTelegramChatRole(env, groupId, userId)).toBe('admin');
-    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(lookup).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -37,10 +49,26 @@ describe('live administrator membership fallback', () => {
     ['member status', () => roster(administrator(userId, 'member'))],
     ['malformed roster', () => Response.json({ ok: true, result: { user: { id: userId }, status: 'administrator' } })],
     ['Telegram error', () => memberError(403)],
+    ['roster network failure', () => Promise.reject(new TypeError('network failure'))],
   ])('does not grant access on %s', async (_name, admins) => {
     const lookup = mockLookup(memberError, admins);
     await expect(getTelegramChatRole(env, groupId, userId)).rejects.toThrow('getChatMember HTTP 400');
+    expect(lookup).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['channel', () => chatInfo('channel')],
+    ['unknown type', () => chatInfo('unknown')],
+    ['different chat ID', () => chatInfo('group', -777)],
+    ['malformed response', () => Response.json({ ok: true, result: {} })],
+    ['HTTP error', () => memberError(429)],
+    ['chat lookup network failure', () => Promise.reject(new TypeError('network failure'))],
+  ])('does not consult the roster when getChat returns %s', async (_name, chat) => {
+    const admins = vi.fn(() => roster(administrator(userId)));
+    const lookup = mockLookup(memberError, admins, chat);
+    await expect(getTelegramChatRole(env, groupId, userId)).rejects.toThrow('getChatMember HTTP 400');
     expect(lookup).toHaveBeenCalledTimes(2);
+    expect(admins).not.toHaveBeenCalled();
   });
 
   it('does not treat a definitive non-member response as an error', async () => {

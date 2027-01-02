@@ -197,10 +197,11 @@ configure (Workers AI, OpenAI, OpenRouter, etc.). Telegram and Cloudflare also
 see the data as platforms, and their backups and logs are outside the bot's control.
 
 **Dashboard access.** Chat names, settings and activity counters are listed only
-when Telegram confirms your membership. If that check fails, the chat is hidden
-until a later successful check. Chats configured for administrators-only dashboard
-access are listed and accessible only to confirmed chat administrators. A private
-conversation with the bot is accessible only to the Telegram user who owns it.
+when Telegram confirms your current membership. If neither allowed lookup
+confirms membership, the chat is hidden until a later successful check. Chats
+configured for administrators-only dashboard access are listed and accessible only
+to confirmed chat administrators. A private conversation with the bot is accessible
+only to the Telegram user who owns it.
 
 A group can be collecting statistics while some members cannot see it in the
 dashboard. Telegram only guarantees that [getChatMember](https://core.telegram.org/bots/api#getchatmember)
@@ -209,12 +210,13 @@ promoting the bot with the minimum permissions allowed by Telegram; no deletion,
 ban, invitation or other moderation rights are required for dashboard access.
 The viewer does not have to post a message for the group to appear. A bot without
 administrator status can still serve viewers whom Telegram positively verifies.
-If the group membership lookup returns Bad Request, a current administrator or
-creator can also be verified by Telegram's live [getChatAdministrators](https://core.telegram.org/bots/api#getchatadministrators)
-response. That fallback cannot prove that an ordinary user belongs to the group.
-A missing or failed membership check never grants access. A chat administrator
-can also restrict the dashboard to administrators in the group settings.
-
+If the membership lookup returns HTTP 400, the fallback first uses
+[getChat](https://core.telegram.org/bots/api#getchat) to confirm the chat is a group
+or supergroup (not a channel). A current administrator or creator can then be
+verified by the live [getChatAdministrators](https://core.telegram.org/bots/api#getchatadministrators)
+response. That fallback cannot prove ordinary membership. If neither allowed lookup
+confirms current membership, the chat remains hidden and inaccessible. A chat
+administrator can also restrict the dashboard to administrators in the group settings.
 
 The separate **bot-owner installation directory** lists metadata for all known
 chats, including private dialogs: names/usernames, chat IDs, chat type, bot membership
