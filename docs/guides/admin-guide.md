@@ -61,7 +61,8 @@ require a successful Telegram membership check, even for the owner. See
 
 ## Interface localization
 
-Admin dashboard and setup copy use stable, namespaced message identifiers, e.g.
+Admin dashboard, setup, and Wrapped navigation (Previous/Next labels) use stable,
+namespaced message identifiers, e.g.
 `nav.overview`, `settings.lightTheme`, and `media.coverage`. Add or update
 translations in `src/api/admin-messages-ru.ts` and `src/api/admin-messages-en.ts`
 without changing identifiers just because the wording changes. Both catalogs must
