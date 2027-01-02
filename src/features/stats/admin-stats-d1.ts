@@ -87,6 +87,7 @@ interface DayRow {
 }
 
 interface MediaKindRow {
+  day: string;
   kind: string;
   count: number;
 }
@@ -325,14 +326,27 @@ function buildAdminMediaKinds(
     : null;
 
   const countByKind = new Map<MediaKind, number>();
-  let classifiedMedia = 0;
+  // The dedicated counters include the same recordings as the kind rows, even
+  // on the partial rollout day. Only fill the missing portion of each day.
+  const recordings = new Map<string, number>();
   for (const row of kindRows) {
     if (!isMediaKind(row.kind)) continue;
     const count = Number(row.count) || 0;
     if (count <= 0) continue;
     countByKind.set(row.kind, (countByKind.get(row.kind) ?? 0) + count);
-    classifiedMedia += count;
+    if (row.kind === 'voice' || row.kind === 'video_note') {
+      recordings.set(`${row.day}:${row.kind}`, count);
+    }
   }
+  for (const day of trackedDays) {
+    const row = dayRows.get(day);
+    if (!row || !row.media_count) continue;
+    for (const kind of ['voice', 'video_note'] as const) {
+      const missing = Number(row[`${kind}_count`]) - (recordings.get(`${day}:${kind}`) ?? 0);
+      if (missing > 0) countByKind.set(kind, (countByKind.get(kind) ?? 0) + missing);
+    }
+  }
+  const classifiedMedia = [...countByKind.values()].reduce((sum, count) => sum + count, 0);
   const kinds = [...countByKind.entries()]
     .map(([kind, count]) => ({ kind, count }))
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
@@ -494,10 +508,10 @@ function createAdminStatsD1QueryPlan(
     statements.push(
       db
         .prepare(
-          `SELECT kind, SUM(count) AS count
+          `SELECT day, kind, SUM(count) AS count
            FROM stats_daily_media_kind
            WHERE chat_id = ? AND day >= ? AND day <= ?
-           GROUP BY kind`,
+           GROUP BY day, kind`,
         )
         .bind(chatId, mediaKindFloor(range, media.tracking), range.to),
     );
@@ -1023,6 +1037,8 @@ function mapAdminChatStatsFromD1Results(
       totalWords,
       wordsPerMessage: total > 0 ? round1(totalWords / total) : 0,
       totalVoiceCount,
+      totalVoiceSeconds,
+      totalVideoNoteSeconds,
       totalVoiceMinutes: round1(totalVoiceSeconds / 60),
       totalVideoNoteCount,
       totalVideoNoteMinutes: round1(totalVideoNoteSeconds / 60),

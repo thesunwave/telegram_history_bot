@@ -6,8 +6,7 @@ The admin dashboard's **Media** tab answers two questions in order:
    are the classified ones distributed by kind?
 2. How long are voice messages and video notes, and who leads those rankings?
 
-The second part keeps the existing voice/video-note counters and charts. Only
-the first part is new in this feature; it reads the `media_count` column and
+Both parts use the existing voice/video-note counters. The first also reads the `media_count` column and
 `stats_daily_media_kind` table added by migrations 0036 and 0037. A separate
 small change adds collector activation metadata in `stats_tracking` (migration
 0038), so data availability is no longer inferred from migration timing.
@@ -38,9 +37,12 @@ Media and kind data start at different times, so a single total is not enough:
   fresh install. Kind rows dated before `breakdownFrom` are kept on tracked
   days because delayed updates are stored under the message's original day;
   `breakdownFrom` describes when the table started receiving rows, not a
-  lower bound for queries. Unknown kind names are ignored. If the
-  `media_kind` table is unavailable, kinds are omitted and `classifiedMedia`
-  is `0`. If only `mediaTrackedFrom` is unknown, the kind query falls back to
+  lower bound for queries. Unknown kind names are ignored.
+  On each tracked day with media, voice and video-note counts are the larger
+  of the dedicated counter and the corresponding kind count. This recovers
+  recordings before and during rollout without duplicating overlapping rows.
+  Even without the kinds table these two counters remain usable.
+  If only `mediaTrackedFrom` is unknown, the kind query falls back to
   the requested range; if only the breakdown date is unreadable, available
   kind rows are still counted.
   `unclassifiedMedia = totalMedia - classifiedMedia` (never negative).
@@ -126,9 +128,12 @@ The "Голос" navigation item and view title are now "Медиа". The view o
    with a coverage pill, without breakdown), a stacked bar whose widths use the
    total (colored kinds plus a hatched unknown segment), the sorted kind list
    with `% от классифицированных (N)` as an explicit header, and a coverage
-   note.
-2. **Голосовые и кружочки**: the four existing KPI cards, the minutes chart and
-   the two leaderboards.
+   note. Only partial date ranges show a day coverage badge. A disclosure
+   explains unclassified messages even when all dates are covered.
+2. **Голосовые и кружочки**: two cards with totals, averages and longest recordings, the minutes chart and
+   the two leaderboards. The global range applies to both sections. When
+   recordings predate the first tracked day, a note shows how many are
+   included above. Durations use seconds before rounding.
 
 All wording uses dates ("с 1 января 2027", "до 1 января 2027 разбивки нет"),
 never migration or release numbers. Empty states distinguish "no tracking yet"
